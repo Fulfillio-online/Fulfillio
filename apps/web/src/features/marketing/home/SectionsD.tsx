@@ -239,10 +239,12 @@ export function HomeFooter({ onOpenLogin, onOpenRegister }: { onOpenLogin: () =>
           </ul>
         </div>
         <div className="lg:col-span-2">
-          <h4 className="text-sm font-bold">Portal</h4>
+          <h4 className="text-sm font-bold">Portal &amp; Docs</h4>
           <ul className="mt-4 space-y-2.5">
             <li><button type="button" onClick={onOpenLogin} className={link}>Log in</button></li>
             <li><button type="button" onClick={onOpenRegister} className={link}>Register</button></li>
+            <li><Link href="/docs" className={link}>API Documentation</Link></li>
+            <li><Link href="/docs#webhooks" className={link}>Webhooks Guide</Link></li>
           </ul>
         </div>
         <div className="lg:col-span-3">

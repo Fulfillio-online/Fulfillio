@@ -13,10 +13,10 @@ interface HomeHeaderProps {
 const NAV = [
   { label: 'Services', href: '#services' },
   { label: 'How it works', href: '#process' },
-  { label: 'Showcase', href: '#showcase' },
   { label: 'Pricing', href: '#pricing' },
   { label: 'Industries', href: '#industries' },
   { label: 'FAQ', href: '#faq' },
+  { label: 'API Docs', href: '/docs', isRoute: true },
 ];
 
 export function HomeHeader({ onOpenLogin, onOpenRegister }: HomeHeaderProps) {
@@ -53,15 +53,25 @@ export function HomeHeader({ onOpenLogin, onOpenRegister }: HomeHeaderProps) {
         </Link>
 
         <nav className="hidden lg:flex items-center gap-8">
-          {NAV.map((l) => (
-            <a
-              key={l.href}
-              href={l.href}
-              className="text-sm font-medium text-navy-800/70 dark:text-white/70 hover:text-orange-500 dark:hover:text-orange-400 transition-colors"
-            >
-              {l.label}
-            </a>
-          ))}
+          {NAV.map((l) =>
+            l.isRoute ? (
+              <Link
+                key={l.href}
+                href={l.href}
+                className="inline-flex items-center gap-1.5 text-sm font-semibold text-orange-600 dark:text-orange-400 hover:text-orange-500 transition-colors"
+              >
+                {l.label}
+              </Link>
+            ) : (
+              <a
+                key={l.href}
+                href={l.href}
+                className="text-sm font-medium text-navy-800/70 dark:text-white/70 hover:text-orange-500 dark:hover:text-orange-400 transition-colors"
+              >
+                {l.label}
+              </a>
+            ),
+          )}
         </nav>
 
         <div className="hidden md:flex items-center gap-2.5">
@@ -112,16 +122,27 @@ export function HomeHeader({ onOpenLogin, onOpenRegister }: HomeHeaderProps) {
 
       {open && (
         <div className="md:hidden bg-white dark:bg-navy-950 border-t border-navy-100 dark:border-white/10 px-5 py-5 space-y-1">
-          {NAV.map((l) => (
-            <a
-              key={l.href}
-              href={l.href}
-              onClick={() => setOpen(false)}
-              className="block py-3 text-base font-medium text-navy-800 dark:text-white border-b border-navy-100/70 dark:border-white/5"
-            >
-              {l.label}
-            </a>
-          ))}
+          {NAV.map((l) =>
+            l.isRoute ? (
+              <Link
+                key={l.href}
+                href={l.href}
+                onClick={() => setOpen(false)}
+                className="block py-3 text-base font-semibold text-orange-600 dark:text-orange-400 border-b border-navy-100/70 dark:border-white/5"
+              >
+                {l.label}
+              </Link>
+            ) : (
+              <a
+                key={l.href}
+                href={l.href}
+                onClick={() => setOpen(false)}
+                className="block py-3 text-base font-medium text-navy-800 dark:text-white border-b border-navy-100/70 dark:border-white/5"
+              >
+                {l.label}
+              </a>
+            ),
+          )}
           <div className="pt-4 grid grid-cols-2 gap-3">
             <button
               type="button"

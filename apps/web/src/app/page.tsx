@@ -13,6 +13,7 @@ import {
   OrderFlowSection,
   PricingSection,
   IndustriesSection,
+  DeveloperApiSection,
   TestimonialsSection,
   FaqSection,
   CtaSection,
@@ -53,6 +54,8 @@ export default function HomePage() {
         <PricingSection onOpenRegister={openRegister} />
         {/* 11. Industries */}
         <IndustriesSection />
+        {/* 11b. Developers & API Docs */}
+        <DeveloperApiSection />
         {/* 12. Testimonials */}
         <TestimonialsSection />
         {/* 13. FAQ */}

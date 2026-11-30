@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Key, Copy, Check, Globe, Send, ShieldCheck, Activity } from 'lucide-react';
+import Link from 'next/link';
+import { Key, Copy, Check, Globe, Send, ShieldCheck, Activity, BookOpen } from 'lucide-react';
 import { MerchantWebhookLog } from '../../types';
 import { INITIAL_WEBHOOK_LOGS } from '../../mockData';
 
@@ -70,14 +71,23 @@ export function MerchantApiKeysTab({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-navy-900 dark:text-white flex items-center gap-2">
-          <Key className="h-6 w-6 text-emerald-400 shrink-0" />
-          <span>API Key & Webhook Dispatcher</span>
-        </h1>
-        <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-          Connect your WooCommerce, Shopify, or custom store to Fulfillio via REST API & real-time webhooks.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-navy-900 dark:text-white flex items-center gap-2">
+            <Key className="h-6 w-6 text-emerald-400 shrink-0" />
+            <span>API Key & Webhook Dispatcher</span>
+          </h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            Connect your WooCommerce, Shopify, or custom store to Fulfillio via REST API & real-time webhooks.
+          </p>
+        </div>
+        <Link
+          href="/docs"
+          className="inline-flex items-center gap-2 rounded-xl bg-orange-600 hover:bg-orange-500 px-4 py-2 text-xs font-bold text-white shadow-sm transition-colors"
+        >
+          <BookOpen className="h-4 w-4" />
+          <span>Open API &amp; Webhooks Docs</span>
+        </Link>
       </div>
 
       {/* Production API Key */}

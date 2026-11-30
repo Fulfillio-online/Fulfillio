@@ -7,6 +7,7 @@ export * from './home/SectionsA';
 export * from './home/SectionsB';
 export * from './home/SectionsC';
 export * from './home/SectionsD';
+export * from './home/DeveloperApiSection';
 export * from './home/Reveal';
 export * from './home/shared';
 

@@ -1,0 +1,1093 @@
+import {
+  ApiCategoryDoc,
+  ApiEndpointDoc,
+  CodeLang,
+  ErrorCodeDoc,
+  OrderStatusDoc,
+  WebhookEventDoc,
+} from './types';
+
+export const DEFAULT_API_BASE_URL = 'https://api.fulfillio.online/api';
+
+export const ORDER_STATUS_LIFECYCLE: OrderStatusDoc[] = [
+  {
+    status: 'PENDING',
+    label: 'Pending',
+    tone: 'slate',
+    description: 'Order received by Fulfillio and queued for stock & fraud validation.',
+  },
+  {
+    status: 'ON_HOLD_STOCK',
+    label: 'On Hold (Stock)',
+    tone: 'amber',
+    description: 'Insufficient warehouse stock for one or more SKU variants. Awaiting restock or backorder release.',
+  },
+  {
+    status: 'ON_HOLD_FRAUD',
+    label: 'On Hold (Fraud Shield)',
+    tone: 'rose',
+    description: 'Flagged by BD Courier Fraud Shield (delivery success ratio < 50%). Merchant confirmation required.',
+  },
+  {
+    status: 'ALLOCATED',
+    label: 'Allocated',
+    tone: 'indigo',
+    description: 'Warehouse stock atomically reserved (FOR UPDATE). Ready for wave picking.',
+  },
+  {
+    status: 'PICKING',
+    label: 'Picking',
+    tone: 'orange',
+    description: 'Warehouse picker is collecting items from assigned shelf bins.',
+  },
+  {
+    status: 'PACKED',
+    label: 'Packed',
+    tone: 'indigo',
+    description: 'Every item barcode-verified, custom branded memo printed, and parcel sealed.',
+  },
+  {
+    status: 'DISPATCHED',
+    label: 'Dispatched',
+    tone: 'orange',
+    description: 'Handed over to courier (Steadfast, Pathao, or RedX) with live tracking code.',
+  },
+  {
+    status: 'DELIVERED',
+    label: 'Delivered',
+    tone: 'emerald',
+    description: 'Successfully delivered to customer. COD amount enters return-window settlement.',
+  },
+  {
+    status: 'PARTIAL_DELIVERED',
+    label: 'Partial Delivered',
+    tone: 'amber',
+    description: 'Customer accepted part of the order; remaining items are returned to warehouse.',
+  },
+  {
+    status: 'RETURNED',
+    label: 'Returned (RTO)',
+    tone: 'rose',
+    description: 'Parcel returned by courier. Undamaged units are QC-inspected and restocked automatically.',
+  },
+  {
+    status: 'CANCELLED',
+    label: 'Cancelled',
+    tone: 'slate',
+    description: 'Order cancelled prior to dispatch; all reserved warehouse stock is immediately released.',
+  },
+];
+
+export const API_CATEGORIES: ApiCategoryDoc[] = [
+  {
+    id: 'orders',
+    title: 'Orders API',
+    description:
+      'Submit single or bulk orders from your website, check live status, cancel pre-dispatch orders, and run BD Courier Fraud Shield checks before shipping.',
+    endpoints: [
+      {
+        id: 'create-order',
+        category: 'orders',
+        method: 'POST',
+        path: '/orders',
+        title: 'Create Single Order',
+        summary:
+          'Ingest an order from your custom website, checkout page, or ERP. Automatically runs BD Courier Fraud Shield, atomically reserves warehouse stock, and assigns your custom memo template.',
+        auth: 'JWT_OR_API_KEY',
+        badge: 'Core',
+        params: [
+          { name: 'customerName', in: 'body', type: 'string', required: true, description: 'Full recipient name.', example: 'Tanvir Ahmed' },
+          { name: 'customerPhone', in: 'body', type: 'string', required: true, description: '11-digit BD mobile number (01XXXXXXXXX). Used for courier & fraud ratio check.', example: '01711223344' },
+          { name: 'customerAddress', in: 'body', type: 'string', required: true, description: 'Complete delivery address.', example: 'House 14, Road 7, Dhanmondi, Dhaka' },
+          { name: 'city', in: 'body', type: 'string', required: false, description: 'Delivery city/district (e.g. Dhaka, Chattogram, Sylhet).', example: 'Dhaka' },
+          { name: 'memoCode', in: 'body', type: 'string', required: true, description: 'Your custom invoice/memo template code (e.g. MEMO-DEFAULT).', example: 'MEMO-DEFAULT' },
+          { name: 'externalOrderId', in: 'body', type: 'string', required: false, description: 'Your website invoice or order reference ID for idempotency & reconciliation.', example: 'WEB-2026-1042' },
+          { name: 'courierProvider', in: 'body', type: 'enum', required: false, description: 'Preferred courier: STEADFAST, PATHAO, REDX, PAPERFLY, or CUSTOM.', example: 'STEADFAST' },
+          { name: 'codAmount', in: 'body', type: 'number', required: false, description: 'Cash-on-Delivery amount in BDT (৳) to collect from customer. Set 0 for prepaid.', example: '1450' },
+          { name: 'deliveryFee', in: 'body', type: 'number', required: false, description: 'Delivery charge included in customer invoice.', example: '70' },
+          { name: 'discount', in: 'body', type: 'number', required: false, description: 'Order discount in BDT.', example: '100' },
+          { name: 'advancePayment', in: 'body', type: 'number', required: false, description: 'Prepaid / partial advance paid by customer via bKash/SSLCommerz.', example: '200' },
+          { name: 'paymentMethod', in: 'body', type: 'string', required: false, description: 'Payment method label (COD, BKASH, SSLCOMMERZ, CARD).', example: 'COD' },
+          { name: 'items', in: 'body', type: 'array', required: true, description: 'Line items array. Each item requires sku (or variantId), quantity, and optional unitPrice.', example: '[{ "sku": "MC101-POLO-BLK-L", "quantity": 2, "unitPrice": 750 }]' },
+        ],
+        requestBody: {
+          externalOrderId: 'WEB-2026-1042',
+          customerName: 'Tanvir Ahmed',
+          customerPhone: '01711223344',
+          customerAddress: 'House 14, Road 7, Dhanmondi, Dhaka',
+          city: 'Dhaka',
+          memoCode: 'MEMO-DEFAULT',
+          courierProvider: 'STEADFAST',
+          paymentMethod: 'COD',
+          deliveryFee: 70,
+          discount: 100,
+          advancePayment: 0,
+          codAmount: 1470,
+          items: [
+            {
+              sku: 'MC101-POLO-BLK-L',
+              title: 'Premium Cotton Polo - Black (L)',
+              quantity: 2,
+              unitPrice: 750,
+            },
+          ],
+        },
+        responseExample: {
+          id: 'ord_91f8c2a0-4b21-4e77-b310-8a7c12d90e11',
+          orderNumber: 'ORD-2026-8841',
+          externalOrderId: 'WEB-2026-1042',
+          status: 'ALLOCATED',
+          memoCode: 'MEMO-DEFAULT',
+          courierProvider: 'STEADFAST',
+          customerName: 'Tanvir Ahmed',
+          customerPhone: '01711223344',
+          codAmount: 1470,
+          totalAmount: 1470,
+          fraudCheck: {
+            successRatio: 92,
+            riskLevel: 'SAFE',
+          },
+          createdAt: '2026-11-30T15:30:00.000Z',
+        },
+        errorExample: {
+          statusCode: 400,
+          message: 'Order must have a valid custom memo template (memoCode is required).',
+          error: 'Bad Request',
+        },
+        notes: [
+          'If the customer phone has a fraud success ratio below 50%, the order is automatically placed in ON_HOLD_FRAUD so you can call and confirm before dispatch.',
+          'Stock is atomically reserved upon creation; if any SKU lacks stock, status becomes ON_HOLD_STOCK.',
+        ],
+      },
+      {
+        id: 'bulk-create-orders',
+        category: 'orders',
+        method: 'POST',
+        path: '/orders/bulk',
+        title: 'Bulk Create Orders',
+        summary:
+          'Push up to 500 orders in a single API call. Ideal for batch checkout sync, Facebook commerce imports, or nightly ERP syncs.',
+        auth: 'JWT_OR_API_KEY',
+        params: [
+          { name: 'orders', in: 'body', type: 'array', required: true, description: 'Array of order objects matching the Create Single Order schema (max 500 items per request).' },
+        ],
+        requestBody: {
+          orders: [
+            {
+              externalOrderId: 'WEB-1043',
+              customerName: 'Nusrat Jahan',
+              customerPhone: '01819223344',
+              customerAddress: 'Sector 4, Road 12, Uttara, Dhaka',
+              city: 'Dhaka',
+              memoCode: 'MEMO-DEFAULT',
+              courierProvider: 'PATHAO',
+              codAmount: 980,
+              items: [{ sku: 'MC101-BAG-BRN', quantity: 1, unitPrice: 920 }],
+            },
+            {
+              externalOrderId: 'WEB-1044',
+              customerName: 'Mahmudul Hasan',
+              customerPhone: '01911556677',
+              customerAddress: 'Agrabad C/A, Chattogram',
+              city: 'Chattogram',
+              memoCode: 'MEMO-DEFAULT',
+              courierProvider: 'STEADFAST',
+              codAmount: 1620,
+              items: [{ sku: 'MC101-SHOE-42', quantity: 1, unitPrice: 1500 }],
+            },
+          ],
+        },
+        responseExample: {
+          total: 2,
+          succeeded: 2,
+          failed: 0,
+          results: [
+            { externalOrderId: 'WEB-1043', orderId: 'ord_a1b2...', orderNumber: 'ORD-2026-8842', status: 'ALLOCATED', success: true },
+            { externalOrderId: 'WEB-1044', orderId: 'ord_c3d4...', orderNumber: 'ORD-2026-8843', status: 'ALLOCATED', success: true },
+          ],
+        },
+      },
+      {
+        id: 'list-orders',
+        category: 'orders',
+        method: 'GET',
+        path: '/orders',
+        title: 'List & Filter Orders',
+        summary:
+          'Retrieve paginated orders for your store with filters for status, courier, date range, and free-text search (order number, phone, or customer name).',
+        auth: 'JWT_OR_API_KEY',
+        params: [
+          { name: 'status', in: 'query', type: 'OrderStatus', required: false, description: 'Filter by lifecycle status (e.g. ALLOCATED, DISPATCHED, DELIVERED).', example: 'DISPATCHED' },
+          { name: 'search', in: 'query', type: 'string', required: false, description: 'Search by order number, externalOrderId, customer name, or phone.', example: '01711223344' },
+          { name: 'courier', in: 'query', type: 'string', required: false, description: 'Filter by courier provider (STEADFAST, PATHAO, REDX).', example: 'STEADFAST' },
+          { name: 'dateFrom', in: 'query', type: 'ISO-8601', required: false, description: 'Start date filter (YYYY-MM-DD).', example: '2026-11-01' },
+          { name: 'dateTo', in: 'query', type: 'ISO-8601', required: false, description: 'End date filter (YYYY-MM-DD).', example: '2026-11-30' },
+          { name: 'page', in: 'query', type: 'number', required: false, description: 'Page number (default: 1).', example: '1' },
+          { name: 'limit', in: 'query', type: 'number', required: false, description: 'Items per page (1–500, default: 50).', example: '20' },
+        ],
+        responseExample: {
+          items: [
+            {
+              id: 'ord_91f8c2a0',
+              orderNumber: 'ORD-2026-8841',
+              externalOrderId: 'WEB-2026-1042',
+              status: 'DISPATCHED',
+              customerName: 'Tanvir Ahmed',
+              customerPhone: '01711223344',
+              courierProvider: 'STEADFAST',
+              trackingCode: 'SF-98451230',
+              codAmount: 1470,
+              createdAt: '2026-11-30T15:30:00.000Z',
+            },
+          ],
+          total: 142,
+          page: 1,
+          limit: 20,
+          totalPages: 8,
+        },
+      },
+      {
+        id: 'get-order',
+        category: 'orders',
+        method: 'GET',
+        path: '/orders/:id',
+        title: 'Get Single Order Details',
+        summary:
+          'Fetch full order metadata, line items, barcode verification status, courier consignment info, and fulfillment timeline.',
+        auth: 'JWT_OR_API_KEY',
+        params: [
+          { name: 'id', in: 'path', type: 'string', required: true, description: 'Fulfillio Order ID or Order Number.', example: 'ord_91f8c2a0' },
+        ],
+        responseExample: {
+          id: 'ord_91f8c2a0',
+          orderNumber: 'ORD-2026-8841',
+          externalOrderId: 'WEB-2026-1042',
+          status: 'PACKED',
+          memoCode: 'MEMO-DEFAULT',
+          courierProvider: 'STEADFAST',
+          trackingCode: 'SF-98451230',
+          customerName: 'Tanvir Ahmed',
+          customerPhone: '01711223344',
+          customerAddress: 'House 14, Road 7, Dhanmondi, Dhaka',
+          codAmount: 1470,
+          isMemoPrinted: true,
+          items: [
+            {
+              id: 'oi_112',
+              sku: 'MC101-POLO-BLK-L',
+              title: 'Premium Cotton Polo - Black (L)',
+              quantity: 2,
+              unitPrice: 750,
+              isVerified: true,
+            },
+          ],
+        },
+      },
+      {
+        id: 'cancel-order',
+        category: 'orders',
+        method: 'POST',
+        path: '/orders/:id/cancel',
+        title: 'Cancel Order & Release Stock',
+        summary:
+          'Cancel an order before courier dispatch. Reserved warehouse inventory is immediately unlocked and returned to available stock.',
+        auth: 'JWT_OR_API_KEY',
+        params: [
+          { name: 'id', in: 'path', type: 'string', required: true, description: 'Order ID to cancel.', example: 'ord_91f8c2a0' },
+          { name: 'reason', in: 'body', type: 'string', required: false, description: 'Cancellation reason for audit trail.', example: 'Customer requested cancellation on phone' },
+        ],
+        requestBody: {
+          reason: 'Customer requested cancellation before dispatch',
+        },
+        responseExample: {
+          id: 'ord_91f8c2a0',
+          status: 'CANCELLED',
+          stockReleased: true,
+          cancelledAt: '2026-11-30T16:10:00.000Z',
+        },
+      },
+      {
+        id: 'fraud-check',
+        category: 'orders',
+        method: 'GET',
+        path: '/orders/fraud-check/:phone',
+        title: 'BD Courier Fraud & Delivery Ratio Shield',
+        summary:
+          'Check any Bangladeshi customer phone number across Steadfast, Pathao, RedX, and Fulfillio historical delivery records before confirming COD orders on your website.',
+        auth: 'JWT_OR_API_KEY',
+        badge: 'BD Shield',
+        params: [
+          { name: 'phone', in: 'path', type: 'string', required: true, description: 'Customer 11-digit BD mobile number.', example: '01711223344' },
+        ],
+        responseExample: {
+          phone: '01711223344',
+          totalParcels: 24,
+          deliveredParcels: 22,
+          cancelledParcels: 2,
+          successRatio: 92,
+          riskLevel: 'SAFE',
+          couriers: {
+            steadfast: { delivered: 12, cancelled: 1 },
+            pathao: { delivered: 7, cancelled: 1 },
+            redx: { delivered: 3, cancelled: 0 },
+          },
+        },
+        notes: [
+          'riskLevel values: SAFE (>= 75% success), MODERATE_RISK (50–74%), HIGH_RISK_FRAUD (< 50%).',
+          'Use this at your website checkout to require advance delivery charge for HIGH_RISK_FRAUD buyers.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'inventory',
+    title: 'Products & Inventory API',
+    description:
+      'Keep your storefront stock synced in real time with Fulfillio warehouse shelves, create products with SKU variants, and check checkout eligibility.',
+    endpoints: [
+      {
+        id: 'list-products',
+        category: 'inventory',
+        method: 'GET',
+        path: '/inventory/products',
+        title: 'List Products & Real-Time Stock',
+        summary:
+          'Returns all products, SKU variants, available warehouse quantities, reserved counts, and assigned bin codes.',
+        auth: 'JWT_OR_API_KEY',
+        params: [
+          { name: 'merchantCode', in: 'query', type: 'string', required: false, description: 'Optional merchant code override when using multi-store credentials.', example: 'MC-101' },
+        ],
+        responseExample: {
+          products: [
+            {
+              id: 'prod_881a',
+              title: 'Premium Cotton Polo',
+              baseSku: 'POLO-01',
+              status: 'ACTIVE',
+              sellingPrice: 750,
+              variants: [
+                {
+                  id: 'var_991',
+                  sku: 'MC101-POLO-BLK-L',
+                  title: 'Black / L',
+                  price: 750,
+                  availableStock: 48,
+                  reservedStock: 4,
+                  defaultBinCode: 'A-02-04',
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        id: 'create-product',
+        category: 'inventory',
+        method: 'POST',
+        path: '/inventory/products',
+        title: 'Create Product with Variants',
+        summary:
+          'Register a new product catalog item and its SKU variants directly from your website admin or ERP.',
+        auth: 'JWT_OR_API_KEY',
+        params: [
+          { name: 'title', in: 'body', type: 'string', required: true, description: 'Product title.', example: 'Premium Cotton Polo' },
+          { name: 'baseSku', in: 'body', type: 'string', required: true, description: 'Unique base SKU identifier.', example: 'POLO-01' },
+          { name: 'sellingPrice', in: 'body', type: 'number', required: false, description: 'Default retail selling price in BDT.', example: '750' },
+          { name: 'variants', in: 'body', type: 'array', required: true, description: 'List of variant objects (title, variantCode, price, initialStock).' },
+        ],
+        requestBody: {
+          title: 'Premium Cotton Polo',
+          baseSku: 'POLO-01',
+          category: 'Apparel',
+          sellingPrice: 750,
+          weight: '0.25kg',
+          variants: [
+            { title: 'Black - Large', variantCode: 'BLK-L', price: 750, initialStock: 0 },
+            { title: 'Navy - Medium', variantCode: 'NVY-M', price: 750, initialStock: 0 },
+          ],
+        },
+        responseExample: {
+          id: 'prod_881a',
+          title: 'Premium Cotton Polo',
+          baseSku: 'POLO-01',
+          status: 'PENDING_APPROVAL',
+          variants: [
+            { id: 'var_991', sku: 'MC101-POLO-01-BLK-L', title: 'Black - Large', price: 750 },
+            { id: 'var_992', sku: 'MC101-POLO-01-NVY-M', title: 'Navy - Medium', price: 750 },
+          ],
+        },
+      },
+      {
+        id: 'order-eligibility',
+        category: 'inventory',
+        method: 'GET',
+        path: '/inventory/products/:id/order-eligibility',
+        title: 'Check Live Order Eligibility',
+        summary:
+          'Verify whether a product is active and has enough unreserved warehouse stock before letting a customer complete checkout.',
+        auth: 'JWT_OR_API_KEY',
+        params: [
+          { name: 'id', in: 'path', type: 'string', required: true, description: 'Product ID.', example: 'prod_881a' },
+          { name: 'quantity', in: 'query', type: 'number', required: false, description: 'Requested checkout quantity (default: 1).', example: '2' },
+        ],
+        responseExample: {
+          eligible: true,
+          productId: 'prod_881a',
+          requestedQuantity: 2,
+          availableQuantity: 48,
+          status: 'ACTIVE',
+        },
+      },
+      {
+        id: 'request-restock',
+        category: 'inventory',
+        method: 'POST',
+        path: '/inventory/products/:id/request-restock',
+        title: 'Submit Restock Request',
+        summary:
+          'Notify the Fulfillio warehouse dock that you are sending incoming replenishment inventory for a product.',
+        auth: 'JWT_OR_API_KEY',
+        params: [
+          { name: 'id', in: 'path', type: 'string', required: true, description: 'Product ID.', example: 'prod_881a' },
+          { name: 'requestedQuantity', in: 'body', type: 'number', required: true, description: 'Expected units being sent to warehouse.', example: '100' },
+          { name: 'estimatedDeliveryDate', in: 'body', type: 'ISO-8601', required: false, description: 'Expected arrival date at Fulfillio hub.', example: '2026-12-03' },
+          { name: 'notes', in: 'body', type: 'string', required: false, description: 'Challan or carrier notes.' },
+        ],
+        requestBody: {
+          requestedQuantity: 100,
+          estimatedDeliveryDate: '2026-12-03',
+          notes: 'Sending 2 cartons via Sundarban Courier',
+        },
+        responseExample: {
+          id: 'rstk_5021',
+          productId: 'prod_881a',
+          requestedQuantity: 100,
+          status: 'REQUESTED',
+          createdAt: '2026-11-30T15:45:00.000Z',
+        },
+      },
+    ],
+  },
+  {
+    id: 'tracking',
+    title: 'Tracking & Shipping API',
+    description:
+      'Embed live parcel tracking directly on your own website so customers never leave your brand to check delivery progress.',
+    endpoints: [
+      {
+        id: 'public-tracking',
+        category: 'tracking',
+        method: 'GET',
+        path: '/shipping/tracking/:code',
+        title: 'Public Live Parcel Tracking',
+        summary:
+          'Look up live warehouse & courier tracking status by tracking code, consignment ID, or order number. Safe to call directly from your storefront frontend.',
+        auth: 'PUBLIC',
+        badge: 'No Auth',
+        params: [
+          { name: 'code', in: 'path', type: 'string', required: true, description: 'Tracking code (e.g. SF-98451230) or Fulfillio order number (ORD-2026-8841).', example: 'SF-98451230' },
+        ],
+        responseExample: {
+          trackingCode: 'SF-98451230',
+          orderNumber: 'ORD-2026-8841',
+          courierProvider: 'STEADFAST',
+          status: 'DISPATCHED',
+          courierStatus: 'in_transit',
+          customerName: 'Tanvir Ahmed',
+          city: 'Dhaka',
+          updatedAt: '2026-11-30T17:12:00.000Z',
+          timeline: [
+            { step: 'Order Received & Allocated', at: '2026-11-30T10:15:00.000Z' },
+            { step: 'Packed & Barcode Verified', at: '2026-11-30T12:40:00.000Z' },
+            { step: 'Handed Over to Steadfast', at: '2026-11-30T15:00:00.000Z' },
+          ],
+        },
+      },
+      {
+        id: 'tracking-history',
+        category: 'tracking',
+        method: 'GET',
+        path: '/shipping/orders/:orderId/tracking-history',
+        title: 'Detailed Order Tracking Timeline',
+        summary:
+          'Fetch complete courier webhook events and warehouse scan timestamps for a specific order.',
+        auth: 'JWT_OR_API_KEY',
+        params: [
+          { name: 'orderId', in: 'path', type: 'string', required: true, description: 'Fulfillio Order ID.', example: 'ord_91f8c2a0' },
+        ],
+        responseExample: {
+          orderId: 'ord_91f8c2a0',
+          courierProvider: 'STEADFAST',
+          consignmentId: '1424107',
+          trackingCode: 'SF-98451230',
+          events: [
+            { status: 'picked_up', message: 'Parcel picked up from Dhaka Fulfillio Hub', timestamp: '2026-11-30T15:05:00.000Z' },
+            { status: 'in_transit', message: 'Arrived at Dhanmondi Delivery Hub', timestamp: '2026-11-30T17:12:00.000Z' },
+          ],
+        },
+      },
+    ],
+  },
+  {
+    id: 'memos-returns',
+    title: 'Memos & Returns API',
+    description:
+      'Retrieve your branded invoice/memo templates for order attribution and monitor returned (RTO) parcels & stock recovery.',
+    endpoints: [
+      {
+        id: 'list-memos',
+        category: 'memos-returns',
+        method: 'GET',
+        path: '/memos',
+        title: 'List Custom Memo Templates',
+        summary:
+          'Fetch all branded invoice/packing-slip templates and their immutable memoCode values so your checkout can attach the right memo per campaign or brand.',
+        auth: 'JWT_OR_API_KEY',
+        responseExample: {
+          templates: [
+            { id: 'memo_1', memoCode: 'MEMO-DEFAULT', name: 'Standard 4x6 Thermal', isDefault: true, paperSize: 'THERMAL_4X6' },
+            { id: 'memo_2', memoCode: 'MEMO-EID-PROMO', name: 'Eid Thank-You Slip', isDefault: false, paperSize: 'A5' },
+          ],
+        },
+      },
+      {
+        id: 'preview-memo',
+        category: 'memos-returns',
+        method: 'GET',
+        path: '/memos/preview/:orderId',
+        title: 'Preview Compiled Order Invoice',
+        summary: 'Compile and return the structured invoice data rendered for a specific order.',
+        auth: 'PUBLIC',
+        params: [
+          { name: 'orderId', in: 'path', type: 'string', required: true, description: 'Fulfillio Order ID.', example: 'ord_91f8c2a0' },
+        ],
+        responseExample: {
+          orderId: 'ord_91f8c2a0',
+          memoCode: 'MEMO-DEFAULT',
+          storeName: "Sabbir's Store",
+          paperSize: 'THERMAL_4X6',
+          codAmount: 1470,
+          barcode: 'ORD-2026-8841',
+        },
+      },
+      {
+        id: 'list-returns',
+        category: 'memos-returns',
+        method: 'GET',
+        path: '/returns',
+        title: 'List Returned Orders (RTO)',
+        summary: 'Retrieve all returned parcels, QC inspection outcomes, and automatic restock status.',
+        auth: 'JWT_OR_API_KEY',
+        responseExample: {
+          returns: [
+            {
+              id: 'ret_401',
+              orderNumber: 'ORD-2026-8710',
+              customerPhone: '01799887766',
+              qcStatus: 'RESTOCKED_GOOD',
+              restockedQuantity: 1,
+              damagedQuantity: 0,
+              receivedAt: '2026-11-29T11:20:00.000Z',
+            },
+          ],
+        },
+      },
+      {
+        id: 'return-stats',
+        category: 'memos-returns',
+        method: 'GET',
+        path: '/returns/stats',
+        title: 'Return Rate & Recovery Stats',
+        summary: 'Get aggregate RTO counts, undamaged restock rate, and quarantine metrics for your store.',
+        auth: 'JWT_OR_API_KEY',
+        responseExample: {
+          totalReturns: 18,
+          restockedUnits: 16,
+          damagedQuarantined: 2,
+          recoveryRatePercent: 88.9,
+        },
+      },
+    ],
+  },
+  {
+    id: 'billing',
+    title: 'Balance, Earnings & Payouts API',
+    description:
+      'Check your live COD wallet balance, pending return-window holds, claim matured earnings, and request withdrawals programmatically.',
+    endpoints: [
+      {
+        id: 'get-earnings',
+        category: 'billing',
+        method: 'GET',
+        path: '/billing/earnings',
+        title: 'Check Balance & COD Earnings',
+        summary:
+          'Returns your real-time withdrawable balance, ready-to-claim earnings, pending return-window holds, 3PL fee breakdown, and payout history.',
+        auth: 'JWT_OR_API_KEY',
+        badge: 'Balance',
+        params: [
+          { name: 'period', in: 'query', type: 'enum', required: false, description: 'Chart timeframe: THIS_MONTH, LAST_30_DAYS, LAST_6_MONTHS, ALL_TIME.', example: 'THIS_MONTH' },
+        ],
+        responseExample: {
+          summary: {
+            availableBalance: 48200,
+            readyToClaim: 12450,
+            withdrawableTotal: 60650,
+            pendingEarnings: 18900,
+            totalPaidOut: 315000,
+            completedOrdersCount: 284,
+            nextScheduledPayoutDate: '2026-12-05',
+          },
+        },
+      },
+      {
+        id: 'claim-earnings',
+        category: 'billing',
+        method: 'POST',
+        path: '/billing/earnings/claim',
+        title: 'Claim Ready Earnings to Wallet',
+        summary:
+          'Move matured (post-return-window) order earnings from READY_TO_CLAIM into your withdrawable wallet balance.',
+        auth: 'JWT_OR_API_KEY',
+        requestBody: {
+          claimAll: true,
+        },
+        responseExample: {
+          claimedCount: 9,
+          claimedAmount: 12450,
+          newAvailableBalance: 60650,
+        },
+      },
+      {
+        id: 'create-payout',
+        category: 'billing',
+        method: 'POST',
+        path: '/billing/payout-requests',
+        title: 'Request Payout Withdrawal',
+        summary:
+          'Submit a withdrawal request to your bKash, Nagad, Rocket, or Bank account directly via API.',
+        auth: 'JWT_OR_API_KEY',
+        params: [
+          { name: 'amount', in: 'body', type: 'number', required: true, description: 'Withdrawal amount in BDT (must be <= availableBalance).', example: '25000' },
+          { name: 'method', in: 'body', type: 'enum', required: true, description: 'BKASH, NAGAD, ROCKET, or BANK_TRANSFER.', example: 'BKASH' },
+          { name: 'provider', in: 'body', type: 'string', required: true, description: 'Provider or bank name.', example: 'bKash Merchant' },
+          { name: 'accountNumber', in: 'body', type: 'string', required: true, description: 'Wallet number or bank account number.', example: '01711223344' },
+          { name: 'accountHolder', in: 'body', type: 'string', required: false, description: 'Account holder name.', example: 'Sabbir Ahmed' },
+        ],
+        requestBody: {
+          amount: 25000,
+          method: 'BKASH',
+          provider: 'bKash Personal',
+          accountNumber: '01711223344',
+          accountHolder: 'Sabbir Ahmed',
+          remarks: 'Weekly COD withdrawal',
+        },
+        responseExample: {
+          id: 'pay_7721',
+          requestCode: 'PAY-2026-0412',
+          amount: 25000,
+          method: 'BKASH',
+          status: 'PENDING',
+          requestedAt: '2026-11-30T18:00:00.000Z',
+        },
+      },
+    ],
+  },
+  {
+    id: 'integrations',
+    title: 'WooCommerce & Store Sync API',
+    description:
+      'Dedicated API-key-protected endpoints for WooCommerce, Shopify, and custom storefront plugins.',
+    endpoints: [
+      {
+        id: 'wc-sync-product',
+        category: 'integrations',
+        method: 'POST',
+        path: '/integrations/woocommerce/products',
+        title: 'Sync Storefront Product',
+        summary:
+          'Upsert a product from WooCommerce or custom CMS into Fulfillio using your X-Fulfillio-Api-Key.',
+        auth: 'API_KEY',
+        requestBody: {
+          externalId: 'wc_prod_512',
+          title: 'Classic Leather Wallet',
+          sku: 'WALLET-BLK-01',
+          price: 890,
+          barcode: '8941234567890',
+        },
+        responseExample: {
+          success: true,
+          productId: 'prod_9012',
+          sku: 'WALLET-BLK-01',
+          syncedAt: '2026-11-30T18:10:00.000Z',
+        },
+      },
+      {
+        id: 'wc-order-webhook',
+        category: 'integrations',
+        method: 'POST',
+        path: '/integrations/woocommerce/orders',
+        title: 'Ingest WooCommerce Order Webhook',
+        summary:
+          'Point your WooCommerce "Order Created" webhook directly here with X-Fulfillio-Api-Key to automatically attribute memo_code and queue packing.',
+        auth: 'API_KEY',
+        requestBody: {
+          id: 'WC-9045',
+          memo_code: 'MEMO-DEFAULT',
+          billing: {
+            first_name: 'Rafi',
+            last_name: 'Islam',
+            phone: '01755667788',
+            address_1: 'Mirpur 10, Dhaka',
+          },
+          total: '1250',
+          line_items: [{ sku: 'WALLET-BLK-01', quantity: 1, price: 890 }],
+        },
+        responseExample: {
+          success: true,
+          orderNumber: 'WC-9045',
+          memoCode: 'MEMO-DEFAULT',
+          status: 'ALLOCATED',
+          message: 'WooCommerce order WC-9045 attributed to memo MEMO-DEFAULT and queued for packing.',
+        },
+      },
+    ],
+  },
+];
+
+export const WEBHOOK_EVENTS: WebhookEventDoc[] = [
+  {
+    event: 'order.dispatched',
+    category: 'Orders',
+    title: 'Order Dispatched to Courier',
+    description: 'Fired the moment your packed parcel is booked and handed over to Steadfast, Pathao, or RedX with a live tracking code.',
+    payload: {
+      event: 'order.dispatched',
+      timestamp: 1796045400000,
+      payload: {
+        orderId: 'ord_91f8c2a0',
+        orderNumber: 'ORD-2026-8841',
+        externalOrderId: 'WEB-2026-1042',
+        status: 'DISPATCHED',
+        courierProvider: 'STEADFAST',
+        consignmentId: '1424107',
+        trackingCode: 'SF-98451230',
+        trackingUrl: 'https://fulfillio.online/track/SF-98451230',
+        codAmount: 1470,
+        dispatchedAt: '2026-11-30T15:00:00.000Z',
+      },
+    },
+  },
+  {
+    event: 'order.delivered',
+    category: 'Orders',
+    title: 'Order Delivered & COD Collected',
+    description: 'Fired when the courier confirms delivery. Update your website order to "Completed" and trigger customer review SMS/emails.',
+    payload: {
+      event: 'order.delivered',
+      timestamp: 1796131800000,
+      payload: {
+        orderId: 'ord_91f8c2a0',
+        orderNumber: 'ORD-2026-8841',
+        externalOrderId: 'WEB-2026-1042',
+        status: 'DELIVERED',
+        courierProvider: 'STEADFAST',
+        trackingCode: 'SF-98451230',
+        codCollected: 1470,
+        deliveryCharge: 70,
+        handlingFee: 25,
+        netMerchantEarning: 1375,
+        deliveredAt: '2026-12-01T14:22:00.000Z',
+      },
+    },
+  },
+  {
+    event: 'order.partial_delivered',
+    category: 'Orders',
+    title: 'Partial Delivery Completed',
+    description: 'Fired when the customer accepted a subset of items and paid a reduced COD amount.',
+    payload: {
+      event: 'order.partial_delivered',
+      timestamp: 1796132400000,
+      payload: {
+        orderId: 'ord_91f8c2a0',
+        orderNumber: 'ORD-2026-8841',
+        externalOrderId: 'WEB-2026-1042',
+        status: 'PARTIAL_DELIVERED',
+        originalCodAmount: 1470,
+        codCollected: 750,
+        returnedItemsCount: 1,
+        note: 'Customer kept 1 unit and returned 1 unit due to size.',
+      },
+    },
+  },
+  {
+    event: 'order.returned',
+    category: 'Orders',
+    title: 'Order Returned (RTO) & Restocked',
+    description: 'Fired when a cancelled/unclaimed parcel returns to the Fulfillio hub and passes QC restocking.',
+    payload: {
+      event: 'order.returned',
+      timestamp: 1796218200000,
+      payload: {
+        orderId: 'ord_91f8c2a0',
+        orderNumber: 'ORD-2026-8841',
+        externalOrderId: 'WEB-2026-1042',
+        status: 'RETURNED',
+        restockedGoodQty: 2,
+        damagedQuarantineQty: 0,
+        reason: 'Customer phone unreachable after 3 courier attempts',
+      },
+    },
+  },
+  {
+    event: 'order.packed',
+    category: 'Orders',
+    title: 'Order Packed & Barcode Verified',
+    description: 'Fired when warehouse staff complete barcode scan verification and print your custom memo.',
+    payload: {
+      event: 'order.packed',
+      timestamp: 1796038200000,
+      payload: {
+        orderId: 'ord_91f8c2a0',
+        orderNumber: 'ORD-2026-8841',
+        externalOrderId: 'WEB-2026-1042',
+        status: 'PACKED',
+        memoCode: 'MEMO-DEFAULT',
+        packagingType: 'POLY_SMALL',
+        verifiedItemsCount: 2,
+      },
+    },
+  },
+  {
+    event: 'inventory.low_stock',
+    category: 'Inventory',
+    title: 'Low Warehouse Stock Alert',
+    description: 'Fired when a SKU variant drops below your configured low-stock threshold so your store can mark low stock or trigger restock.',
+    payload: {
+      event: 'inventory.low_stock',
+      timestamp: 1796050000000,
+      payload: {
+        productId: 'prod_881a',
+        variantId: 'var_991',
+        sku: 'MC101-POLO-BLK-L',
+        availableStock: 4,
+        threshold: 5,
+        binCode: 'A-02-04',
+      },
+    },
+  },
+  {
+    event: 'payout.paid',
+    category: 'Billing',
+    title: 'COD Payout Settled',
+    description: 'Fired when Fulfillio completes your bKash/Nagad/Bank payout with a verified TrxID and digital receipt.',
+    payload: {
+      event: 'payout.paid',
+      timestamp: 1796300000000,
+      payload: {
+        payoutId: 'pay_7721',
+        requestCode: 'PAY-2026-0412',
+        amount: 25000,
+        method: 'BKASH',
+        trxId: 'BKS9A8F210X',
+        paidAt: '2026-12-03T11:00:00.000Z',
+      },
+    },
+  },
+  {
+    event: 'ping.test_event',
+    category: 'System',
+    title: 'Webhook Test Ping',
+    description: 'Sent when you click "Send Test Ping" inside Merchant Portal → API Keys & Webhooks.',
+    payload: {
+      event: 'ping.test_event',
+      timestamp: 1796040000000,
+      payload: {
+        message: 'Test ping handshake verified by Fulfillio dispatcher',
+        merchantCode: 'MC-101',
+      },
+    },
+  },
+];
+
+export const ERROR_CODES: ErrorCodeDoc[] = [
+  {
+    code: 200,
+    name: 'OK',
+    description: 'Request succeeded and returned the requested resource.',
+    resolution: 'No action needed.',
+  },
+  {
+    code: 201,
+    name: 'Created',
+    description: 'New order, product, restock, or payout resource was created.',
+    resolution: 'Store the returned id / orderNumber for future lookups.',
+  },
+  {
+    code: 400,
+    name: 'Bad Request',
+    description: 'Missing required fields (e.g. memoCode or items), invalid enum value, or invalid state transition.',
+    resolution: 'Inspect the message field in the JSON error response and verify payload types.',
+  },
+  {
+    code: 401,
+    name: 'Unauthorized',
+    description: 'Missing, invalid, or revoked X-Fulfillio-Api-Key or expired Bearer JWT token.',
+    resolution: 'Verify your key in Merchant Portal → API Keys and ensure your merchant account is APPROVED.',
+  },
+  {
+    code: 403,
+    name: 'Forbidden',
+    description: 'Your API key or role does not have permission to access another merchant resource.',
+    resolution: 'Ensure you are only querying order/product IDs belonging to your own merchant account.',
+  },
+  {
+    code: 404,
+    name: 'Not Found',
+    description: 'The specified orderId, productId, or tracking code does not exist.',
+    resolution: 'Double-check the ID or tracking code format.',
+  },
+  {
+    code: 429,
+    name: 'Too Many Requests',
+    description: 'API rate limit exceeded (default: 120 requests/minute per API key).',
+    resolution: 'Use POST /api/orders/bulk for batch order imports and implement exponential backoff.',
+  },
+  {
+    code: 500,
+    name: 'Internal Server Error',
+    description: 'Unexpected server error on Fulfillio infrastructure.',
+    resolution: 'Retry with exponential backoff; contact support@fulfillio.online if persistent.',
+  },
+];
+
+/**
+ * Dynamically generate idiomatic, copy-ready code snippets for any endpoint
+ */
+export function generateEndpointSnippet(
+  endpoint: ApiEndpointDoc,
+  lang: CodeLang,
+  baseUrl: string = DEFAULT_API_BASE_URL,
+): string {
+  const resolvedPath = endpoint.path
+    .replace(':id', 'ord_91f8c2a0')
+    .replace(':orderId', 'ord_91f8c2a0')
+    .replace(':phone', '01711223344')
+    .replace(':code', 'SF-98451230');
+
+  const queryParams = (endpoint.params || [])
+    .filter((p) => p.in === 'query' && p.example)
+    .slice(0, 2)
+    .map((p) => `${p.name}=${encodeURIComponent(p.example || '')}`)
+    .join('&');
+
+  const fullUrl = `${baseUrl}${resolvedPath}${queryParams ? `?${queryParams}` : ''}`;
+  const hasBody = Boolean(endpoint.requestBody) && ['POST', 'PUT', 'PATCH'].includes(endpoint.method);
+  const bodyJson = hasBody ? JSON.stringify(endpoint.requestBody, null, 2) : '';
+  const needsAuth = endpoint.auth !== 'PUBLIC';
+
+  if (lang === 'curl') {
+    const lines = [`curl -X ${endpoint.method} "${fullUrl}" \\`];
+    if (needsAuth) {
+      lines.push(`  -H "X-Fulfillio-Api-Key: ful_live_your_api_key_here" \\`);
+      lines.push(`  -H "X-Merchant-Code: MC-101" \\`);
+    }
+    lines.push(`  -H "Content-Type: application/json"${hasBody ? ' \\' : ''}`);
+    if (hasBody) {
+      lines.push(`  -d '${bodyJson}'`);
+    }
+    return lines.join('\n');
+  }
+
+  if (lang === 'javascript') {
+    const headerLines = [
+      needsAuth ? `    'X-Fulfillio-Api-Key': process.env.FULFILLIO_API_KEY,` : null,
+      needsAuth ? `    'X-Merchant-Code': 'MC-101',` : null,
+      `    'Content-Type': 'application/json',`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    return `const response = await fetch('${fullUrl}', {
+  method: '${endpoint.method}',
+  headers: {
+${headerLines}
+  },${
+      hasBody
+        ? `
+  body: JSON.stringify(${bodyJson.replace(/\n/g, '\n  ')}),`
+        : ''
+    }
+});
+
+if (!response.ok) {
+  throw new Error(\`Fulfillio API Error: \${response.status}\`);
+}
+
+const data = await response.json();
+console.log(data);`;
+  }
+
+  if (lang === 'php') {
+    const headerArr = [
+      needsAuth ? `    'X-Fulfillio-Api-Key: ' . getenv('FULFILLIO_API_KEY'),` : null,
+      needsAuth ? `    'X-Merchant-Code: MC-101',` : null,
+      `    'Content-Type: application/json',`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const bodySetup = hasBody
+      ? `\n$payload = json_encode(${bodyJson
+          .replace(/\{/g, '[')
+          .replace(/\}/g, ']')
+          .replace(/"([^"]+)":/g, "'$1' =>")});\n`
+      : '';
+
+    return `<?php${bodySetup}
+$ch = curl_init('${fullUrl}');
+curl_setopt_array($ch, [
+  CURLOPT_RETURNTRANSFER => true,
+  CURLOPT_CUSTOMREQUEST  => '${endpoint.method}',
+  CURLOPT_HTTPHEADER     => [
+${headerArr}
+  ],${hasBody ? '\n  CURLOPT_POSTFIELDS     => $payload,' : ''}
+  CURLOPT_TIMEOUT        => 15,
+]);
+
+$response = curl_exec($ch);
+$httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+curl_close($ch);
+
+$data = json_decode($response, true);
+print_r($data);`;
+  }
+
+  // Python (requests)
+  const pyHeaders = [
+    needsAuth ? `    "X-Fulfillio-Api-Key": os.environ["FULFILLIO_API_KEY"],` : null,
+    needsAuth ? `    "X-Merchant-Code": "MC-101",` : null,
+    `    "Content-Type": "application/json",`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const pyPayload = hasBody
+    ? `\npayload = ${bodyJson
+        .replace(/: true/g, ': True')
+        .replace(/: false/g, ': False')
+        .replace(/: null/g, ': None')}\n`
+    : '';
+
+  return `import os
+import requests
+
+url = "${fullUrl}"
+headers = {
+${pyHeaders}
+}${pyPayload}
+response = requests.${endpoint.method.toLowerCase()}(url, headers=headers${hasBody ? ', json=payload' : ''}, timeout=15)
+response.raise_for_status()
+print(response.json())`;
+}
