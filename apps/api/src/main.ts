@@ -4,7 +4,9 @@ import { json, urlencoded } from 'express';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  // Disable Nest's default bodyParser so our custom 50MB json() middleware runs first
+  // and reliably populates req.rawBody for HMAC-SHA256 webhook signature verification.
+  const app = await NestFactory.create(AppModule, { bodyParser: false });
 
   // Increase payload limit to 50MB and capture rawBody for HMAC webhook signature verification
   app.use(

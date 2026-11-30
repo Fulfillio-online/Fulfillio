@@ -419,25 +419,38 @@ export class ShippingService {
       );
     }
 
-    const orderMap = new Map(orders.map((o) => [o.id, o]));
+    const orderMap = new Map<string, any>();
+    for (const o of orders) {
+      orderMap.set(o.id, o);
+      if (o.externalOrderId) {
+        orderMap.set(o.externalOrderId, o);
+      }
+    }
     const results: CourierBulkBookingItemDto[] = [];
     const eligibleOrders: any[] = [];
+    const seenOrderIds = new Set<string>();
 
-    for (const id of orderIds) {
+    for (const rawId of orderIds) {
+      const id = String(rawId || '').replace(/^#/, '').trim();
       const ord = orderMap.get(id);
       if (!ord) {
         results.push({ orderId: id, invoice: id, success: false, error: 'Order not found' });
-      } else if (ord.consignmentId && ord.trackingCode) {
-        results.push({
-          orderId: ord.id,
-          invoice: ord.externalOrderId || ord.id,
-          success: false,
-          consignmentId: ord.consignmentId,
-          trackingCode: ord.trackingCode,
-          error: `Already booked (${ord.trackingCode})`,
-        });
+      } else if (seenOrderIds.has(ord.id)) {
+        continue;
       } else {
-        eligibleOrders.push(ord);
+        seenOrderIds.add(ord.id);
+        if (ord.consignmentId && ord.trackingCode) {
+          results.push({
+            orderId: ord.id,
+            invoice: ord.externalOrderId || ord.id,
+            success: false,
+            consignmentId: ord.consignmentId,
+            trackingCode: ord.trackingCode,
+            error: `Already booked (${ord.trackingCode})`,
+          });
+        } else {
+          eligibleOrders.push(ord);
+        }
       }
     }
 

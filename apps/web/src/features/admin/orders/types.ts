@@ -43,6 +43,7 @@ export interface OrderItem {
 
 export interface WarehousePipelineOrder {
   id: string;
+  dbId?: string;
   createdAt: string;
   createdAtIso?: string;
   dbStatus?: string;
@@ -78,6 +79,7 @@ export interface WarehousePipelineOrder {
   paymentStatus?: 'Paid' | 'Partial' | 'Unpaid';
   courier: CourierPartner;
   trackingCode?: string;
+  consignmentId?: string;
   stage: OrderStage;
   holdReason?: string;
   isMemoPrinted?: boolean;

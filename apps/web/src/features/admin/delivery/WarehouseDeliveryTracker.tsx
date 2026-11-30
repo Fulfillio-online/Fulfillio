@@ -66,6 +66,8 @@ export function WarehouseDeliveryTracker({
       for (const o of dbOrders) {
         const deliveryStatus = mapDbStatusToDeliveryStatus(o.dbStatus);
         if (!deliveryStatus) continue;
+        // Do not show unbooked parcels in the Delivery & Dispatch Tracker
+        if (deliveryStatus === 'IN_TRANSIT' && !o.trackingCode && !o.consignmentId) continue;
         mapped.push({
           id: o.id,
           dispatchedAt: o.createdAt || 'Today',
@@ -78,7 +80,7 @@ export function WarehouseDeliveryTracker({
           customerPhone: o.customerPhone || '',
           city: o.city || 'Dhaka',
           courier: normalizeCourier(o.courier),
-          trackingCode: o.trackingCode || `TRK-${o.id}`,
+          trackingCode: o.trackingCode || o.consignmentId || '—',
           codAmount: Number(o.codAmount) || 0,
           status: deliveryStatus,
         });

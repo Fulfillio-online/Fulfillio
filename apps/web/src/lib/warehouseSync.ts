@@ -3508,7 +3508,7 @@ const DB_STAGE_MAP: Record<string, OrderStage> = {
   ON_HOLD_STOCK: 'WAITING',
   ON_HOLD_FRAUD: 'WAITING',
   PACKED: 'PACK',
-  DISPATCHED: 'DISPATCH',
+  DISPATCHED: 'HANDED_OVER',
   DELIVERED: 'HANDED_OVER',
   PARTIAL_DELIVERED: 'HANDED_OVER',
   RETURNED: 'CANCELLED',
@@ -3611,6 +3611,7 @@ export function mapDbOrderToWarehouseOrder(o: any): WarehousePipelineOrder {
 
   return {
     id: cleanId,
+    dbId: o.id ? String(o.id) : undefined,
     createdAt: o.createdAt ? new Date(o.createdAt).toLocaleString() : 'Today',
     createdAtIso: o.createdAt ? new Date(o.createdAt).toISOString() : undefined,
     dbStatus: o.status || undefined,
@@ -3656,12 +3657,15 @@ export function mapDbOrderToWarehouseOrder(o: any): WarehousePipelineOrder {
       return '';
     })() as CourierPartner,
     trackingCode: o.trackingCode || undefined,
+    consignmentId: o.consignmentId || undefined,
     stage:
-      o.status === 'PACKED' && o.isMemoPrinted
+      o.status === 'PACKED' && (o.isMemoPrinted || o.consignmentId || o.trackingCode)
+        ? 'DISPATCH'
+        : o.status === 'DISPATCHED' && !o.consignmentId && !o.trackingCode
         ? 'DISPATCH'
         : DB_STAGE_MAP[o.status] || 'PICK',
     isMemoPrinted: Boolean(o.isMemoPrinted),
-    isCourierBooked: Boolean(o.trackingCode),
+    isCourierBooked: Boolean(o.consignmentId || o.trackingCode),
   };
 }
 

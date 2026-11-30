@@ -132,8 +132,11 @@ export class ShippingRepository {
   }
 
   async findOrderForBooking(orderId: string) {
-    return this.prisma.order.findUnique({
-      where: { id: orderId },
+    const cleanId = String(orderId || '').replace(/^#/, '').trim();
+    return this.prisma.order.findFirst({
+      where: {
+        OR: [{ id: cleanId }, { externalOrderId: cleanId }],
+      },
       include: {
         items: {
           include: {
@@ -148,8 +151,11 @@ export class ShippingRepository {
   }
 
   async findOrdersForBulkBooking(orderIds: string[]) {
+    const cleanIds = orderIds.map((id) => String(id || '').replace(/^#/, '').trim()).filter(Boolean);
     return this.prisma.order.findMany({
-      where: { id: { in: orderIds } },
+      where: {
+        OR: [{ id: { in: cleanIds } }, { externalOrderId: { in: cleanIds } }],
+      },
       include: {
         items: {
           include: {

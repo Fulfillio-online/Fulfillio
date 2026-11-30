@@ -2,7 +2,8 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
-import { CheckCircle2, ListOrdered } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ListOrdered } from 'lucide-react';
+import { shippingApi } from '@/lib/api/shippingApi';
 import {
   CourierPartner,
   PendingConfirmationAction,
@@ -64,7 +65,7 @@ export function OrdersPipelineManager({
   const [currentPage, setCurrentPage] = useState<number>(1);
 
   // Modals & Printing State
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [previewMemoOrder, setPreviewMemoOrder] = useState<WarehousePipelineOrder | null>(null);
   const [printMode, setPrintMode] = useState<'MEMOS' | 'PICK_SHEET' | 'MANIFEST' | null>(null);
   const [printingOrders, setPrintingOrders] = useState<WarehousePipelineOrder[]>([]);
@@ -172,9 +173,12 @@ export function OrdersPipelineManager({
     onTabChange?.(tab);
   };
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 3400);
+  const showToast = (msg: string, type: 'success' | 'error' = 'success') => {
+    setToast({ message: msg, type });
+    setTimeout(
+      () => setToast((prev) => (prev?.message === msg ? null : prev)),
+      type === 'error' ? 6000 : 3800
+    );
   };
 
   // Printing trigger
@@ -288,14 +292,7 @@ export function OrdersPipelineManager({
 
   const handleInlineCourierChange = (orderId: string, newCourier: CourierPartner) => {
     updateOrdersAndPersist((prev) =>
-      prev.map((o) => {
-        if (o.id !== orderId) return o;
-        const updatedTracking =
-          o.isCourierBooked && newCourier
-            ? `TRK-${newCourier.slice(0, 3).toUpperCase()}-${Math.floor(100000 + Math.random() * 900000)}`
-            : o.trackingCode;
-        return { ...o, courier: newCourier, trackingCode: updatedTracking };
-      })
+      prev.map((o) => (o.id === orderId ? { ...o, courier: newCourier } : o))
     );
     const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
     fetch(`${API_BASE}/orders/${encodeURIComponent(orderId)}/courier`, {
@@ -311,7 +308,7 @@ export function OrdersPipelineManager({
   };
 
   // Execute Confirmed Stage Actions
-  const handleConfirmAction = (
+  const handleConfirmAction = async (
     action: PendingConfirmationAction,
     holdReasonInput?: string,
     courierOverride?: 'KEEP_ORDER_COURIER' | CourierPartner
@@ -351,11 +348,13 @@ export function OrdersPipelineManager({
 
       case 'PRINT_AND_PACK':
         ids.forEach((id) =>
-          updateOrderStatusInDatabase(id, 'DISPATCHED', { isMemoPrinted: true }).catch(() => {})
+          updateOrderStatusInDatabase(id, 'PACKED', { isMemoPrinted: true }).catch(() => {})
         );
         updateOrdersAndPersist((prev) =>
           prev.map((o) =>
-            ids.includes(o.id) ? { ...o, stage: 'DISPATCH', isMemoPrinted: true } : o
+            ids.includes(o.id)
+              ? { ...o, stage: 'DISPATCH', dbStatus: 'PACKED', isMemoPrinted: true }
+              : o
           )
         );
         setSelectedIds([]);
@@ -370,57 +369,148 @@ export function OrdersPipelineManager({
           (o) => (courierOverride === 'KEEP_ORDER_COURIER' || !courierOverride) && !o.courier
         );
         if (missingCourier) {
-          showToast('Please select a Courier Partner before booking dispatch.');
+          showToast('Please select a Courier Partner before booking dispatch.', 'error');
           setPendingAction(null);
           return;
         }
-        const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
-        ids.forEach((id) => {
-          updateOrderStatusInDatabase(id, 'DISPATCHED').catch(() => {});
-          if (courierOverride && courierOverride !== 'KEEP_ORDER_COURIER') {
-            fetch(`${API_BASE}/orders/${encodeURIComponent(id)}/courier`, {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
-              body: JSON.stringify({ courierProvider: courierOverride }),
-            }).catch(() => {});
+
+        const toProviderCode = (partner: CourierPartner): 'STEADFAST' | 'PATHAO' | 'REDX' => {
+          const upper = String(partner || '').toUpperCase();
+          if (upper.includes('PATHAO')) return 'PATHAO';
+          if (upper.includes('REDX')) return 'REDX';
+          return 'STEADFAST';
+        };
+
+        // Group selected orders by target courier provider
+        const grouped = new Map<
+          'STEADFAST' | 'PATHAO' | 'REDX',
+          { partner: CourierPartner; orders: WarehousePipelineOrder[] }
+        >();
+        for (const ord of action.orders) {
+          const finalCourier: CourierPartner =
+            courierOverride === 'KEEP_ORDER_COURIER' || !courierOverride
+              ? ord.courier
+              : courierOverride;
+          const providerCode = toProviderCode(finalCourier);
+          const bucket = grouped.get(providerCode) || { partner: finalCourier, orders: [] };
+          bucket.orders.push(ord);
+          grouped.set(providerCode, bucket);
+        }
+
+        const bookedMap = new Map<
+          string,
+          { courier: CourierPartner; trackingCode: string; consignmentId: string }
+        >();
+        const errors: string[] = [];
+
+        for (const [providerCode, bucket] of grouped.entries()) {
+          if (bucket.orders.length === 1) {
+            const ord = bucket.orders[0];
+            try {
+              const res = await shippingApi.bookConsignment({
+                orderId: ord.dbId || ord.id,
+                provider: providerCode,
+              });
+              bookedMap.set(ord.id, {
+                courier: bucket.partner,
+                trackingCode: res.trackingCode,
+                consignmentId: res.consignmentId,
+              });
+            } catch (err: any) {
+              errors.push(`${ord.id}: ${err?.message || 'Courier booking failed'}`);
+            }
+          } else {
+            try {
+              const res = await shippingApi.bookBulkConsignments({
+                orderIds: bucket.orders.map((o) => o.dbId || o.id),
+                provider: providerCode,
+              });
+              for (const item of res.results || []) {
+                const matched = bucket.orders.find(
+                  (o) =>
+                    o.dbId === item.orderId ||
+                    o.id === item.orderId ||
+                    o.id === item.invoice
+                );
+                if (item.success && item.trackingCode && item.consignmentId && matched) {
+                  bookedMap.set(matched.id, {
+                    courier: bucket.partner,
+                    trackingCode: item.trackingCode,
+                    consignmentId: item.consignmentId,
+                  });
+                } else if (!item.success) {
+                  errors.push(
+                    `${matched?.id || item.invoice || item.orderId}: ${item.error || 'Booking failed'}`
+                  );
+                }
+              }
+            } catch (err: any) {
+              errors.push(`${providerCode} bulk booking failed: ${err?.message || 'API error'}`);
+            }
           }
-        });
-        updateOrdersAndPersist((prev) =>
-          prev.map((o) => {
-            if (!ids.includes(o.id)) return o;
-            const finalCourier: CourierPartner =
-              courierOverride === 'KEEP_ORDER_COURIER' || !courierOverride
-                ? o.courier
-                : courierOverride;
-            const prefix = (finalCourier || 'STR').slice(0, 3).toUpperCase();
-            const code = `TRK-${prefix}-${Math.floor(100000 + Math.random() * 900000)}`;
-            return {
-              ...o,
-              courier: finalCourier,
-              stage: 'DISPATCH',
-              isCourierBooked: true,
-              trackingCode: code,
-            };
-          })
-        );
-        setSelectedIds([]);
-        showToast(`Booked ${ids.length} parcel(s) in Courier API with Tracking ID!`);
+        }
+
+        if (bookedMap.size > 0) {
+          updateOrdersAndPersist((prev) =>
+            prev.map((o) => {
+              const booked = bookedMap.get(o.id);
+              if (!booked) return o;
+              return {
+                ...o,
+                courier: booked.courier,
+                stage: 'DISPATCH',
+                isCourierBooked: true,
+                trackingCode: booked.trackingCode,
+                consignmentId: booked.consignmentId,
+              };
+            })
+          );
+          setSelectedIds([]);
+        }
+
+        if (bookedMap.size > 0 && errors.length === 0) {
+          showToast(
+            `Booked ${bookedMap.size} parcel(s) via Courier API with live Tracking ID!`,
+            'success'
+          );
+        } else if (bookedMap.size > 0 && errors.length > 0) {
+          showToast(
+            `Booked ${bookedMap.size} parcel(s), ${errors.length} failed: ${errors[0]}`,
+            'error'
+          );
+        } else {
+          showToast(
+            `Courier booking failed — ${errors[0] || 'Check courier API settings in Admin > Couriers.'}`,
+            'error'
+          );
+        }
         break;
       }
 
-      case 'CONFIRM_HANDOVER':
-        ids.forEach((id) => updateOrderStatusInDatabase(id, 'DELIVERED').catch(() => {}));
+      case 'CONFIRM_HANDOVER': {
+        const unbooked = action.orders.filter((o) => !o.isCourierBooked || !o.trackingCode);
+        if (unbooked.length > 0) {
+          showToast(
+            `Book courier first before handover (${unbooked.length} order(s) have no Tracking ID yet).`,
+            'error'
+          );
+          setPendingAction(null);
+          return;
+        }
+        const results = await Promise.all(
+          ids.map((id) => updateOrderStatusInDatabase(id, 'DISPATCHED'))
+        );
+        if (results.some((ok) => !ok)) {
+          showToast('Some orders failed to update to DISPATCHED in database. Please retry.', 'error');
+        }
         updateOrdersAndPersist((prev) =>
           prev.map((o) => {
             if (!ids.includes(o.id)) return o;
-            const prefix = o.courier.slice(0, 3).toUpperCase();
-            const code =
-              o.trackingCode || `TRK-${prefix}-${Math.floor(100000 + Math.random() * 900000)}`;
             return {
               ...o,
               stage: 'HANDED_OVER',
+              dbStatus: 'DISPATCHED',
               isCourierBooked: true,
-              trackingCode: code,
               handedOverAt: 'Just now',
             };
           })
@@ -430,6 +520,7 @@ export function OrdersPipelineManager({
           `${ids.length} parcel(s) handed over to courier & moved to Delivery Tracker!`
         );
         break;
+      }
 
       case 'CANCEL_ORDER': {
         const cancelReason = holdReasonInput?.trim() || 'Cancelled from Order Pipeline';
@@ -460,9 +551,17 @@ export function OrdersPipelineManager({
   return (
     <div className="space-y-6">
       {toast && (
-        <div className="fixed top-6 right-6 z-50 bg-orange-600 text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2 text-xs font-bold animate-in fade-in">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{toast}</span>
+        <div
+          className={`fixed top-6 right-6 z-50 px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2 text-xs font-bold animate-in fade-in max-w-md ${
+            toast.type === 'error' ? 'bg-rose-600 text-white' : 'bg-orange-600 text-white'
+          }`}
+        >
+          {toast.type === 'error' ? (
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          )}
+          <span>{toast.message}</span>
         </div>
       )}
 
@@ -662,12 +761,14 @@ export function OrdersPipelineManager({
           const targetOrder = previewMemoOrder;
           setPreviewMemoOrder(null);
           if (targetOrder.stage === 'PACK') {
-            updateOrderStatusInDatabase(targetOrder.id, 'DISPATCHED', {
+            updateOrderStatusInDatabase(targetOrder.id, 'PACKED', {
               isMemoPrinted: true,
             }).catch(() => {});
             updateOrdersAndPersist((prev) =>
               prev.map((o) =>
-                o.id === targetOrder.id ? { ...o, stage: 'DISPATCH', isMemoPrinted: true } : o
+                o.id === targetOrder.id
+                  ? { ...o, stage: 'DISPATCH', dbStatus: 'PACKED', isMemoPrinted: true }
+                  : o
               )
             );
             showToast(
