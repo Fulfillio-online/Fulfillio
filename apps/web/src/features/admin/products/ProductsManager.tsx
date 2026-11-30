@@ -901,12 +901,18 @@ export function ProductsManager({
     finalBin: string,
     acceptStockNow?: boolean,
     rejectionReason?: string,
-    variantStocks?: Record<string, number>
+    variantStocks?: Record<string, number>,
+    qcNotes?: string,
+    declaredQty?: number
   ) => {
     setApprovalModalData(null);
     if (mode === 'APPROVE') {
       const isStockAccepted = acceptStockNow !== false;
       const actualStock = isStockAccepted ? finalQty : 0;
+      const cleanQcNotes = qcNotes?.trim() || undefined;
+      const resolvedDeclared =
+        typeof declaredQty === 'number' ? declaredQty : product.stock;
+      const approvedAtIso = new Date().toISOString();
 
       setProducts((prev) => {
         const next = prev.map((p) => {
@@ -934,6 +940,10 @@ export function ProductsManager({
               stockAccepted: true,
               stockStatus: actualStock > 0 ? ('IN_STOCK' as const) : ('OUT_OF_STOCK' as const),
               variantsList: updatedVariants.length > 0 ? updatedVariants : p.variantsList,
+              qcInspectionNotes: cleanQcNotes ?? p.qcInspectionNotes,
+              declaredStock: resolvedDeclared,
+              acceptedStock: actualStock,
+              approvedAt: approvedAtIso,
               submittedAt: 'Approved just now',
             };
           }
@@ -949,7 +959,15 @@ export function ProductsManager({
       });
 
       // Persist directly to PostgreSQL database
-      approveProductInDatabase(product.id, finalBin, actualStock, isStockAccepted, variantStocks);
+      approveProductInDatabase(
+        product.id,
+        finalBin,
+        actualStock,
+        isStockAccepted,
+        variantStocks,
+        cleanQcNotes,
+        resolvedDeclared
+      );
 
       if (typeof window !== 'undefined') {
         window.dispatchEvent(

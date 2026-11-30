@@ -9,6 +9,7 @@ import { StockRequestsTable } from '@/features/merchant/portal/products/componen
 export default function MerchantStockRequestsPage() {
   const {
     profile,
+    products,
     stockRequests,
     stockManageRequests,
     refreshStockManageRequests,
@@ -70,20 +71,51 @@ export default function MerchantStockRequestsPage() {
     });
   }, [stockRequests, statusFilter, typeFilter, searchQuery]);
 
+  const filteredQcIntakeProducts = useMemo(() => {
+    if (statusFilter === 'PENDING' || statusFilter === 'REJECTED') return [];
+    const q = searchQuery.trim().toLowerCase();
+    return products.filter((p) => {
+      const hasNote = Boolean(p.qcInspectionNotes && p.qcInspectionNotes.trim());
+      const hasDiscrepancy =
+        p.declaredStock !== undefined &&
+        p.acceptedStock !== undefined &&
+        p.declaredStock !== p.acceptedStock;
+      if (!hasNote && !hasDiscrepancy) return false;
+      if (!q) return true;
+      return (
+        p.title.toLowerCase().includes(q) ||
+        p.sku.toLowerCase().includes(q) ||
+        (p.qcInspectionNotes || '').toLowerCase().includes(q) ||
+        (p.bin || '').toLowerCase().includes(q)
+      );
+    });
+  }, [products, statusFilter, searchQuery]);
+
   const counts = useMemo(
-    () => ({
-      all: stockManageRequests.length + stockRequests.length,
-      pending:
-        stockManageRequests.filter((r) => r.status === 'PENDING').length +
-        stockRequests.filter((r) => r.status === 'PENDING_APPROVAL').length,
-      approved:
-        stockManageRequests.filter((r) => r.status === 'APPROVED').length +
-        stockRequests.filter((r) => r.status === 'APPROVED').length,
-      rejected:
-        stockManageRequests.filter((r) => r.status === 'REJECTED').length +
-        stockRequests.filter((r) => r.status === 'REJECTED').length,
-    }),
-    [stockManageRequests, stockRequests]
+    () => {
+      const qcCount = products.filter((p) => {
+        const hasNote = Boolean(p.qcInspectionNotes && p.qcInspectionNotes.trim());
+        const hasDiscrepancy =
+          p.declaredStock !== undefined &&
+          p.acceptedStock !== undefined &&
+          p.declaredStock !== p.acceptedStock;
+        return hasNote || hasDiscrepancy;
+      }).length;
+      return {
+        all: stockManageRequests.length + stockRequests.length + qcCount,
+        pending:
+          stockManageRequests.filter((r) => r.status === 'PENDING').length +
+          stockRequests.filter((r) => r.status === 'PENDING_APPROVAL').length,
+        approved:
+          stockManageRequests.filter((r) => r.status === 'APPROVED').length +
+          stockRequests.filter((r) => r.status === 'APPROVED').length +
+          qcCount,
+        rejected:
+          stockManageRequests.filter((r) => r.status === 'REJECTED').length +
+          stockRequests.filter((r) => r.status === 'REJECTED').length,
+      };
+    },
+    [products, stockManageRequests, stockRequests]
   );
 
   return (
@@ -196,6 +228,7 @@ export default function MerchantStockRequestsPage() {
       <StockRequestsTable
         requests={filteredLegacyRequests}
         stockManageRequests={filteredManageRequests}
+        qcIntakeProducts={filteredQcIntakeProducts}
         onApproveRequest={approveStockRequest}
         onCancelRequest={cancelStockRequest}
         onCancelManageRequest={cancelStockManageRequest}

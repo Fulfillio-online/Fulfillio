@@ -1585,6 +1585,10 @@ export function syncAdminProductsToMerchant(
             matchedAdmin.status === 'REJECTED'
               ? matchedAdmin.rejectionReason ?? mp.rejectionReason
               : undefined,
+          qcInspectionNotes: matchedAdmin.qcInspectionNotes ?? mp.qcInspectionNotes,
+          declaredStock: matchedAdmin.declaredStock ?? mp.declaredStock,
+          acceptedStock: matchedAdmin.acceptedStock ?? mp.acceptedStock,
+          approvedAt: matchedAdmin.approvedAt ?? mp.approvedAt,
         };
       });
 
@@ -3383,7 +3387,9 @@ export async function approveProductInDatabase(
   binCode: string,
   finalQty: number,
   acceptStockNow: boolean,
-  variantStocks?: Record<string, number>
+  variantStocks?: Record<string, number>,
+  qcNotes?: string,
+  declaredQty?: number
 ): Promise<boolean> {
   if (!productId) return false;
   try {
@@ -3398,6 +3404,8 @@ export async function approveProductInDatabase(
         finalQty,
         acceptStockNow,
         variantStocks,
+        ...(qcNotes !== undefined ? { qcNotes } : {}),
+        ...(declaredQty !== undefined ? { declaredQty } : {}),
       }),
     });
     return res.ok;

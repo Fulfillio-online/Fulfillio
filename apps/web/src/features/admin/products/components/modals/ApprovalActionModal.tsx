@@ -38,7 +38,9 @@ interface ApprovalActionModalProps {
     finalBin: string,
     acceptStockNow?: boolean,
     rejectionReason?: string,
-    variantStocks?: Record<string, number>
+    variantStocks?: Record<string, number>,
+    qcNotes?: string,
+    declaredQty?: number
   ) => void;
 }
 
@@ -162,7 +164,9 @@ export function ApprovalActionModal({
       approvalSelectedBin || 'A-01-02',
       true,
       undefined,
-      variantStocksMap
+      variantStocksMap,
+      qcNotes.trim() || undefined,
+      totalDeclared
     );
     onClose();
   };

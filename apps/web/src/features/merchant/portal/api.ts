@@ -415,6 +415,16 @@ export const merchantApi = {
           stock: totalStock,
           stockAccepted: resolvedStatus === 'STOCK_STORED',
           rejectionReason: p.rejectionReason || undefined,
+          qcInspectionNotes: p.qcInspectionNotes || undefined,
+          declaredStock:
+            p.declaredStock !== undefined && p.declaredStock !== null
+              ? Number(p.declaredStock)
+              : undefined,
+          acceptedStock:
+            p.acceptedStock !== undefined && p.acceptedStock !== null
+              ? Number(p.acceptedStock)
+              : undefined,
+          approvedAt: p.approvedAt || undefined,
           stockStatus:
             resolvedStatus === 'STOCK_STORED'
               ? totalStock > 0

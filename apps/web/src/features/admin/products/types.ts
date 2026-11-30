@@ -82,6 +82,10 @@ export interface WarehouseProductItem {
   lastEditRejectionReason?: string;
   isSuspended?: boolean;
   rejectionReason?: string;
+  qcInspectionNotes?: string;
+  declaredStock?: number;
+  acceptedStock?: number;
+  approvedAt?: string;
 }
 
 export interface InboundStockReplenishment {

@@ -26,12 +26,18 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
   async runSelfHealingMigrations() {
     try {
-      // Ensure products table has images and status columns if it was created on an older schema
+      // Ensure products table has images, status, and QC inspection columns if created on an older schema
       await this.$executeRawUnsafe(`
         ALTER TABLE IF EXISTS "products" 
         ADD COLUMN IF NOT EXISTS "images" text[] DEFAULT ARRAY[]::text[];
         ALTER TABLE IF EXISTS "products" 
         ADD COLUMN IF NOT EXISTS "status" text DEFAULT 'PUBLISHED';
+        ALTER TABLE IF EXISTS "products"
+        ADD COLUMN IF NOT EXISTS "qcInspectionNotes" text;
+        ALTER TABLE IF EXISTS "products"
+        ADD COLUMN IF NOT EXISTS "declaredStock" integer;
+        ALTER TABLE IF EXISTS "products"
+        ADD COLUMN IF NOT EXISTS "acceptedStock" integer;
       `);
     } catch (err: any) {
       console.warn('[Prisma] Self-healing migration notice:', err?.message || err);

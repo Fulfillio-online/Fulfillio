@@ -29,7 +29,10 @@ export class InventoryRepository {
     try {
       await this.prisma.$executeRawUnsafe(
         `ALTER TABLE IF EXISTS "products" ADD COLUMN IF NOT EXISTS "images" text[] DEFAULT ARRAY[]::text[];
-         ALTER TABLE IF EXISTS "products" ADD COLUMN IF NOT EXISTS "status" text DEFAULT 'PUBLISHED';`
+         ALTER TABLE IF EXISTS "products" ADD COLUMN IF NOT EXISTS "status" text DEFAULT 'PUBLISHED';
+         ALTER TABLE IF EXISTS "products" ADD COLUMN IF NOT EXISTS "qcInspectionNotes" text;
+         ALTER TABLE IF EXISTS "products" ADD COLUMN IF NOT EXISTS "declaredStock" integer;
+         ALTER TABLE IF EXISTS "products" ADD COLUMN IF NOT EXISTS "acceptedStock" integer;`
       );
     } catch {
       // ignore
@@ -648,6 +651,8 @@ export class InventoryRepository {
       finalQty?: number;
       acceptStockNow?: boolean;
       variantStocks?: Record<string, number>;
+      qcNotes?: string;
+      declaredQty?: number;
     },
   ) {
     const binCode = (data.binCode || 'A-01-02').trim().toUpperCase();
@@ -707,11 +712,31 @@ export class InventoryRepository {
     });
 
     const effectiveNextStatus = isStockAccepted && finalStock > 0 ? 'STOCK_STORED' : 'APPROVED';
+    const trimmedQcNotes = typeof data.qcNotes === 'string' ? data.qcNotes.trim() : undefined;
+    const computedDeclaredStock =
+      typeof data.declaredQty === 'number' && Number.isFinite(data.declaredQty)
+        ? Math.max(0, Math.round(data.declaredQty))
+        : existing.variants.reduce((sum, v: any) => {
+            const decl = Number(v?.attributes?.declaredStock ?? v?.attributes?.stock ?? 0);
+            const phys = Array.isArray(v?.inventoryItems)
+              ? v.inventoryItems.reduce(
+                  (s: number, ii: any) => s + (Number(ii?.quantityAvailable) || 0),
+                  0,
+                )
+              : 0;
+            return sum + (decl > 0 ? decl : phys);
+          }, 0);
 
-    // 1. Update Product status to APPROVED (or STOCK_STORED if stock accepted now)
+    // 1. Update Product status to APPROVED (or STOCK_STORED if stock accepted now) & persist QC inspection notes
     await (this.prisma.product as any).update({
       where: { id: existing.id },
-      data: { status: effectiveNextStatus },
+      data: {
+        status: effectiveNextStatus,
+        approvedAt: new Date(),
+        ...(trimmedQcNotes !== undefined ? { qcInspectionNotes: trimmedQcNotes || null } : {}),
+        declaredStock: computedDeclaredStock > 0 ? computedDeclaredStock : finalStock,
+        acceptedStock: finalStock,
+      },
     });
 
     // 2. Update all variants with binCode & stock
@@ -760,7 +785,9 @@ export class InventoryRepository {
               variantId: v.id,
               quantityDelta: effectiveVariantQty,
               reason: StockMovementReason.INBOUND_ASN,
-              notes: `Catalog approved & initial stock accepted into Bin ${binCode} (${effectiveVariantQty} pcs)`,
+              notes: trimmedQcNotes
+                ? `Catalog approved & initial stock accepted into Bin ${binCode} (${effectiveVariantQty} pcs) — QC Note: ${trimmedQcNotes}`
+                : `Catalog approved & initial stock accepted into Bin ${binCode} (${effectiveVariantQty} pcs)`,
             },
           });
         } catch {}

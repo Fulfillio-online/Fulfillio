@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   HandCoins,
   CheckCircle2,
@@ -73,6 +74,15 @@ function mapDtoToPaymentRequest(r: PayoutRequestDto): PaymentRequest {
 }
 
 export function PaymentRequestsManager() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const urlMerchantParam = (
+    searchParams.get('merchantId') ||
+    searchParams.get('merchantCode') ||
+    ''
+  ).trim();
+
   const { merchants: directoryMerchants } = useMerchantDirectory();
   const pendingPayoutMerchants = useMemo(
     () => directoryMerchants.filter((m) => m.payoutAccount?.status === 'PENDING_REVIEW'),
@@ -83,11 +93,42 @@ export function PaymentRequestsManager() {
 
   // Tab 1: Payout Requests filters & pagination
   const [searchQuery, setSearchQuery] = useState('');
+  const [merchantFilter, setMerchantFilter] = useState<string>(urlMerchantParam || 'ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | PaymentRequestStatus>('ALL');
   const [methodFilter, setMethodFilter] = useState<'ALL' | PaymentRequestMethod>('ALL');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [pageSize, setPageSize] = useState<number>(10);
   const [currentPage, setCurrentPage] = useState<number>(1);
+
+  useEffect(() => {
+    setMerchantFilter(urlMerchantParam || 'ALL');
+  }, [urlMerchantParam]);
+
+  useEffect(() => {
+    if (merchantFilter === 'ALL' || directoryMerchants.length === 0) return;
+    const matchedByCode = directoryMerchants.find(
+      (m) => m.id !== merchantFilter && m.merchantCode.toLowerCase() === merchantFilter.toLowerCase(),
+    );
+    if (matchedByCode) {
+      setMerchantFilter(matchedByCode.id);
+    }
+  }, [merchantFilter, directoryMerchants]);
+
+  const handleMerchantFilterChange = useCallback(
+    (nextMerchantId: string) => {
+      setMerchantFilter(nextMerchantId);
+      const params = new URLSearchParams(searchParams.toString());
+      params.delete('merchantCode');
+      if (nextMerchantId && nextMerchantId !== 'ALL') {
+        params.set('merchantId', nextMerchantId);
+      } else {
+        params.delete('merchantId');
+      }
+      const nextQuery = params.toString();
+      router.replace(nextQuery ? `${pathname}?${nextQuery}` : pathname, { scroll: false });
+    },
+    [pathname, router, searchParams],
+  );
 
   // Tab 2: Order Earnings & Return Hold filters
   const [earningsSearch, setEarningsSearch] = useState('');
@@ -117,12 +158,16 @@ export function PaymentRequestsManager() {
   };
 
   // Live API Queries
+  const activeMerchantParam = merchantFilter !== 'ALL' ? merchantFilter : undefined;
+
   const {
     data: requestsResp,
     isLoading: isRequestsLoading,
     isFetching: isRequestsFetching,
     refetch: refetchRequests,
-  } = useAdminPayoutRequests();
+  } = useAdminPayoutRequests(
+    activeMerchantParam ? { merchantId: activeMerchantParam } : undefined,
+  );
 
   const {
     data: adminEarnings = [],
@@ -130,6 +175,7 @@ export function PaymentRequestsManager() {
     isFetching: isEarningsFetching,
     refetch: refetchEarnings,
   } = useAdminOrderEarnings({
+    merchantId: activeMerchantParam,
     status: earningsStatusFilter,
     search: earningsSearch || undefined,
   });
@@ -146,6 +192,23 @@ export function PaymentRequestsManager() {
     [requestsResp],
   );
 
+  const merchantOptions = useMemo(() => {
+    const map = new Map<string, { id: string; name: string; code: string }>();
+    for (const m of directoryMerchants) {
+      map.set(m.id, { id: m.id, name: m.storeName, code: m.merchantCode });
+    }
+    for (const r of allRequests) {
+      if (!map.has(r.merchantId)) {
+        map.set(r.merchantId, {
+          id: r.merchantId,
+          name: r.merchantName,
+          code: r.merchantCode,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [directoryMerchants, allRequests]);
+
   const stats = requestsResp?.stats || {
     totalRequests: allRequests.length,
     pendingRequests: allRequests.filter((r) => r.status === 'PENDING').length,
@@ -160,11 +223,15 @@ export function PaymentRequestsManager() {
   useEffect(() => {
     setCurrentPage(1);
     setSelectedIds([]);
-  }, [searchQuery, statusFilter, methodFilter, pageSize]);
+  }, [searchQuery, merchantFilter, statusFilter, methodFilter, pageSize]);
 
   const filteredRequests = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     return allRequests.filter((req) => {
+      const matchMerchant =
+        merchantFilter === 'ALL' ||
+        req.merchantId === merchantFilter ||
+        req.merchantCode.toLowerCase() === merchantFilter.toLowerCase();
       const matchSearch =
         !q ||
         req.requestCode.toLowerCase().includes(q) ||
@@ -176,9 +243,9 @@ export function PaymentRequestsManager() {
         (req.trxId && req.trxId.toLowerCase().includes(q));
       const matchStatus = statusFilter === 'ALL' || req.status === statusFilter;
       const matchMethod = methodFilter === 'ALL' || req.method === methodFilter;
-      return matchSearch && matchStatus && matchMethod;
+      return matchMerchant && matchSearch && matchStatus && matchMethod;
     });
-  }, [allRequests, searchQuery, statusFilter, methodFilter]);
+  }, [allRequests, merchantFilter, searchQuery, statusFilter, methodFilter]);
 
   const totalItems = filteredRequests.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
@@ -377,7 +444,11 @@ export function PaymentRequestsManager() {
           </Link>
 
           <Link
-            href="/admin/billing"
+            href={
+              merchantFilter !== 'ALL'
+                ? `/admin/billing?merchantId=${encodeURIComponent(merchantFilter)}`
+                : '/admin/billing'
+            }
             className="px-3.5 py-2 rounded-xl bg-white dark:bg-navy-900 hover:bg-slate-100 dark:hover:bg-navy-800 border border-slate-300 dark:border-white/15 text-xs font-bold text-navy-800 dark:text-slate-100 flex items-center gap-2 shadow-sm transition-colors cursor-pointer w-fit"
           >
             <CreditCard className="w-4 h-4 text-orange-600 dark:text-orange-400" />
@@ -481,6 +552,9 @@ export function PaymentRequestsManager() {
           <PaymentRequestsFiltersBar
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
+            merchantFilter={merchantFilter}
+            onMerchantFilterChange={handleMerchantFilterChange}
+            merchants={merchantOptions}
             statusFilter={statusFilter}
             onStatusFilterChange={setStatusFilter}
             methodFilter={methodFilter}
@@ -490,6 +564,7 @@ export function PaymentRequestsManager() {
             onBulkReject={handleBulkReject}
             onResetFilters={() => {
               setSearchQuery('');
+              handleMerchantFilterChange('ALL');
               setStatusFilter('ALL');
               setMethodFilter('ALL');
             }}
@@ -540,6 +615,20 @@ export function PaymentRequestsManager() {
                   className="w-full pl-10 pr-4 py-2 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-xs text-navy-900 dark:text-slate-100 focus:outline-none focus:border-orange-500"
                 />
               </div>
+
+              <select
+                value={merchantFilter}
+                onChange={(e) => handleMerchantFilterChange(e.target.value)}
+                aria-label="Filter Earnings by Merchant"
+                className="px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-900 dark:text-slate-100 cursor-pointer max-w-[240px]"
+              >
+                <option value="ALL">All Merchants</option>
+                {merchantOptions.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.code})
+                  </option>
+                ))}
+              </select>
 
               <select
                 value={earningsStatusFilter}

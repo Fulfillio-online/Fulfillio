@@ -218,6 +218,18 @@ export function MerchantProductsTab({
     };
   }, [products, orders]);
 
+  // Products with Warehouse QC Inspection Notes or Declared vs Accepted Stock Discrepancy
+  const qcIntakeProducts = useMemo(() => {
+    return products.filter((p) => {
+      const hasNote = Boolean(p.qcInspectionNotes && p.qcInspectionNotes.trim());
+      const hasDiscrepancy =
+        p.declaredStock !== undefined &&
+        p.acceptedStock !== undefined &&
+        p.declaredStock !== p.acceptedStock;
+      return hasNote || hasDiscrepancy;
+    });
+  }, [products]);
+
   // Tab counts: All Items, Active, Pending, Pending Edits, Drafts, Rejected, Out of Stock
   const counts = useMemo(() => {
     const draftCount = products.filter(isProductDraft).length;
@@ -238,9 +250,9 @@ export function MerchantProductsTab({
       draft: draftCount,
       rejected: rejectedCount,
       outOfStock: outOfStockCount,
-      stockRequests: stockRequests.length + stockManageRequests.length,
+      stockRequests: stockRequests.length + stockManageRequests.length + qcIntakeProducts.length,
     };
-  }, [products, stockRequests, stockManageRequests]);
+  }, [products, stockRequests, stockManageRequests, qcIntakeProducts]);
 
   // Filtered & Sorted Product List
   const filteredProducts = useMemo(() => {
@@ -432,6 +444,7 @@ export function MerchantProductsTab({
           <StockRequestsTable
             requests={stockRequests}
             stockManageRequests={stockManageRequests}
+            qcIntakeProducts={qcIntakeProducts}
             onApproveRequest={(id) => onApproveStockRequest?.(id)}
             onCancelRequest={(id) => onCancelStockRequest?.(id)}
             onCancelManageRequest={ctxCancelManageRequest}

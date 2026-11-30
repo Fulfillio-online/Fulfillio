@@ -238,9 +238,12 @@ model Product {
   isSuspended      Boolean                @default(false)
   suspendedReason  String?
   suspendedAt      DateTime?
-  rejectionReason  String?
-  approvedById     String?
-  approvedAt       DateTime?
+  rejectionReason   String?
+  qcInspectionNotes String?
+  declaredStock     Int?
+  acceptedStock     Int?
+  approvedById      String?
+  approvedAt        DateTime?
   createdAt        DateTime               @default(now())
   updatedAt        DateTime               @updatedAt
 

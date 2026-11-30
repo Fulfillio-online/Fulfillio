@@ -258,6 +258,10 @@ export interface MerchantProductItem {
   lastEditRejectionReason?: string;
   isSuspended?: boolean;
   rejectionReason?: string;
+  qcInspectionNotes?: string;
+  declaredStock?: number;
+  acceptedStock?: number;
+  approvedAt?: string;
 }
 
 export interface MerchantAsnItem {

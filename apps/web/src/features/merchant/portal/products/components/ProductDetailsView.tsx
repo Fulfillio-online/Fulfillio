@@ -1368,6 +1368,31 @@ export function ProductDetailsView({
                 </div>
               )}
 
+              {(product.qcInspectionNotes ||
+                (product.declaredStock !== undefined &&
+                  product.acceptedStock !== undefined &&
+                  product.declaredStock !== product.acceptedStock)) && (
+                <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-900 dark:text-amber-100 space-y-1">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                      <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                      <span>Warehouse QC Inspection Note</span>
+                    </span>
+                    {product.declaredStock !== undefined &&
+                      product.acceptedStock !== undefined && (
+                        <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-md bg-white/80 dark:bg-navy-900/80 border border-amber-500/30 text-amber-700 dark:text-amber-300">
+                          Declared: {product.declaredStock} pcs → Accepted: {product.acceptedStock} pcs
+                        </span>
+                      )}
+                  </div>
+                  {product.qcInspectionNotes && (
+                    <p className="text-xs leading-relaxed text-amber-900 dark:text-amber-100 pl-5">
+                      {product.qcInspectionNotes}
+                    </p>
+                  )}
+                </div>
+              )}
+
               <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-700 dark:text-emerald-400 flex items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
                 <span>

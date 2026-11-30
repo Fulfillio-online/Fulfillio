@@ -4,9 +4,18 @@ import React from 'react';
 import { Search, CheckCircle2, XCircle, RotateCcw } from 'lucide-react';
 import { PaymentRequestMethod, PaymentRequestStatus } from '../types';
 
+interface MerchantFilterOption {
+  id: string;
+  name: string;
+  code: string;
+}
+
 interface PaymentRequestsFiltersBarProps {
   searchQuery: string;
   onSearchChange: (query: string) => void;
+  merchantFilter: string;
+  onMerchantFilterChange: (merchantId: string) => void;
+  merchants: MerchantFilterOption[];
   statusFilter: 'ALL' | PaymentRequestStatus;
   onStatusFilterChange: (status: 'ALL' | PaymentRequestStatus) => void;
   methodFilter: 'ALL' | PaymentRequestMethod;
@@ -20,6 +29,9 @@ interface PaymentRequestsFiltersBarProps {
 export function PaymentRequestsFiltersBar({
   searchQuery,
   onSearchChange,
+  merchantFilter,
+  onMerchantFilterChange,
+  merchants,
   statusFilter,
   onStatusFilterChange,
   methodFilter,
@@ -29,7 +41,11 @@ export function PaymentRequestsFiltersBar({
   onBulkReject,
   onResetFilters,
 }: PaymentRequestsFiltersBarProps) {
-  const hasActiveFilters = searchQuery || statusFilter !== 'ALL' || methodFilter !== 'ALL';
+  const hasActiveFilters =
+    Boolean(searchQuery) ||
+    merchantFilter !== 'ALL' ||
+    statusFilter !== 'ALL' ||
+    methodFilter !== 'ALL';
 
   return (
     <div className="space-y-3">
@@ -45,6 +61,20 @@ export function PaymentRequestsFiltersBar({
               className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-xs text-navy-800 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:border-orange-500 transition-colors"
             />
           </div>
+
+          <select
+            value={merchantFilter}
+            onChange={(e) => onMerchantFilterChange(e.target.value)}
+            aria-label="Filter by Merchant"
+            className="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-800 dark:text-slate-100 focus:outline-none focus:border-orange-500 cursor-pointer max-w-[240px]"
+          >
+            <option value="ALL">All Merchants</option>
+            {merchants.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} ({m.code})
+              </option>
+            ))}
+          </select>
 
           <select
             value={statusFilter}

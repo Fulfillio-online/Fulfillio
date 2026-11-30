@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import {
   Clock,
   CheckCircle2,
@@ -14,13 +15,17 @@ import {
   FileText,
   Layers,
   X,
+  ClipboardCheck,
+  AlertTriangle,
 } from 'lucide-react';
+import { MerchantProductItem } from '../../types';
 import { StockManageRequestRecord, StockRequestItem } from '../types';
 import { ProductThumbnail } from './ProductThumbnail';
 
 interface StockRequestsTableProps {
   requests: StockRequestItem[];
   stockManageRequests?: StockManageRequestRecord[];
+  qcIntakeProducts?: MerchantProductItem[];
   onApproveRequest?: (id: string) => void;
   onCancelRequest: (id: string) => void;
   onCancelManageRequest?: (id: string) => void;
@@ -29,12 +34,13 @@ interface StockRequestsTableProps {
 export function StockRequestsTable({
   requests,
   stockManageRequests = [],
+  qcIntakeProducts = [],
   onCancelRequest,
   onCancelManageRequest,
 }: StockRequestsTableProps) {
   const [previewImage, setPreviewImage] = useState<{ title: string; url: string } | null>(null);
 
-  if (requests.length === 0 && stockManageRequests.length === 0) {
+  if (requests.length === 0 && stockManageRequests.length === 0 && qcIntakeProducts.length === 0) {
     return (
       <div className="rounded-xl border border-dashed border-slate-200 dark:border-white/10 p-12 text-center bg-slate-50/50 dark:bg-navy-950/40">
         <Package className="h-10 w-10 text-slate-400 dark:text-slate-600 mx-auto mb-3" />
@@ -48,6 +54,118 @@ export function StockRequestsTable({
 
   return (
     <div className="space-y-6">
+      {qcIntakeProducts.length > 0 && (
+        <div className="rounded-xl border border-amber-500/30 bg-white dark:bg-navy-900 overflow-hidden shadow-xs">
+          <div className="px-4 py-3 border-b border-amber-500/20 bg-amber-50/70 dark:bg-amber-950/20 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="h-8 w-8 rounded-lg bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-600 dark:text-amber-400 shrink-0">
+                <ClipboardCheck className="h-4 w-4" />
+              </div>
+              <div>
+                <h3 className="text-xs sm:text-sm font-bold text-navy-900 dark:text-white">
+                  Warehouse QC Inspection &amp; Stock Intake Notes ({qcIntakeProducts.length})
+                </h3>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                  Admin physical stock verification notes &amp; accepted vs. declared quantity updates from product approval.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px] text-left text-sm">
+              <thead className="bg-slate-50 dark:bg-navy-950/70 text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-200/80 dark:border-white/10">
+                <tr>
+                  <th className="py-3 px-4">Product &amp; SKU</th>
+                  <th className="py-3 px-4 text-center">Declared → Accepted</th>
+                  <th className="py-3 px-4 text-center">Warehouse Bin</th>
+                  <th className="py-3 px-4">QC Inspection Note</th>
+                  <th className="py-3 px-4 text-right">Approved At</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-white/5">
+                {qcIntakeProducts.map((p) => {
+                  const declared = p.declaredStock ?? p.stock;
+                  const accepted = p.acceptedStock ?? p.stock;
+                  const diff = declared - accepted;
+                  const hasShortage = diff > 0;
+                  const hasExtra = diff < 0;
+
+                  return (
+                    <tr key={p.id} className="hover:bg-slate-50/80 dark:hover:bg-navy-800/40 transition-colors">
+                      <td className="py-3.5 px-4 align-top">
+                        <div className="flex items-center gap-3">
+                          <ProductThumbnail src={p.imageUrl} alt={p.title} size="md" />
+                          <div className="min-w-0">
+                            <Link
+                              href={`/merchant/products/${p.id}`}
+                              className="font-semibold text-navy-900 dark:text-white hover:text-orange-600 dark:hover:text-orange-400 text-xs sm:text-sm block truncate max-w-[220px] transition-colors"
+                            >
+                              {p.title}
+                            </Link>
+                            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5">
+                              {p.sku}
+                            </span>
+                          </div>
+                        </div>
+                      </td>
+
+                      <td className="py-3.5 px-4 text-center align-top">
+                        <div className="inline-flex flex-col items-center gap-1">
+                          <div className="font-mono text-xs font-bold flex items-center gap-1.5">
+                            <span className="text-slate-500 dark:text-slate-400">{declared} pcs</span>
+                            <span className="text-slate-400">→</span>
+                            <span className="text-emerald-600 dark:text-emerald-400">{accepted} pcs</span>
+                          </div>
+                          {hasShortage ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
+                              <AlertTriangle className="h-3 w-3" />
+                              <span>-{diff} pcs discrepancy</span>
+                            </span>
+                          ) : hasExtra ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20">
+                              <span>+{Math.abs(diff)} pcs extra</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                              <CheckCircle2 className="h-3 w-3" />
+                              <span>100% Verified</span>
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="py-3.5 px-4 text-center align-top">
+                        <span className="inline-block px-2 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20 font-mono text-xs font-bold">
+                          {p.bin || 'Assigned'}
+                        </span>
+                      </td>
+
+                      <td className="py-3.5 px-4 align-top max-w-sm">
+                        {p.qcInspectionNotes ? (
+                          <div className="p-2.5 rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-500/25 text-xs text-navy-900 dark:text-amber-100 leading-relaxed font-medium">
+                            {p.qcInspectionNotes}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-400 italic">
+                            Stock updated during warehouse QC verification ({declared} → {accepted} pcs)
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="py-3.5 px-4 text-right align-top">
+                        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                          {p.approvedAt ? new Date(p.approvedAt).toLocaleString() : 'Verified'}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
       {stockManageRequests.length > 0 && (
         <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-navy-900 overflow-hidden shadow-xs">
           <div className="px-4 py-3 border-b border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-navy-950/60 flex items-center justify-between">

@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   Search,
   RefreshCw,
@@ -40,6 +41,25 @@ function getInitials(name: string): string {
 }
 
 export function AdminBillingManager() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const urlMerchantCode = (searchParams.get('merchantCode') || '').trim();
+  const urlMerchantId = (searchParams.get('merchantId') || '').trim();
+  const urlMerchantParam = urlMerchantCode || urlMerchantId;
+
+  const [selectedMerchantFilter, setSelectedMerchantFilter] = useState<string>(
+    urlMerchantParam || 'ALL',
+  );
+  const [searchQuery, setSearchQuery] = useState('');
+  const [methodFilter, setMethodFilter] = useState<'ALL' | PaymentMethod>('ALL');
+  const [expandedTxIds, setExpandedTxIds] = useState<Set<string>>(new Set());
+  const [activeProof, setActiveProof] = useState<PayoutDigitalProofData | null>(null);
+
+  useEffect(() => {
+    setSelectedMerchantFilter(urlMerchantParam || 'ALL');
+  }, [urlMerchantParam]);
+
   const {
     data: serverSettlements = [],
     isLoading: isSettlementsLoading,
@@ -53,11 +73,10 @@ export function AdminBillingManager() {
     refetch: refetchOverview,
   } = useBillingOverview();
 
-  const [selectedMerchantFilter, setSelectedMerchantFilter] = useState<string>('ALL');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [methodFilter, setMethodFilter] = useState<'ALL' | PaymentMethod>('ALL');
-  const [expandedTxIds, setExpandedTxIds] = useState<Set<string>>(new Set());
-  const [activeProof, setActiveProof] = useState<PayoutDigitalProofData | null>(null);
+  const isMerchantScoped = selectedMerchantFilter !== 'ALL';
+  const { data: scopedOverview, refetch: refetchScopedOverview } = useBillingOverview(
+    isMerchantScoped ? selectedMerchantFilter : undefined,
+  );
 
   const toggleExpand = (id: string) => {
     setExpandedTxIds((prev) => {
@@ -131,24 +150,75 @@ export function AdminBillingManager() {
     return map;
   }, [merchantProfiles]);
 
+  useEffect(() => {
+    if (selectedMerchantFilter === 'ALL' || merchantProfiles.length === 0) return;
+    const matchedById = merchantProfiles.find(
+      (m) =>
+        m.merchantCode !== selectedMerchantFilter &&
+        m.merchantId === selectedMerchantFilter,
+    );
+    if (matchedById) {
+      setSelectedMerchantFilter(matchedById.merchantCode);
+    }
+  }, [selectedMerchantFilter, merchantProfiles]);
+
+  const activeMerchantProfile = useMemo(() => {
+    if (selectedMerchantFilter === 'ALL') return null;
+    return (
+      profilesByCode[selectedMerchantFilter] ||
+      merchantProfiles.find((m) => m.merchantId === selectedMerchantFilter) ||
+      null
+    );
+  }, [selectedMerchantFilter, profilesByCode, merchantProfiles]);
+
+  const handleSelectMerchant = useCallback(
+    (nextMerchantCode: string) => {
+      setSelectedMerchantFilter(nextMerchantCode);
+      const params = new URLSearchParams(searchParams.toString());
+      params.delete('merchantId');
+      if (nextMerchantCode && nextMerchantCode !== 'ALL') {
+        params.set('merchantCode', nextMerchantCode);
+      } else {
+        params.delete('merchantCode');
+      }
+      const nextQuery = params.toString();
+      router.replace(nextQuery ? `${pathname}?${nextQuery}` : pathname, { scroll: false });
+    },
+    [pathname, router, searchParams],
+  );
+
+  const merchantScopedTransactions = useMemo(() => {
+    if (selectedMerchantFilter === 'ALL') return transactions;
+    const targetLower = selectedMerchantFilter.toLowerCase();
+    return transactions.filter(
+      (tx) =>
+        tx.merchantCode.toLowerCase() === targetLower ||
+        tx.merchantId === selectedMerchantFilter ||
+        (activeMerchantProfile && tx.merchantId === activeMerchantProfile.merchantId),
+    );
+  }, [transactions, selectedMerchantFilter, activeMerchantProfile]);
+
+  const activeOverview = isMerchantScoped ? scopedOverview || overview : overview;
+
   const stats = useMemo(() => {
     return {
-      totalCodGross: Number(overview?.totalCodCollected) || 0,
+      totalCodGross: Number(activeOverview?.totalCodCollected) || 0,
       totalPaidAmount:
-        Number(overview?.totalPaidPayouts) ||
-        transactions.filter((t) => t.status === 'PAID').reduce((s, t) => s + t.amount, 0),
+        Number(activeOverview?.totalPaidPayouts) ||
+        merchantScopedTransactions
+          .filter((t) => t.status === 'PAID')
+          .reduce((s, t) => s + t.amount, 0),
       totalPendingHoldAndClaim:
-        (Number(overview?.totalPendingHold) || 0) + (Number(overview?.totalReadyToClaim) || 0),
-      totalTransactions: transactions.length,
-      deliveredOrdersCount: Number(overview?.deliveredOrdersCount) || 0,
+        (Number(activeOverview?.totalPendingHold) || 0) +
+        (Number(activeOverview?.totalReadyToClaim) || 0),
+      totalTransactions: merchantScopedTransactions.length,
+      deliveredOrdersCount: Number(activeOverview?.deliveredOrdersCount) || 0,
     };
-  }, [overview, transactions]);
+  }, [activeOverview, merchantScopedTransactions]);
 
   const filteredTransactions = useMemo(() => {
     const query = searchQuery.toLowerCase().trim();
-    return transactions.filter((tx) => {
-      const matchMerchant =
-        selectedMerchantFilter === 'ALL' || tx.merchantCode === selectedMerchantFilter;
+    return merchantScopedTransactions.filter((tx) => {
       const matchMethod = methodFilter === 'ALL' || tx.paymentMethod === methodFilter;
       const matchSearch =
         !query ||
@@ -159,9 +229,9 @@ export function AdminBillingManager() {
         tx.accountDetails.accountNumber.includes(query) ||
         tx.accountDetails.provider.toLowerCase().includes(query);
 
-      return matchMerchant && matchMethod && matchSearch;
+      return matchMethod && matchSearch;
     });
-  }, [transactions, selectedMerchantFilter, methodFilter, searchQuery]);
+  }, [merchantScopedTransactions, methodFilter, searchQuery]);
 
   const openProofModal = (tx: SettlementTransaction) => {
     setActiveProof({
@@ -202,7 +272,13 @@ export function AdminBillingManager() {
 
         <div className="flex items-center gap-3">
           <Link
-            href="/admin/payouts"
+            href={
+              activeMerchantProfile
+                ? `/admin/payouts?merchantId=${encodeURIComponent(activeMerchantProfile.merchantId)}`
+                : isMerchantScoped
+                  ? `/admin/payouts?merchantCode=${encodeURIComponent(selectedMerchantFilter)}`
+                  : '/admin/payouts'
+            }
             className="px-3.5 py-2 rounded-xl bg-white dark:bg-navy-900 hover:bg-slate-100 dark:hover:bg-navy-800 border border-slate-300 dark:border-white/15 text-xs font-bold text-navy-800 dark:text-slate-100 flex items-center gap-2 shadow-sm transition-colors cursor-pointer"
           >
             <HandCoins className="w-4 h-4 text-orange-600 dark:text-orange-400" />
@@ -214,6 +290,7 @@ export function AdminBillingManager() {
             onClick={() => {
               refetchSettlements();
               refetchOverview();
+              if (isMerchantScoped) refetchScopedOverview();
             }}
             disabled={isSettlementsFetching}
             className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-navy-800 hover:bg-slate-200 dark:hover:bg-navy-700 border border-slate-300 dark:border-white/15 text-xs font-semibold text-navy-800 dark:text-slate-100 flex items-center gap-2 transition-all cursor-pointer"
@@ -292,11 +369,11 @@ export function AdminBillingManager() {
             {selectedMerchantFilter !== 'ALL' && (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
                 <span>
-                  {profilesByCode[selectedMerchantFilter]?.merchantName || selectedMerchantFilter}
+                  {activeMerchantProfile?.merchantName || selectedMerchantFilter}
                 </span>
                 <button
                   type="button"
-                  onClick={() => setSelectedMerchantFilter('ALL')}
+                  onClick={() => handleSelectMerchant('ALL')}
                   className="hover:text-navy-800 dark:hover:text-white cursor-pointer"
                   title="Remove filter"
                 >
@@ -320,7 +397,7 @@ export function AdminBillingManager() {
 
             <MerchantSelectCombobox
               selectedMerchant={selectedMerchantFilter}
-              onSelectMerchant={setSelectedMerchantFilter}
+              onSelectMerchant={handleSelectMerchant}
               merchants={merchantProfiles}
               transactions={transactions}
             />

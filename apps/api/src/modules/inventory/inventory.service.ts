@@ -215,6 +215,8 @@ export class InventoryService {
       finalQty?: number;
       acceptStockNow?: boolean;
       variantStocks?: Record<string, number>;
+      qcNotes?: string;
+      declaredQty?: number;
     },
   ) {
     return this.inventoryRepo.approveProduct(productId, data);

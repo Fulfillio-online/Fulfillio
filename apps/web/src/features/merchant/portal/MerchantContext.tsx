@@ -316,6 +316,10 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
                 rejectionReason: isRejected
                   ? (sp.rejectionReason ?? localMatch.rejectionReason)
                   : undefined,
+                qcInspectionNotes: sp.qcInspectionNotes ?? localMatch.qcInspectionNotes,
+                declaredStock: sp.declaredStock ?? localMatch.declaredStock,
+                acceptedStock: sp.acceptedStock ?? localMatch.acceptedStock,
+                approvedAt: sp.approvedAt ?? localMatch.approvedAt,
                 editState: sp.editState ?? null,
                 pendingEdit: sp.pendingEdit ?? null,
                 lastEditRejectionReason: sp.lastEditRejectionReason,

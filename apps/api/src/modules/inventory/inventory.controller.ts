@@ -114,6 +114,8 @@ export class InventoryController {
       finalQty?: number;
       acceptStockNow?: boolean;
       variantStocks?: Record<string, number>;
+      qcNotes?: string;
+      declaredQty?: number;
     },
   ) {
     return this.inventoryService.approveProduct(id, body);
@@ -128,6 +130,8 @@ export class InventoryController {
       finalQty?: number;
       acceptStockNow?: boolean;
       variantStocks?: Record<string, number>;
+      qcNotes?: string;
+      declaredQty?: number;
     },
   ) {
     return this.inventoryService.approveProduct(id, body);
