@@ -22,10 +22,13 @@ import {
   Layers,
   Server,
   ChevronRight,
+  Download,
+  FlaskConical,
 } from 'lucide-react';
 import { useTheme } from '@/lib/hooks/useTheme';
 import {
   API_CATEGORIES,
+  buildPostmanCollection,
   DEFAULT_API_BASE_URL,
   ERROR_CODES,
   ORDER_STATUS_LIFECYCLE,
@@ -49,7 +52,7 @@ export function DocsPortal() {
   const { theme, changeTheme } = useTheme();
   const [searchQuery, setSearchQuery] = useState('');
   const [activeLang, setActiveLang] = useState<CodeLang>('curl');
-  const [envMode, setEnvMode] = useState<'prod' | 'local'>('prod');
+  const [envMode, setEnvMode] = useState<'prod' | 'preview' | 'local'>('prod');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [copiedBaseUrl, setCopiedBaseUrl] = useState(false);
 
@@ -58,7 +61,27 @@ export function DocsPortal() {
   const [apiKey, setApiKey] = useState('');
   const [merchantCode, setMerchantCode] = useState('MC-101');
 
-  const baseUrl = envMode === 'prod' ? DEFAULT_API_BASE_URL : 'http://localhost:4000/api';
+  const baseUrl =
+    envMode === 'prod'
+      ? DEFAULT_API_BASE_URL
+      : envMode === 'preview'
+      ? 'https://preview-fulfillio-api-xkjbnh-mjlkhz.preview.fulfillio.online/api'
+      : 'http://localhost:4000/api';
+
+  const handleDownloadPostman = () => {
+    const collection = buildPostmanCollection(baseUrl);
+    const blob = new Blob([JSON.stringify(collection, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'fulfillio-api-v1.postman_collection.json';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
 
   const cycleTheme = () =>
     changeTheme(theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system');
@@ -174,6 +197,16 @@ export function DocsPortal() {
             >
               <Webhook className="h-4 w-4 shrink-0 opacity-75" />
               <span>Webhooks &amp; HMAC</span>
+            </a>
+          </li>
+          <li>
+            <a
+              href="#sandbox"
+              onClick={() => setMobileNavOpen(false)}
+              className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 font-medium text-slate-700 dark:text-slate-300 hover:bg-orange-500/10 hover:text-orange-600 dark:hover:text-orange-400 transition-colors"
+            >
+              <FlaskConical className="h-4 w-4 shrink-0 opacity-75" />
+              <span>Sandbox &amp; Test Guide</span>
             </a>
           </li>
           <li>
@@ -327,6 +360,17 @@ export function DocsPortal() {
                     </button>
                     <button
                       type="button"
+                      onClick={() => setEnvMode('preview')}
+                      className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                        envMode === 'preview'
+                          ? 'bg-orange-600 text-white shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-navy-900 dark:hover:text-white'
+                      }`}
+                    >
+                      Preview
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setEnvMode('local')}
                       className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
                         envMode === 'local'
@@ -334,24 +378,33 @@ export function DocsPortal() {
                           : 'text-slate-600 dark:text-slate-400 hover:text-navy-900 dark:hover:text-white'
                       }`}
                     >
-                      Local Sandbox
+                      Local
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-2 rounded-2xl border border-slate-200 dark:border-white/15 bg-slate-100/80 dark:bg-navy-950 px-4 py-2">
+                  <div className="flex items-center gap-2 rounded-2xl border border-slate-200 dark:border-white/15 bg-slate-100/80 dark:bg-navy-950 px-4 py-2 max-w-full overflow-x-auto">
                     <Server className="h-4 w-4 text-orange-500 shrink-0" />
-                    <code className="text-xs sm:text-sm font-mono font-bold text-navy-900 dark:text-white">
+                    <code className="text-xs sm:text-sm font-mono font-bold text-navy-900 dark:text-white whitespace-nowrap">
                       {baseUrl}
                     </code>
                     <button
                       type="button"
                       onClick={handleCopyBaseUrl}
-                      className="ml-1 inline-flex items-center gap-1 rounded-lg bg-white dark:bg-navy-800 px-2 py-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:text-orange-600 border border-slate-200 dark:border-white/10 cursor-pointer"
+                      className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-lg bg-white dark:bg-navy-800 px-2 py-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:text-orange-600 border border-slate-200 dark:border-white/10 cursor-pointer"
                     >
                       {copiedBaseUrl ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
                       <span>{copiedBaseUrl ? 'Copied' : 'Copy'}</span>
                     </button>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadPostman}
+                    className="inline-flex items-center gap-2 rounded-2xl border border-orange-500/30 bg-orange-500/10 hover:bg-orange-500/20 px-4 py-2 text-xs font-bold text-orange-600 dark:text-orange-400 transition-colors cursor-pointer"
+                  >
+                    <Download className="h-4 w-4" />
+                    <span>Download Postman Collection</span>
+                  </button>
                 </div>
 
                 {/* Quick Metrics */}
@@ -594,6 +647,65 @@ export function DocsPortal() {
             </div>
 
             <WebhookPlayground />
+          </section>
+
+          {/* 5b. Sandbox & Testing Guide */}
+          <section id="sandbox" className="scroll-mt-24 space-y-5">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider text-orange-600 dark:text-orange-400">
+                Developer Testing
+              </p>
+              <h2 className="mt-1 text-2xl sm:text-3xl font-extrabold tracking-tight text-navy-900 dark:text-white">
+                Sandbox &amp; Testing Guide
+              </h2>
+              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-3xl">
+                Use these deterministic test inputs and best practices to verify your integration before going live.
+              </p>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-3">
+              <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-navy-900/70 p-5 space-y-2">
+                <span className="inline-flex rounded-lg bg-rose-500/15 border border-rose-500/30 px-2.5 py-0.5 text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                  Fraud Shield Test Numbers
+                </span>
+                <p className="text-sm font-bold text-navy-900 dark:text-white">
+                  Trigger HIGH_RISK_FRAUD
+                </p>
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                  Pass any BD phone number ending in <code className="font-mono font-bold text-rose-500">000</code> or{' '}
+                  <code className="font-mono font-bold text-rose-500">666</code> (e.g.{' '}
+                  <code className="font-mono">01700000000</code>) to simulate a high-risk buyer and test{' '}
+                  <code className="font-mono">ON_HOLD_FRAUD</code> handling.
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-navy-900/70 p-5 space-y-2">
+                <span className="inline-flex rounded-lg bg-indigo-500/15 border border-indigo-500/30 px-2.5 py-0.5 text-[11px] font-bold text-indigo-600 dark:text-indigo-400">
+                  Idempotency &amp; Deduplication
+                </span>
+                <p className="text-sm font-bold text-navy-900 dark:text-white">
+                  Always Send externalOrderId
+                </p>
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                  Include your store&apos;s unique invoice number in <code className="font-mono">externalOrderId</code> on{' '}
+                  <code className="font-mono">POST /api/orders</code> so retries and outbound webhooks map cleanly back to your database.
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-navy-900/70 p-5 space-y-2">
+                <span className="inline-flex rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                  Pagination Standard
+                </span>
+                <p className="text-sm font-bold text-navy-900 dark:text-white">
+                  page &amp; limit Query Params
+                </p>
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                  List endpoints accept <code className="font-mono">?page=1&amp;limit=50</code> (max 500) and return{' '}
+                  <code className="font-mono">items</code>, <code className="font-mono">total</code>,{' '}
+                  <code className="font-mono">page</code>, and <code className="font-mono">totalPages</code>.
+                </p>
+              </div>
+            </div>
           </section>
 
           {/* 6. Error Codes & Rate Limits */}

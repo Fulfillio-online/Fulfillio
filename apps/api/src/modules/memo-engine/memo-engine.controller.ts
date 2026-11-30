@@ -1,6 +1,6 @@
 import { Controller, Post, Get, Param, Body, UseGuards, Request } from '@nestjs/common';
 import { MemoEngineService } from './memo-engine.service';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { JwtOrApiKeyGuard } from '../auth/guards/jwt-or-api-key.guard';
 import { MemoTemplateLayout } from '@fulfillio/contracts';
 
 @Controller('memos')
@@ -11,7 +11,7 @@ export class MemoEngineController {
    * Save a custom memo template with unique memo_code
    */
   @Post()
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtOrApiKeyGuard)
   async createTemplate(
     @Request() req: any,
     @Body()
@@ -22,7 +22,7 @@ export class MemoEngineController {
       layout: MemoTemplateLayout;
     },
   ) {
-    const merchantId = req.user.merchantId;
+    const merchantId = req.merchant?.id || req.user?.merchantId;
     return this.memoEngineService.createTemplate(merchantId, body);
   }
 
@@ -30,9 +30,9 @@ export class MemoEngineController {
    * List all memo designs for merchant
    */
   @Get()
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtOrApiKeyGuard)
   async listTemplates(@Request() req: any) {
-    const merchantId = req.user.merchantId;
+    const merchantId = req.merchant?.id || req.user?.merchantId;
     return this.memoEngineService.listTemplates(merchantId);
   }
 

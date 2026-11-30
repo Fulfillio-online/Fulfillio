@@ -14,6 +14,7 @@ import {
 import { ShippingService } from './shipping.service';
 import { CourierProvider } from '@fulfillio/contracts';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { JwtOrApiKeyGuard } from '../auth/guards/jwt-or-api-key.guard';
 
 @Controller('shipping')
 export class ShippingController {
@@ -83,13 +84,13 @@ export class ShippingController {
   }
 
   @Get('orders/:orderId/tracking-history')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtOrApiKeyGuard)
   async getOrderTrackingHistory(@Param('orderId') orderId: string) {
     return this.shippingService.getOrderTrackingHistory(orderId);
   }
 
   @Post('orders/:orderId/return-request')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtOrApiKeyGuard)
   async createReturnRequest(
     @Param('orderId') orderId: string,
     @Body('reason') reason?: string,

@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { MerchantService } from './merchant.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { JwtOrApiKeyGuard } from '../auth/guards/jwt-or-api-key.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { UserRole, MerchantStatus } from '@fulfillio/contracts';
@@ -188,14 +189,14 @@ export class MerchantController {
   }
 
   @Post('webhooks')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtOrApiKeyGuard)
   async configureWebhook(@Request() req: any, @Body('webhookUrl') webhookUrl: string) {
-    return this.merchantService.configureWebhook(req.user.merchantId, webhookUrl);
+    return this.merchantService.configureWebhook(req.merchant?.id || req.user.merchantId, webhookUrl);
   }
 
   @Get('dashboard')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtOrApiKeyGuard)
   async getDashboard(@Request() req: any) {
-    return this.merchantService.getDashboardStats(req.user.merchantId);
+    return this.merchantService.getDashboardStats(req.merchant?.id || req.user.merchantId);
   }
 }

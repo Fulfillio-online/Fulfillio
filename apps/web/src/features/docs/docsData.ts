@@ -80,6 +80,119 @@ export const ORDER_STATUS_LIFECYCLE: OrderStatusDoc[] = [
 
 export const API_CATEGORIES: ApiCategoryDoc[] = [
   {
+    id: 'auth-account',
+    title: 'Auth & Merchant Account API',
+    description:
+      'Authenticate via JWT or API key, rotate your production API key, configure your outbound webhook URL, and fetch live merchant store KPIs.',
+    endpoints: [
+      {
+        id: 'auth-login',
+        category: 'auth-account',
+        method: 'POST',
+        path: '/auth/login',
+        title: 'Merchant Login (Get Bearer JWT)',
+        summary:
+          'Authenticate with your merchant email and password to receive a Bearer JWT access token (useful for generating/rotating API keys or building custom dashboards).',
+        auth: 'PUBLIC',
+        params: [
+          { name: 'email', in: 'body', type: 'string', required: true, description: 'Registered merchant email address.', example: 'sabbir@sabbirstore.com' },
+          { name: 'password', in: 'body', type: 'string', required: true, description: 'Account password.', example: '••••••••' },
+        ],
+        requestBody: {
+          email: 'sabbir@sabbirstore.com',
+          password: 'your_password',
+        },
+        responseExample: {
+          accessToken: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
+          user: {
+            id: 'usr_101',
+            email: 'sabbir@sabbirstore.com',
+            role: 'MERCHANT',
+            merchantId: 'mrc_101',
+            merchantCode: 'MC-101',
+          },
+        },
+      },
+      {
+        id: 'generate-api-key',
+        category: 'auth-account',
+        method: 'POST',
+        path: '/auth/api-keys',
+        title: 'Generate or Rotate Production API Key',
+        summary:
+          'Issue a new live X-Fulfillio-Api-Key for your store. The raw key is returned once and stored as a SHA-256 hash on Fulfillio servers.',
+        auth: 'JWT_OR_API_KEY',
+        badge: 'Security',
+        responseExample: {
+          apiKey: 'ful_live_948a9f82d1c34a98b29f01e847c210ab',
+          prefix: 'ful_live_948a',
+          createdAt: '2026-11-30T18:00:00.000Z',
+          warning: 'Store this key securely. It will not be displayed again.',
+        },
+      },
+      {
+        id: 'merchant-profile',
+        category: 'auth-account',
+        method: 'GET',
+        path: '/merchants/profile',
+        title: 'Get Merchant Store Profile',
+        summary:
+          'Fetch your business profile, merchantCode, approval/KYC status, webhook configuration, and payout account metadata.',
+        auth: 'JWT_OR_API_KEY',
+        responseExample: {
+          id: 'mrc_101',
+          merchantCode: 'MC-101',
+          businessName: "Sabbir's Store",
+          status: 'APPROVED',
+          kycStatus: 'VERIFIED',
+          webhookUrl: 'https://myshop.com/webhooks/fulfillio',
+          baseHandlingFee: 25,
+        },
+      },
+      {
+        id: 'merchant-dashboard',
+        category: 'auth-account',
+        method: 'GET',
+        path: '/merchants/dashboard',
+        title: 'Get Live Store KPI Summary',
+        summary:
+          'Retrieve real-time order counts, delivery success ratio, active SKUs, low-stock alerts, and pending COD totals.',
+        auth: 'JWT_OR_API_KEY',
+        responseExample: {
+          totalOrders: 1284,
+          pendingOrders: 19,
+          dispatchedOrders: 44,
+          deliveredOrders: 1140,
+          returnedOrders: 38,
+          deliverySuccessRate: 96.7,
+          activeProducts: 62,
+          lowStockAlerts: 3,
+        },
+      },
+      {
+        id: 'configure-webhook',
+        category: 'auth-account',
+        method: 'POST',
+        path: '/merchants/webhooks',
+        title: 'Configure Outbound Webhook URL',
+        summary:
+          'Register or update the HTTPS endpoint where Fulfillio dispatches HMAC-SHA256 signed real-time order, inventory, and payout events.',
+        auth: 'JWT_OR_API_KEY',
+        params: [
+          { name: 'webhookUrl', in: 'body', type: 'string (HTTPS URL)', required: true, description: 'Publicly reachable HTTPS endpoint on your website.', example: 'https://myshop.com/webhooks/fulfillio' },
+        ],
+        requestBody: {
+          webhookUrl: 'https://myshop.com/webhooks/fulfillio',
+        },
+        responseExample: {
+          success: true,
+          webhookUrl: 'https://myshop.com/webhooks/fulfillio',
+          webhookSecret: 'whsec_98af7c201a4e9871bc294a008e1',
+        },
+      },
+    ],
+  },
+  {
     id: 'orders',
     title: 'Orders API',
     description:
@@ -466,6 +579,146 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
           createdAt: '2026-11-30T15:45:00.000Z',
         },
       },
+      {
+        id: 'get-product',
+        category: 'inventory',
+        method: 'GET',
+        path: '/inventory/products/:id',
+        title: 'Get Single Product & Bin Locations',
+        summary:
+          'Fetch complete details for a single product including all SKU variants, available vs reserved stock, pricing, and warehouse shelf bin codes.',
+        auth: 'JWT_OR_API_KEY',
+        params: [
+          { name: 'id', in: 'path', type: 'string', required: true, description: 'Product ID.', example: 'prod_881a' },
+        ],
+        responseExample: {
+          id: 'prod_881a',
+          title: 'Premium Cotton Polo',
+          baseSku: 'POLO-01',
+          status: 'ACTIVE',
+          sellingPrice: 750,
+          variants: [
+            { id: 'var_991', sku: 'MC101-POLO-BLK-L', title: 'Black / L', availableStock: 48, reservedStock: 4, defaultBinCode: 'A-02-04' },
+          ],
+        },
+      },
+      {
+        id: 'update-product',
+        category: 'inventory',
+        method: 'PATCH',
+        path: '/inventory/products/:id',
+        title: 'Update Product & Variant Pricing',
+        summary:
+          'Sync updated product titles, descriptions, selling prices, or images from your storefront CMS to Fulfillio.',
+        auth: 'JWT_OR_API_KEY',
+        params: [
+          { name: 'id', in: 'path', type: 'string', required: true, description: 'Product ID or baseSku.', example: 'prod_881a' },
+        ],
+        requestBody: {
+          title: 'Premium Cotton Polo (2026 Edition)',
+          sellingPrice: 790,
+          weight: '0.26kg',
+        },
+        responseExample: {
+          id: 'prod_881a',
+          title: 'Premium Cotton Polo (2026 Edition)',
+          sellingPrice: 790,
+          updatedAt: '2026-11-30T18:20:00.000Z',
+        },
+      },
+      {
+        id: 'request-stock-return',
+        category: 'inventory',
+        method: 'POST',
+        path: '/inventory/products/:id/request-return',
+        title: 'Request Warehouse Stock Return to Merchant',
+        summary:
+          'Request Fulfillio warehouse staff to pull unsold or seasonal units off the shelf and dispatch them back to your office/store.',
+        auth: 'JWT_OR_API_KEY',
+        params: [
+          { name: 'id', in: 'path', type: 'string', required: true, description: 'Product ID.', example: 'prod_881a' },
+          { name: 'requestedQuantity', in: 'body', type: 'number', required: true, description: 'Units to return to merchant.', example: '25' },
+          { name: 'returnReason', in: 'body', type: 'string', required: true, description: 'Reason for pulling stock back.', example: 'End of winter season clearance' },
+        ],
+        requestBody: {
+          requestedQuantity: 25,
+          returnReason: 'End of winter season clearance',
+          notes: 'Please pack in master carton for pickup',
+        },
+        responseExample: {
+          id: 'retreq_309',
+          productId: 'prod_881a',
+          requestedQuantity: 25,
+          status: 'REQUESTED',
+          createdAt: '2026-11-30T18:25:00.000Z',
+        },
+      },
+    ],
+  },
+  {
+    id: 'inbound',
+    title: 'Inbound Stock (ASN) API',
+    description:
+      'Create Advance Shipping Notices (ASN) before sending cartons to Fulfillio hubs and track dock receiving & put-away status.',
+    endpoints: [
+      {
+        id: 'create-inbound',
+        category: 'inbound',
+        method: 'POST',
+        path: '/inbound',
+        title: 'Create Inbound Shipment (ASN)',
+        summary:
+          'Notify the warehouse receiving dock of an incoming carton shipment with expected variant quantities and carrier tracking.',
+        auth: 'JWT_OR_API_KEY',
+        params: [
+          { name: 'carrierName', in: 'body', type: 'string', required: true, description: 'Transport or courier name delivering your cartons.', example: 'Sundarban Courier' },
+          { name: 'trackingReference', in: 'body', type: 'string', required: false, description: 'Challan or carrier tracking number.', example: 'SBC-774120' },
+          { name: 'expectedArrivalDate', in: 'body', type: 'ISO-8601', required: true, description: 'Expected dock arrival date.', example: '2026-12-04' },
+          { name: 'items', in: 'body', type: 'array', required: true, description: 'Array of { variantId, expectedQuantity, assignedBinCode? }.' },
+        ],
+        requestBody: {
+          carrierName: 'Sundarban Courier',
+          trackingReference: 'SBC-774120',
+          expectedArrivalDate: '2026-12-04',
+          notes: '3 sealed cartons — fragile labels attached',
+          items: [
+            { variantId: 'var_991', expectedQuantity: 100 },
+            { variantId: 'var_992', expectedQuantity: 50 },
+          ],
+        },
+        responseExample: {
+          id: 'asn_4410',
+          asnCode: 'ASN-2026-0194',
+          status: 'IN_TRANSIT',
+          carrierName: 'Sundarban Courier',
+          expectedArrivalDate: '2026-12-04',
+          totalExpectedUnits: 150,
+        },
+      },
+      {
+        id: 'list-inbound',
+        category: 'inbound',
+        method: 'GET',
+        path: '/inbound',
+        title: 'List Inbound Shipments (ASNs)',
+        summary:
+          'Check the status of all your incoming warehouse shipments, received good counts, damaged counts, and assigned shelf bins.',
+        auth: 'JWT_OR_API_KEY',
+        responseExample: {
+          shipments: [
+            {
+              id: 'asn_4410',
+              asnCode: 'ASN-2026-0194',
+              status: 'COMPLETED',
+              carrierName: 'Sundarban Courier',
+              receivedAt: '2026-12-04T11:30:00.000Z',
+              items: [
+                { variantId: 'var_991', sku: 'MC101-POLO-BLK-L', expectedQuantity: 100, receivedGoodQuantity: 99, receivedDamagedQuantity: 1, assignedBinCode: 'A-02-04' },
+              ],
+            },
+          ],
+        },
+      },
     ],
   },
   {
@@ -524,6 +777,30 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
             { status: 'picked_up', message: 'Parcel picked up from Dhaka Fulfillio Hub', timestamp: '2026-11-30T15:05:00.000Z' },
             { status: 'in_transit', message: 'Arrived at Dhanmondi Delivery Hub', timestamp: '2026-11-30T17:12:00.000Z' },
           ],
+        },
+      },
+      {
+        id: 'courier-return-request',
+        category: 'tracking',
+        method: 'POST',
+        path: '/shipping/orders/:orderId/return-request',
+        title: 'Create Courier Return Request',
+        summary:
+          'Instruct the courier (Steadfast / Pathao / RedX) to recall an in-transit parcel back to Fulfillio warehouse (equivalent to Steadfast create_return_request).',
+        auth: 'JWT_OR_API_KEY',
+        params: [
+          { name: 'orderId', in: 'path', type: 'string', required: true, description: 'Fulfillio Order ID.', example: 'ord_91f8c2a0' },
+          { name: 'reason', in: 'body', type: 'string', required: false, description: 'Reason for courier recall/return.', example: 'Customer rescheduled and cancelled delivery' },
+        ],
+        requestBody: {
+          reason: 'Customer cancelled delivery while parcel in transit',
+        },
+        responseExample: {
+          success: true,
+          orderId: 'ord_91f8c2a0',
+          courierProvider: 'STEADFAST',
+          returnRequestStatus: 'PENDING',
+          requestedAt: '2026-11-30T19:00:00.000Z',
         },
       },
     ],
@@ -689,6 +966,52 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
           method: 'BKASH',
           status: 'PENDING',
           requestedAt: '2026-11-30T18:00:00.000Z',
+        },
+      },
+      {
+        id: 'list-payouts',
+        category: 'billing',
+        method: 'GET',
+        path: '/billing/payout-requests',
+        title: 'List Payouts & Digital Proof Receipts',
+        summary:
+          'Fetch your payout withdrawal history including status, TrxID, and downloadable digital payment receipt URLs.',
+        auth: 'JWT_OR_API_KEY',
+        params: [
+          { name: 'status', in: 'query', type: 'enum', required: false, description: 'PENDING, ACCEPTED, PAID, REJECTED, or CANCELLED.', example: 'PAID' },
+          { name: 'method', in: 'query', type: 'enum', required: false, description: 'BKASH, NAGAD, ROCKET, or BANK_TRANSFER.', example: 'BKASH' },
+        ],
+        responseExample: {
+          payoutRequests: [
+            {
+              id: 'pay_7721',
+              requestCode: 'PAY-2026-0412',
+              amount: 25000,
+              method: 'BKASH',
+              status: 'PAID',
+              trxId: 'BKS9A8F210X',
+              proofDocumentUrl: 'https://cdn.fulfillio.online/receipts/PAY-2026-0412.png',
+              paidAt: '2026-12-03T11:00:00.000Z',
+            },
+          ],
+        },
+      },
+      {
+        id: 'cancel-payout',
+        category: 'billing',
+        method: 'POST',
+        path: '/billing/payout-requests/:id/cancel',
+        title: 'Cancel Pending Payout Request',
+        summary:
+          'Cancel a PENDING payout request before admin approval and immediately restore the amount to your withdrawable wallet balance.',
+        auth: 'JWT_OR_API_KEY',
+        params: [
+          { name: 'id', in: 'path', type: 'string', required: true, description: 'Payout Request ID.', example: 'pay_7721' },
+        ],
+        responseExample: {
+          id: 'pay_7721',
+          status: 'CANCELLED',
+          restoredAmount: 25000,
         },
       },
     ],
@@ -1090,4 +1413,64 @@ ${pyHeaders}
 response = requests.${endpoint.method.toLowerCase()}(url, headers=headers${hasBody ? ', json=payload' : ''}, timeout=15)
 response.raise_for_status()
 print(response.json())`;
+}
+
+/**
+ * Build a complete Postman Collection v2.1 JSON for one-click import
+ */
+export function buildPostmanCollection(baseUrl: string = DEFAULT_API_BASE_URL) {
+  return {
+    info: {
+      name: 'Fulfillio 3PL WMS & Fulfillment API v1',
+      description:
+        'Official Fulfillio Merchant REST API & Webhooks Collection. Set baseUrl, apiKey, and merchantCode in Collection Variables.',
+      schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json',
+    },
+    variable: [
+      { key: 'baseUrl', value: baseUrl, type: 'string' },
+      { key: 'apiKey', value: 'ful_live_your_api_key_here', type: 'string' },
+      { key: 'merchantCode', value: 'MC-101', type: 'string' },
+    ],
+    item: API_CATEGORIES.map((category) => ({
+      name: category.title,
+      description: category.description,
+      item: category.endpoints.map((ep) => {
+        const resolvedPath = ep.path
+          .replace(':id', 'ord_91f8c2a0')
+          .replace(':orderId', 'ord_91f8c2a0')
+          .replace(':phone', '01711223344')
+          .replace(':code', 'SF-98451230');
+        const hasBody = Boolean(ep.requestBody) && ['POST', 'PUT', 'PATCH'].includes(ep.method);
+        const headers: Array<{ key: string; value: string }> = [
+          { key: 'Content-Type', value: 'application/json' },
+        ];
+        if (ep.auth !== 'PUBLIC') {
+          headers.unshift({ key: 'X-Merchant-Code', value: '{{merchantCode}}' });
+          headers.unshift({ key: 'X-Fulfillio-Api-Key', value: '{{apiKey}}' });
+        }
+        return {
+          name: ep.title,
+          request: {
+            method: ep.method,
+            header: headers,
+            url: {
+              raw: `{{baseUrl}}${resolvedPath}`,
+              host: ['{{baseUrl}}'],
+              path: resolvedPath.replace(/^\//, '').split('/'),
+            },
+            ...(hasBody
+              ? {
+                  body: {
+                    mode: 'raw',
+                    raw: JSON.stringify(ep.requestBody, null, 2),
+                    options: { raw: { language: 'json' } },
+                  },
+                }
+              : {}),
+            description: ep.summary,
+          },
+        };
+      }),
+    })),
+  };
 }
