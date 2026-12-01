@@ -126,8 +126,13 @@ export function WmsProvider({ children }: { children: ReactNode }) {
     syncStationFromSession();
     refreshOrders();
 
-    window.addEventListener('fulfillio-warehouse-sync', syncStationFromSession);
-    return () => window.removeEventListener('fulfillio-warehouse-sync', syncStationFromSession);
+    const handleWarehouseSync = () => {
+      syncStationFromSession();
+      refreshOrders();
+    };
+
+    window.addEventListener('fulfillio-warehouse-sync', handleWarehouseSync);
+    return () => window.removeEventListener('fulfillio-warehouse-sync', handleWarehouseSync);
   }, [refreshOrders]);
 
   // Web Audio API tone generator (zero latency, no audio file dependencies)

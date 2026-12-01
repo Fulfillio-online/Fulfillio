@@ -6,10 +6,14 @@ import {
   AlertTriangle,
   CheckCircle2,
   ClipboardCheck,
+  FileText,
   Inbox,
   Layers,
   ListOrdered,
   MapPin,
+  PackageCheck,
+  Printer,
+  Truck,
   UserCheck,
   UserCog,
 } from 'lucide-react';
@@ -725,14 +729,15 @@ export function OrdersPipelineManager({
         await applyStaffAssignment(ids, selectedStaffId ?? null, holdReasonInput?.trim() || undefined);
         break;
 
-      case 'MARK_PICKED':
-        ids.forEach((id) => updateOrderStatusInDatabase(id, 'PACKED').catch(() => {}));
+      case 'MARK_PICKED': {
         updateOrdersAndPersist((prev) =>
           prev.map((o) =>
             ids.includes(o.id)
               ? {
                   ...o,
                   stage: 'PACK',
+                  dbStatus: 'PACKED',
+                  isMemoPrinted: false,
                   holdReason: undefined,
                   ...stampOrderWithActor(o, 'PICKED', 'PACK', 'Items verified & picked from bin'),
                 }
@@ -740,18 +745,40 @@ export function OrdersPipelineManager({
           )
         );
         setSelectedIds([]);
-        showToast(`${ids.length} order(s) verified from Bin & moved to 2. Pack List!`);
+        const pickResults = await Promise.all(
+          action.orders.map((ord) =>
+            updateOrderStatusInDatabase(ord.dbId || ord.id, 'PACKED', {
+              isMemoPrinted: false,
+            }).catch(() => false)
+          )
+        );
+        if (pickResults.some((ok) => !ok)) {
+          showToast(
+            'Could not save status to server. Please check connection and try again.',
+            'error'
+          );
+        } else {
+          showToast(`${ids.length} order(s) verified from Bin & moved to 2. Pack List!`);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('fulfillio-warehouse-sync', {
+                detail: { source: 'OrdersPipelineManager', synced: true },
+              })
+            );
+          }
+        }
         break;
+      }
 
       case 'MARK_WAITING': {
         const reason = holdReasonInput?.trim() || 'Awaiting merchant stock delivery';
-        ids.forEach((id) => updateOrderStatusInDatabase(id, 'ON_HOLD_STOCK').catch(() => {}));
         updateOrdersAndPersist((prev) =>
           prev.map((o) =>
             ids.includes(o.id)
               ? {
                   ...o,
                   stage: 'WAITING',
+                  dbStatus: 'ON_HOLD_STOCK',
                   holdReason: reason,
                   ...stampOrderWithActor(o, 'PUT_ON_HOLD', 'WAITING', reason),
                 }
@@ -759,18 +786,30 @@ export function OrdersPipelineManager({
           )
         );
         setSelectedIds([]);
+        await Promise.all(
+          action.orders.map((ord) =>
+            updateOrderStatusInDatabase(ord.dbId || ord.id, 'ON_HOLD_STOCK').catch(() => false)
+          )
+        );
         showToast(`${ids.length} order(s) moved to Waiting / Hold (${reason}).`);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('fulfillio-warehouse-sync', {
+              detail: { source: 'OrdersPipelineManager', synced: true },
+            })
+          );
+        }
         break;
       }
 
-      case 'RESUME_PICK':
-        ids.forEach((id) => updateOrderStatusInDatabase(id, 'ALLOCATED').catch(() => {}));
+      case 'RESUME_PICK': {
         updateOrdersAndPersist((prev) =>
           prev.map((o) =>
             ids.includes(o.id)
               ? {
                   ...o,
                   stage: 'PICK',
+                  dbStatus: 'ALLOCATED',
                   holdReason: undefined,
                   ...stampOrderWithActor(o, 'RESUMED_PICK', 'PICK', 'Restored to Ready to Pick'),
                 }
@@ -779,8 +818,21 @@ export function OrdersPipelineManager({
         );
         setSelectedIds([]);
         setPickSubFilter('READY');
+        await Promise.all(
+          action.orders.map((ord) =>
+            updateOrderStatusInDatabase(ord.dbId || ord.id, 'ALLOCATED').catch(() => false)
+          )
+        );
         showToast(`${ids.length} order(s) restored to Ready to Pick!`);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('fulfillio-warehouse-sync', {
+              detail: { source: 'OrdersPipelineManager', synced: true },
+            })
+          );
+        }
         break;
+      }
 
       case 'PRINT_AND_PACK':
         ids.forEach((id) =>
@@ -1015,7 +1067,7 @@ export function OrdersPipelineManager({
   const currentWorkerId = activeWorker?.id || activeWorker?.staffCode || null;
 
   return (
-    <div className="space-y-6">
+    <div className={portalMode === 'worker' ? 'space-y-3' : 'space-y-6'}>
       {toast && (
         <div
           className={`fixed top-6 right-6 z-50 px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2 text-xs font-bold animate-in fade-in max-w-md ${
@@ -1032,112 +1084,132 @@ export function OrdersPipelineManager({
       )}
 
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
-        <div>
-          {lockedStage && portalMode === 'worker' ? (
-            <>
-              <div className="flex items-center gap-2 flex-wrap mb-1">
-                <span
-                  className={`px-2.5 py-0.5 rounded-full font-mono text-[10px] font-bold border ${
-                    lockedStage === 'pick'
-                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
-                      : lockedStage === 'pack'
-                      ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30'
-                      : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
-                  }`}
-                >
-                  {lockedStage === 'pick'
-                    ? 'STEP 1 OF 3 · PICK'
-                    : lockedStage === 'pack'
-                    ? 'STEP 2 OF 3 · PACK'
-                    : 'STEP 3 OF 3 · HANDOVER'}
-                </span>
-                <span className="text-xs font-mono font-semibold text-slate-500 dark:text-slate-400">
-                  {lockedStage === 'pick'
-                    ? `${counts.pickReady} ready · ${counts.pickWaiting} on hold`
-                    : lockedStage === 'pack'
-                    ? `${counts.pack} awaiting pack`
-                    : `${counts.dispatch} in dispatch · ${counts.dispatchBooked} booked`}
-                </span>
-              </div>
-              <h1 className="text-xl sm:text-2xl font-black tracking-tight text-navy-900 dark:text-white">
-                {lockedStage === 'pick'
-                  ? 'Pick Orders from Bins'
-                  : lockedStage === 'pack'
-                  ? 'Pack & Print 4x6" Memo'
-                  : 'Courier Book & Rider Handover'}
-              </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                {lockedStage === 'pick'
-                  ? 'Filter by your assigned bins to collect all orders together, verify SKUs, and move them to Pack.'
-                  : lockedStage === 'pack'
-                  ? 'Filter by bin, seal parcels, print branded 4x6" thermal memos, and move to Handover.'
-                  : 'Book Steadfast, Pathao, or RedX consignments, print handover manifest, and confirm rider pickup.'}
-              </p>
-            </>
-          ) : (
-            <>
-              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-navy-900 dark:text-white">
-                {portalMode === 'worker' ? 'Staff Fulfillment' : 'Order Pipeline'}
-              </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                {portalMode === 'worker'
-                  ? `Managing active fulfillment as ${activeWorker?.name || 'Warehouse Staff'} (${activeWorker?.staffCode || 'STF-001'}) · 1. Pick → 2. Pack & Print → 3. Handover.`
-                  : 'Active warehouse workflow: 1. Pick List (Bin Verified) → 2. Pack & 4x6" Print → 3. Courier Dispatch.'}
-              </p>
-            </>
-          )}
-        </div>
+      {portalMode === 'worker' ? (
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            {lockedStage === 'pick' ? (
+              <PackageCheck className="h-5 w-5 text-orange-500 shrink-0" />
+            ) : lockedStage === 'pack' ? (
+              <Printer className="h-5 w-5 text-indigo-400 shrink-0" />
+            ) : lockedStage === 'dispatch' ? (
+              <Truck className="h-5 w-5 text-emerald-400 shrink-0" />
+            ) : (
+              <Layers className="h-5 w-5 text-orange-500 shrink-0" />
+            )}
+            <h1 className="text-base sm:text-lg font-black tracking-tight text-navy-900 dark:text-white truncate">
+              {lockedStage === 'pick'
+                ? 'Pick'
+                : lockedStage === 'pack'
+                ? 'Pack'
+                : lockedStage === 'dispatch'
+                ? 'Handover'
+                : 'Pipeline'}
+            </h1>
+            <span
+              className={`font-mono text-xs font-bold px-2 py-0.5 rounded-lg border shrink-0 ${
+                lockedStage === 'pack'
+                  ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/25'
+                  : lockedStage === 'dispatch'
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25'
+                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/25'
+              }`}
+            >
+              {lockedStage === 'pick'
+                ? counts.pickReady
+                : lockedStage === 'pack'
+                ? counts.pack
+                : lockedStage === 'dispatch'
+                ? counts.dispatch
+                : counts.pickReady + counts.pack + counts.dispatch}
+            </span>
+          </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          {portalMode === 'admin' ? (
-            <>
-              <Link
-                href="/admin/staff"
-                className="px-3.5 py-2 rounded-xl bg-white dark:bg-navy-900 hover:bg-slate-100 dark:hover:bg-navy-800 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-800 dark:text-slate-100 flex items-center gap-2 shadow-2xs transition-colors"
+          <div className="flex items-center gap-2 shrink-0">
+            {activeTab === 'pick' && pickSubFilter === 'READY' && (
+              <button
+                type="button"
+                onClick={() =>
+                  triggerIsolatedPrint(
+                    'PICK_SHEET',
+                    selectedOrders.length > 0 ? selectedOrders : filteredOrders
+                  )
+                }
+                className="h-9 px-3 rounded-xl bg-white dark:bg-navy-900 hover:bg-slate-100 dark:hover:bg-navy-800 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-800 dark:text-slate-100 flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer active:scale-95"
               >
-                <UserCog className="h-4 w-4 text-orange-600 dark:text-orange-400" />
-                <span>Manage Staff</span>
-              </Link>
-              <Link
-                href="/admin/orders/all"
-                className="px-3.5 py-2 rounded-xl bg-white dark:bg-navy-900 hover:bg-slate-100 dark:hover:bg-navy-800 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-800 dark:text-slate-100 flex items-center gap-2 shadow-2xs transition-colors"
+                <Printer className="w-3.5 h-3.5 text-orange-500" />
+                <span>Print Sheet</span>
+              </button>
+            )}
+            {activeTab === 'dispatch' && (
+              <button
+                type="button"
+                onClick={() =>
+                  triggerIsolatedPrint(
+                    'MANIFEST',
+                    selectedOrders.length > 0 ? selectedOrders : filteredOrders
+                  )
+                }
+                className="h-9 px-3 rounded-xl bg-white dark:bg-navy-900 hover:bg-slate-100 dark:hover:bg-navy-800 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-800 dark:text-slate-100 flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer active:scale-95"
               >
-                <ListOrdered className="h-4 w-4 text-orange-600 dark:text-orange-400" />
-                <span>All Orders History</span>
-              </Link>
-            </>
-          ) : (
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 text-xs shadow-2xs">
-              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span className="font-bold text-navy-900 dark:text-white">
-                {activeWorker?.name || 'Station Operator'}
-              </span>
-              <span className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded bg-orange-500/10 text-orange-600 dark:text-orange-400 border border-orange-500/20">
-                {activeWorker?.staffCode || 'STF-001'}
-              </span>
-            </div>
-          )}
+                <FileText className="w-3.5 h-3.5 text-orange-500" />
+                <span>Manifest</span>
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-navy-900 dark:text-white">
+              Order Pipeline
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              Active warehouse workflow: 1. Pick List (Bin Verified) → 2. Pack &amp; 4x6&quot; Print → 3. Courier Dispatch.
+            </p>
+          </div>
 
-      {/* Staff Scope Switcher (Horizontal pill bar on mobile) */}
+          <div className="flex items-center gap-2 flex-wrap">
+            <Link
+              href="/admin/staff"
+              className="px-3.5 py-2 rounded-xl bg-white dark:bg-navy-900 hover:bg-slate-100 dark:hover:bg-navy-800 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-800 dark:text-slate-100 flex items-center gap-2 shadow-2xs transition-colors"
+            >
+              <UserCog className="h-4 w-4 text-orange-600 dark:text-orange-400" />
+              <span>Manage Staff</span>
+            </Link>
+            <Link
+              href="/admin/orders/all"
+              className="px-3.5 py-2 rounded-xl bg-white dark:bg-navy-900 hover:bg-slate-100 dark:hover:bg-navy-800 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-800 dark:text-slate-100 flex items-center gap-2 shadow-2xs transition-colors"
+            >
+              <ListOrdered className="h-4 w-4 text-orange-600 dark:text-orange-400" />
+              <span>All Orders History</span>
+            </Link>
+          </div>
+        </div>
+      )}
+
+      {/* Staff Scope Switcher (Compact single-row pill strip) */}
       {portalMode === 'worker' && (
-        <div className="flex items-center gap-1.5 sm:gap-2 p-1.5 sm:p-2 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 shadow-xs overflow-x-auto no-scrollbar flex-nowrap sm:flex-wrap">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
           {myAssignedBins.length > 0 && (
             <button
               type="button"
               onClick={() => setWorkerScope('MY_BINS')}
-              className={`px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 sm:gap-2 transition-all cursor-pointer shrink-0 ${
+              className={`px-3 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 border ${
                 workerScope === 'MY_BINS'
-                  ? 'bg-orange-600 text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800'
+                  ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
+                  : 'bg-white dark:bg-navy-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-orange-500/40'
               }`}
               title={`Assigned Bins: ${myAssignedBins.join(', ')}`}
             >
-              <MapPin className="w-3.5 h-3.5 shrink-0" />
-              <span>My Bins ({myAssignedBins.join(', ')})</span>
-              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-black/15">
+              <MapPin className="w-3 h-3 shrink-0" />
+              <span>My Bins</span>
+              <span
+                className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${
+                  workerScope === 'MY_BINS'
+                    ? 'bg-black/20 text-white'
+                    : 'bg-slate-100 dark:bg-navy-800 text-slate-500 dark:text-slate-400'
+                }`}
+              >
                 {workerScopeCounts.myBins}
               </span>
             </button>
@@ -1145,16 +1217,44 @@ export function OrdersPipelineManager({
 
           <button
             type="button"
-            onClick={() => setWorkerScope('MY_ASSIGNED')}
-            className={`px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 sm:gap-2 transition-all cursor-pointer shrink-0 ${
-              workerScope === 'MY_ASSIGNED'
-                ? 'bg-orange-600 text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800'
+            onClick={() => setWorkerScope('ALL_ACTIVE')}
+            className={`px-3 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 border ${
+              workerScope === 'ALL_ACTIVE'
+                ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
+                : 'bg-white dark:bg-navy-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-orange-500/40'
             }`}
           >
-            <UserCheck className="w-3.5 h-3.5 shrink-0" />
-            <span>My Assigned</span>
-            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-black/15">
+            <Layers className="w-3 h-3 shrink-0" />
+            <span>All</span>
+            <span
+              className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${
+                workerScope === 'ALL_ACTIVE'
+                  ? 'bg-black/20 text-white'
+                  : 'bg-slate-100 dark:bg-navy-800 text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {workerScopeCounts.allActive}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setWorkerScope('MY_ASSIGNED')}
+            className={`px-3 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 border ${
+              workerScope === 'MY_ASSIGNED'
+                ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
+                : 'bg-white dark:bg-navy-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-orange-500/40'
+            }`}
+          >
+            <UserCheck className="w-3 h-3 shrink-0" />
+            <span>Mine</span>
+            <span
+              className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${
+                workerScope === 'MY_ASSIGNED'
+                  ? 'bg-black/20 text-white'
+                  : 'bg-slate-100 dark:bg-navy-800 text-slate-500 dark:text-slate-400'
+              }`}
+            >
               {workerScopeCounts.myAssigned}
             </span>
           </button>
@@ -1162,47 +1262,43 @@ export function OrdersPipelineManager({
           <button
             type="button"
             onClick={() => setWorkerScope('UNASSIGNED')}
-            className={`px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 sm:gap-2 transition-all cursor-pointer shrink-0 ${
+            className={`px-3 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 border ${
               workerScope === 'UNASSIGNED'
-                ? 'bg-orange-600 text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800'
+                ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
+                : 'bg-white dark:bg-navy-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-orange-500/40'
             }`}
           >
-            <Inbox className="w-3.5 h-3.5 shrink-0" />
+            <Inbox className="w-3 h-3 shrink-0" />
             <span>Unassigned</span>
-            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-black/15">
+            <span
+              className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${
+                workerScope === 'UNASSIGNED'
+                  ? 'bg-black/20 text-white'
+                  : 'bg-slate-100 dark:bg-navy-800 text-slate-500 dark:text-slate-400'
+              }`}
+            >
               {workerScopeCounts.unassigned}
             </span>
           </button>
 
           <button
             type="button"
-            onClick={() => setWorkerScope('ALL_ACTIVE')}
-            className={`px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 sm:gap-2 transition-all cursor-pointer shrink-0 ${
-              workerScope === 'ALL_ACTIVE'
-                ? 'bg-orange-600 text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5 shrink-0" />
-            <span>All Active</span>
-            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-black/15">
-              {workerScopeCounts.allActive}
-            </span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => setWorkerScope('HANDLED_BY_ME')}
-            className={`px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 sm:gap-2 transition-all cursor-pointer shrink-0 ${
+            className={`px-3 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 border ${
               workerScope === 'HANDLED_BY_ME'
-                ? 'bg-orange-600 text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800'
+                ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
+                : 'bg-white dark:bg-navy-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-orange-500/40'
             }`}
           >
-            <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+            <ClipboardCheck className="w-3 h-3 shrink-0" />
             <span>Handled</span>
-            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-black/15">
+            <span
+              className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${
+                workerScope === 'HANDLED_BY_ME'
+                  ? 'bg-black/20 text-white'
+                  : 'bg-slate-100 dark:bg-navy-800 text-slate-500 dark:text-slate-400'
+              }`}
+            >
               {workerScopeCounts.handledByMe}
             </span>
           </button>

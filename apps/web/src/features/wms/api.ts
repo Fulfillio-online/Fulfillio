@@ -61,10 +61,12 @@ interface BackendOrder {
   city?: string;
   status: string;
   memoCode?: string;
+  isMemoPrinted?: boolean;
   memoPrintedAt?: string;
   packagingType?: string;
   courierProvider?: string;
   trackingCode?: string;
+  consignmentId?: string;
   totalAmount: number | string;
   merchant?: {
     merchantCode: string;
@@ -88,13 +90,17 @@ export function mapBackendOrderToWms(order: BackendOrder): WmsOrder {
       ? variant.inventoryItems[0]?.location?.binCode
       : null;
 
-  // Stage mapping
+  // Stage mapping (aligned with OrdersPipelineManager / warehouseSync.ts)
   let stage: WmsStage = 'READY_TO_PICK';
   const statusUpper = (order.status || '').toUpperCase();
-  if (statusUpper === 'PICKING') {
-    stage = 'PICKED';
-  } else if (statusUpper === 'PACKED') {
-    stage = order.trackingCode ? 'BOOKED' : 'PACKED';
+  if (statusUpper === 'PACKED') {
+    if (order.trackingCode || order.consignmentId) {
+      stage = 'BOOKED';
+    } else if (order.isMemoPrinted) {
+      stage = 'PACKED';
+    } else {
+      stage = 'PICKED';
+    }
   } else if (statusUpper === 'DISPATCHED' || statusUpper === 'DELIVERED' || statusUpper === 'COMPLETED') {
     stage = 'DISPATCHED';
   } else {

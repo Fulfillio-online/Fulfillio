@@ -78,16 +78,18 @@ export function OrdersPackTab({
   onViewOrder,
 }: OrdersPackTabProps) {
   return (
-    <div className="space-y-4">
-      {/* Banner */}
-      <div className="p-4 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 shadow-sm flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
-        <div className="flex items-center gap-2">
-          <PackageCheck className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" />
-          <span>
-            Orders ready at Packing Station. Print 4x6&quot; thermal memo invoices and seal poly mailers before moving to Courier Dispatch.
-          </span>
+    <div className={portalMode === 'worker' ? 'space-y-3' : 'space-y-4'}>
+      {/* Banner (Admin only — hidden in compact worker view) */}
+      {portalMode !== 'worker' && (
+        <div className="p-4 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 shadow-sm flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
+          <div className="flex items-center gap-2">
+            <PackageCheck className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" />
+            <span>
+              Orders ready at Packing Station. Print 4x6&quot; thermal memo invoices and seal poly mailers before moving to Courier Dispatch.
+            </span>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Orders Table Card with Integrated Header & Footer */}
       <OrdersTableCard

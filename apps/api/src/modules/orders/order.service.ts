@@ -192,7 +192,7 @@ export class OrderService {
     const order = await this.getOrderById(id, merchantId);
     const prevStatus = order.status as OrderStatus;
 
-    if (prevStatus === status && !options?.isMemoPrinted) {
+    if (prevStatus === status && options?.isMemoPrinted === undefined) {
       return order;
     }
 

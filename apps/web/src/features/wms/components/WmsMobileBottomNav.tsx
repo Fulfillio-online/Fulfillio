@@ -74,7 +74,7 @@ export function WmsMobileBottomNav() {
               )}
 
               <div
-                className={`relative flex items-center justify-center w-10 h-7 rounded-full transition-colors ${
+                className={`relative flex items-center justify-center w-11 h-7 rounded-full transition-colors ${
                   isActive
                     ? 'bg-orange-500/15 text-orange-600 dark:text-orange-400'
                     : 'text-slate-500 dark:text-slate-400'
@@ -83,7 +83,7 @@ export function WmsMobileBottomNav() {
                 <Icon className="w-[18px] h-[18px]" strokeWidth={isActive ? 2.4 : 2} />
                 {item.count > 0 && (
                   <span
-                    className={`absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-mono font-extrabold flex items-center justify-center leading-none border-2 border-white dark:border-navy-950 ${
+                    className={`absolute -top-1.5 left-[calc(50%+6px)] min-w-[18px] h-[18px] px-1.5 rounded-full text-[10px] font-bold tabular-nums flex items-center justify-center leading-none ring-2 ring-white dark:ring-navy-950 shadow-sm whitespace-nowrap ${
                       isActive
                         ? 'bg-orange-600 text-white'
                         : 'bg-navy-900 dark:bg-orange-500 text-white'

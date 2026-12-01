@@ -399,9 +399,12 @@ export class OrderRepository {
     } else if (status === OrderStatus.RETURNED) {
       data.returnedAt = new Date();
     }
-    if (options?.isMemoPrinted) {
+    if (options?.isMemoPrinted === true) {
       data.isMemoPrinted = true;
       data.memoPrintedAt = new Date();
+    } else if (options?.isMemoPrinted === false) {
+      data.isMemoPrinted = false;
+      data.memoPrintedAt = null;
     }
 
     return this.prisma.order.update({

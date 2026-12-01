@@ -87,46 +87,94 @@ export function OrdersPickTab({
   onViewOrder,
 }: OrdersPickTabProps) {
   return (
-    <div className="space-y-4">
+    <div className={portalMode === 'worker' ? 'space-y-3' : 'space-y-4'}>
       {/* Pick Sub-tabs (Ready to Pick vs Not in Bin Waiting) */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 shadow-sm">
-        <div className="flex items-center gap-2">
+      {portalMode === 'worker' ? (
+        <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 rounded-xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 shadow-2xs">
           <button
             type="button"
             onClick={() => onPickSubFilterChange('READY')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
               pickSubFilter === 'READY'
-                ? 'bg-orange-600 text-white shadow-md'
-                : 'bg-slate-100 dark:bg-navy-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-navy-700'
+                ? 'bg-orange-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800'
             }`}
           >
-            <ClipboardList className="w-4 h-4" />
-            <span>Ready to Pick ({counts.pickReady})</span>
+            <ClipboardList className="w-3.5 h-3.5 shrink-0" />
+            <span>Ready to Pick</span>
+            <span
+              className={`font-mono text-[10px] px-1.5 py-0.2 rounded-md ${
+                pickSubFilter === 'READY'
+                  ? 'bg-black/20 text-white'
+                  : 'bg-slate-100 dark:bg-navy-800 text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {counts.pickReady}
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => onPickSubFilterChange('WAITING')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
               pickSubFilter === 'WAITING'
-                ? 'bg-amber-600 text-white shadow-md'
-                : 'bg-slate-100 dark:bg-navy-800 text-amber-600 dark:text-amber-400 hover:bg-slate-200 dark:hover:bg-navy-700'
+                ? 'bg-amber-600 text-white shadow-xs'
+                : 'text-amber-600 dark:text-amber-400 hover:bg-slate-100 dark:hover:bg-navy-800'
             }`}
           >
-            <AlertTriangle className="w-4 h-4" />
-            <span>Not in Bin / Hold ({counts.pickWaiting})</span>
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>On Hold</span>
+            <span
+              className={`font-mono text-[10px] px-1.5 py-0.2 rounded-md ${
+                pickSubFilter === 'WAITING'
+                  ? 'bg-black/20 text-white'
+                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+              }`}
+            >
+              {counts.pickWaiting}
+            </span>
           </button>
         </div>
+      ) : (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 shadow-sm">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onPickSubFilterChange('READY')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+                pickSubFilter === 'READY'
+                  ? 'bg-orange-600 text-white shadow-md'
+                  : 'bg-slate-100 dark:bg-navy-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-navy-700'
+              }`}
+            >
+              <ClipboardList className="w-4 h-4" />
+              <span>Ready to Pick ({counts.pickReady})</span>
+            </button>
 
-        <div className="text-xs text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
-          <MapPin className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400 shrink-0" />
-          <span>
-            {pickSubFilter === 'READY'
-              ? 'Verify bin locations before picking. Mark "Not Found / Hold" if any stock discrepancy occurs.'
-              : 'Orders on hold awaiting bin stock replenishment.'}
-          </span>
+            <button
+              type="button"
+              onClick={() => onPickSubFilterChange('WAITING')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+                pickSubFilter === 'WAITING'
+                  ? 'bg-amber-600 text-white shadow-md'
+                  : 'bg-slate-100 dark:bg-navy-800 text-amber-600 dark:text-amber-400 hover:bg-slate-200 dark:hover:bg-navy-700'
+              }`}
+            >
+              <AlertTriangle className="w-4 h-4" />
+              <span>Not in Bin / Hold ({counts.pickWaiting})</span>
+            </button>
+          </div>
+
+          <div className="text-xs text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+            <MapPin className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400 shrink-0" />
+            <span>
+              {pickSubFilter === 'READY'
+                ? 'Verify bin locations before picking. Mark "Not Found / Hold" if any stock discrepancy occurs.'
+                : 'Orders on hold awaiting bin stock replenishment.'}
+            </span>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Orders Table Card with Integrated Header & Footer */}
       <OrdersTableCard

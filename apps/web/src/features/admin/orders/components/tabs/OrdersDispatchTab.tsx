@@ -78,16 +78,18 @@ export function OrdersDispatchTab({
   onViewOrder,
 }: OrdersDispatchTabProps) {
   return (
-    <div className="space-y-4">
-      {/* Banner */}
-      <div className="p-4 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 shadow-sm flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
-        <div className="flex items-center gap-2">
-          <Truck className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" />
-          <span>
-            Courier Handover Hub: Assign tracking IDs, generate courier manifest sheets, and confirm parcels to driver.
-          </span>
+    <div className={portalMode === 'worker' ? 'space-y-3' : 'space-y-4'}>
+      {/* Banner (Admin only — hidden in compact worker view) */}
+      {portalMode !== 'worker' && (
+        <div className="p-4 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 shadow-sm flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
+          <div className="flex items-center gap-2">
+            <Truck className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" />
+            <span>
+              Courier Handover Hub: Assign tracking IDs, generate courier manifest sheets, and confirm parcels to driver.
+            </span>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Orders Table Card with Integrated Header & Footer */}
       <OrdersTableCard
