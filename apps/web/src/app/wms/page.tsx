@@ -109,50 +109,41 @@ export default function StaffPortalDashboardPage() {
     };
   }, [pipelineOrders, activeWorker]);
 
+  const assignedBins = activeWorker?.assignedBins || [];
+
   const stageTiles = [
     {
       step: '01',
-      title: 'Pick List',
+      title: 'Pick',
       count: metrics.pick,
       sub: metrics.hold > 0 ? `${metrics.hold} on hold` : 'Ready in bins',
-      desc: 'Walk shelf bins, verify SKU labels, and collect items.',
-      href: '/wms/orders?tab=pick',
+      desc: 'Filter by your assigned bins, verify SKU labels, and collect all orders together.',
+      href: assignedBins.length > 0 ? '/wms/pick?scope=my_bins' : '/wms/pick',
       icon: PackageCheck,
       iconBg: 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/25',
       countColor: 'text-amber-600 dark:text-amber-400',
     },
     {
       step: '02',
-      title: 'Pack & Print',
+      title: 'Pack',
       count: metrics.pack,
       sub: '4x6" thermal memo',
-      desc: 'Seal parcels & print branded reseller 4x6" thermal slips.',
-      href: '/wms/orders?tab=pack',
+      desc: 'Filter by bin, seal parcels & print branded reseller 4x6" thermal slips.',
+      href: '/wms/pack',
       icon: Printer,
       iconBg: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/25',
       countColor: 'text-indigo-600 dark:text-indigo-400',
     },
     {
       step: '03',
-      title: 'Courier Dispatch',
+      title: 'Handover',
       count: metrics.dispatch,
       sub: 'Book & handover',
-      desc: 'Book Steadfast, Pathao, or RedX & hand over to rider.',
-      href: '/wms/orders?tab=dispatch',
+      desc: 'Book Steadfast, Pathao, or RedX consignments, print manifest & hand over to rider.',
+      href: '/wms/handover',
       icon: Truck,
       iconBg: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/25',
       countColor: 'text-emerald-600 dark:text-emerald-400',
-    },
-    {
-      step: '04',
-      title: 'My Queue',
-      count: metrics.myAssigned,
-      sub: `${metrics.unassigned} unassigned`,
-      desc: 'Focus on orders assigned to you or claim new orders.',
-      href: '/wms/orders?scope=my',
-      icon: UserCheck,
-      iconBg: 'bg-orange-500/15 text-orange-600 dark:text-orange-400 border-orange-500/25',
-      countColor: 'text-orange-600 dark:text-orange-400',
     },
   ];
 
@@ -193,7 +184,7 @@ export default function StaffPortalDashboardPage() {
                 {staffName}
               </h1>
 
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] sm:text-xs text-slate-300 pt-0.5">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] sm:text-xs text-slate-300 pt-0.5">
                 <span className="inline-flex items-center gap-1">
                   <MapPin className="w-3.5 h-3.5 text-orange-400 shrink-0" />
                   <span className="truncate max-w-[200px] sm:max-w-none">{station.stationName}</span>
@@ -202,6 +193,19 @@ export default function StaffPortalDashboardPage() {
                   <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                   <span>{station.shift}</span>
                 </span>
+                {assignedBins.length > 0 && (
+                  <span className="inline-flex items-center gap-1 flex-wrap">
+                    <span className="text-slate-400">My Bins:</span>
+                    {assignedBins.map((bin) => (
+                      <span
+                        key={bin}
+                        className="px-1.5 py-0.5 rounded bg-orange-500/20 text-orange-200 border border-orange-400/30 font-mono text-[10px] font-bold"
+                      >
+                        {bin}
+                      </span>
+                    ))}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -218,11 +222,11 @@ export default function StaffPortalDashboardPage() {
             </button>
 
             <Link
-              href="/wms/orders"
+              href={assignedBins.length > 0 ? '/wms/pick?scope=my_bins' : '/wms/pick'}
               className="h-11 px-5 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white font-extrabold text-xs flex items-center justify-center gap-2 shadow-lg shadow-orange-600/30 transition-all active:scale-[0.98]"
             >
               <Zap className="h-4 w-4" />
-              <span>Open Order Pipeline</span>
+              <span>Start Picking</span>
               <ArrowRight className="h-4 w-4" />
             </Link>
           </div>
@@ -232,7 +236,7 @@ export default function StaffPortalDashboardPage() {
       {/* 2. Compact 3-Column Mobile Workload Strip (Always 3 cols even on phones) */}
       <section className="grid grid-cols-3 gap-2.5 sm:gap-4">
         <Link
-          href="/wms/orders?scope=my"
+          href="/wms/pick?scope=my"
           className="p-3 sm:p-4 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200/90 dark:border-white/10 hover:border-orange-500/50 transition-all shadow-xs active:scale-[0.98] flex flex-col sm:flex-row sm:items-center justify-between gap-2"
         >
           <div className="min-w-0">
@@ -249,7 +253,7 @@ export default function StaffPortalDashboardPage() {
         </Link>
 
         <Link
-          href="/wms/orders?scope=unassigned"
+          href="/wms/pick?scope=unassigned"
           className="p-3 sm:p-4 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200/90 dark:border-white/10 hover:border-amber-500/50 transition-all shadow-xs active:scale-[0.98] flex flex-col sm:flex-row sm:items-center justify-between gap-2"
         >
           <div className="min-w-0">
@@ -266,7 +270,7 @@ export default function StaffPortalDashboardPage() {
         </Link>
 
         <Link
-          href="/wms/orders?scope=handled"
+          href="/wms/pick?scope=handled"
           className="p-3 sm:p-4 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200/90 dark:border-white/10 hover:border-emerald-500/50 transition-all shadow-xs active:scale-[0.98] flex flex-col sm:flex-row sm:items-center justify-between gap-2"
         >
           <div className="min-w-0">
@@ -283,7 +287,7 @@ export default function StaffPortalDashboardPage() {
         </Link>
       </section>
 
-      {/* 3. 2x2 Thumb-Friendly Fulfillment Stage Tiles (4 cols on desktop) */}
+      {/* 3. Clean 3-Stage Fulfillment Tiles (Pick · Pack · Handover) */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between px-0.5">
           <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -294,7 +298,7 @@ export default function StaffPortalDashboardPage() {
           </span>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
           {stageTiles.map((tile) => {
             const Icon = tile.icon;
             return (

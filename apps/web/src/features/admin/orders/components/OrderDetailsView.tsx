@@ -72,13 +72,13 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
   const fromAllOrders = searchParams.get('from') === 'all';
   const backHref =
     portalMode === 'worker'
-      ? '/wms/orders'
+      ? '/wms/pick'
       : fromAllOrders
       ? '/admin/orders/all'
       : '/admin/orders';
   const backLabel =
     portalMode === 'worker'
-      ? 'Staff Order Pipeline'
+      ? 'Pick Queue'
       : fromAllOrders
       ? 'All Orders'
       : 'Order Pipeline';

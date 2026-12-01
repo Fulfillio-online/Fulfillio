@@ -5,10 +5,8 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   LayoutDashboard,
-  Layers,
   PackageCheck,
   Printer,
-  BookmarkCheck,
   Truck,
 } from 'lucide-react';
 import { useWms } from '../WmsContext';
@@ -19,52 +17,35 @@ export function WmsPipelineNav() {
 
   const navItems = [
     {
-      id: 'orders',
-      label: 'Order Pipeline',
-      sublabel: 'Pick · Pack · Dispatch',
-      href: '/wms/orders',
-      count: counts.readyToPick + counts.picked + counts.packed,
-      icon: Layers,
-      primary: true,
-    },
-    {
       id: 'dashboard',
-      label: 'Floor Overview',
-      sublabel: 'Shift Summary',
+      label: 'Home',
+      sublabel: 'Shift Overview',
       href: '/wms',
       count: 0,
       icon: LayoutDashboard,
     },
     {
       id: 'pick',
-      label: 'Pick Station',
-      sublabel: 'Scanner Pick',
+      label: '1. Pick',
+      sublabel: 'Bins & Pick List',
       href: '/wms/pick',
       count: counts.readyToPick,
       icon: PackageCheck,
     },
     {
       id: 'pack',
-      label: 'Pack Desk',
-      sublabel: '4x6 Thermal Slip',
+      label: '2. Pack',
+      sublabel: '4x6" Thermal Slip',
       href: '/wms/pack',
       count: counts.picked,
       icon: Printer,
     },
     {
-      id: 'book',
-      label: 'Courier Book',
-      sublabel: 'API Consignment',
-      href: '/wms/book',
-      count: counts.packed,
-      icon: BookmarkCheck,
-    },
-    {
       id: 'handover',
-      label: 'Handover',
-      sublabel: 'Rider Manifest',
+      label: '3. Handover',
+      sublabel: 'Book & Dispatch',
       href: '/wms/handover',
-      count: counts.booked,
+      count: counts.packed + counts.booked,
       icon: Truck,
     },
   ];
@@ -84,11 +65,9 @@ export function WmsPipelineNav() {
               <Link
                 key={item.id}
                 href={item.href}
-                className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-all shrink-0 border ${
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all shrink-0 border ${
                   isActive
                     ? 'bg-orange-600 text-white border-orange-600 shadow-sm shadow-orange-600/25'
-                    : item.primary
-                    ? 'bg-orange-500/10 text-orange-700 dark:text-orange-300 border-orange-500/30 hover:bg-orange-500/20'
                     : 'bg-slate-50 dark:bg-navy-900/70 text-slate-600 dark:text-slate-300 hover:text-navy-900 dark:hover:text-white border-slate-200 dark:border-white/10 hover:border-orange-500/40'
                 }`}
               >
@@ -96,8 +75,6 @@ export function WmsPipelineNav() {
                   className={`h-6 w-6 rounded-lg flex items-center justify-center shrink-0 ${
                     isActive
                       ? 'bg-white/20 text-white'
-                      : item.primary
-                      ? 'bg-orange-500/20 text-orange-600 dark:text-orange-400'
                       : 'bg-slate-200/80 dark:bg-navy-800 text-slate-600 dark:text-slate-300'
                   }`}
                 >

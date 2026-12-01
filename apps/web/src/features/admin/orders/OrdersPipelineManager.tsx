@@ -54,6 +54,7 @@ export interface OrdersPipelineManagerProps {
   portalMode?: 'admin' | 'worker';
   initialTab?: PipelineMainTab;
   activeTab?: PipelineMainTab;
+  lockedStage?: PipelineMainTab;
   initialSearch?: string;
   initialWorkerScope?: WorkerPipelineScope;
   currentWorker?: ActiveWorkerSession | null;
@@ -65,6 +66,7 @@ export function OrdersPipelineManager({
   portalMode = 'admin',
   initialTab = 'pick',
   activeTab: controlledTab,
+  lockedStage,
   initialSearch = '',
   initialWorkerScope = 'ALL_ACTIVE',
   currentWorker: propWorker = null,
@@ -75,8 +77,10 @@ export function OrdersPipelineManager({
   const [activeWorker, setActiveWorker] = useState<ActiveWorkerSession | null>(propWorker);
   const [workerScope, setWorkerScope] = useState<WorkerPipelineScope>(initialWorkerScope);
 
-  const [internalTab, setInternalTab] = useState<PipelineMainTab>(controlledTab ?? initialTab);
-  const activeTab = controlledTab ?? internalTab;
+  const [internalTab, setInternalTab] = useState<PipelineMainTab>(
+    lockedStage ?? controlledTab ?? initialTab
+  );
+  const activeTab = lockedStage ?? controlledTab ?? internalTab;
 
   const [pickSubFilter, setPickSubFilter] = useState<'READY' | 'WAITING'>('READY');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -1028,16 +1032,61 @@ export function OrdersPipelineManager({
       )}
 
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-navy-900 dark:text-white">
-            {portalMode === 'worker' ? 'Staff Order Pipeline' : 'Order Pipeline'}
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            {portalMode === 'worker'
-              ? `Managing active fulfillment as ${activeWorker?.name || 'Warehouse Staff'} (${activeWorker?.staffCode || 'STF-001'}) · 1. Pick List → 2. Pack & 4x6" Print → 3. Courier Dispatch.`
-              : 'Active warehouse workflow: 1. Pick List (Bin Verified) → 2. Pack & 4x6" Print → 3. Courier Dispatch.'}
-          </p>
+          {lockedStage && portalMode === 'worker' ? (
+            <>
+              <div className="flex items-center gap-2 flex-wrap mb-1">
+                <span
+                  className={`px-2.5 py-0.5 rounded-full font-mono text-[10px] font-bold border ${
+                    lockedStage === 'pick'
+                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                      : lockedStage === 'pack'
+                      ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30'
+                      : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                  }`}
+                >
+                  {lockedStage === 'pick'
+                    ? 'STEP 1 OF 3 · PICK'
+                    : lockedStage === 'pack'
+                    ? 'STEP 2 OF 3 · PACK'
+                    : 'STEP 3 OF 3 · HANDOVER'}
+                </span>
+                <span className="text-xs font-mono font-semibold text-slate-500 dark:text-slate-400">
+                  {lockedStage === 'pick'
+                    ? `${counts.pickReady} ready · ${counts.pickWaiting} on hold`
+                    : lockedStage === 'pack'
+                    ? `${counts.pack} awaiting pack`
+                    : `${counts.dispatch} in dispatch · ${counts.dispatchBooked} booked`}
+                </span>
+              </div>
+              <h1 className="text-xl sm:text-2xl font-black tracking-tight text-navy-900 dark:text-white">
+                {lockedStage === 'pick'
+                  ? 'Pick Orders from Bins'
+                  : lockedStage === 'pack'
+                  ? 'Pack & Print 4x6" Memo'
+                  : 'Courier Book & Rider Handover'}
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                {lockedStage === 'pick'
+                  ? 'Filter by your assigned bins to collect all orders together, verify SKUs, and move them to Pack.'
+                  : lockedStage === 'pack'
+                  ? 'Filter by bin, seal parcels, print branded 4x6" thermal memos, and move to Handover.'
+                  : 'Book Steadfast, Pathao, or RedX consignments, print handover manifest, and confirm rider pickup.'}
+              </p>
+            </>
+          ) : (
+            <>
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-navy-900 dark:text-white">
+                {portalMode === 'worker' ? 'Staff Fulfillment' : 'Order Pipeline'}
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                {portalMode === 'worker'
+                  ? `Managing active fulfillment as ${activeWorker?.name || 'Warehouse Staff'} (${activeWorker?.staffCode || 'STF-001'}) · 1. Pick → 2. Pack & Print → 3. Handover.`
+                  : 'Active warehouse workflow: 1. Pick List (Bin Verified) → 2. Pack & 4x6" Print → 3. Courier Dispatch.'}
+              </p>
+            </>
+          )}
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
@@ -1160,12 +1209,14 @@ export function OrdersPipelineManager({
         </div>
       )}
 
-      {/* 3 Clickable Stage KPI Cards */}
-      <PipelineStageCards
-        activeTab={activeTab}
-        onSelectTab={handleSelectTab}
-        counts={counts}
-      />
+      {/* 3 Clickable Stage KPI Cards (Hidden when locked to a single dedicated stage page) */}
+      {!lockedStage && (
+        <PipelineStageCards
+          activeTab={activeTab}
+          onSelectTab={handleSelectTab}
+          counts={counts}
+        />
+      )}
 
       {/* Active Filter Indicator */}
       {searchQuery && (

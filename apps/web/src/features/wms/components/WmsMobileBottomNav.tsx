@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   LayoutDashboard,
-  Layers,
   PackageCheck,
   Printer,
   Truck,
@@ -24,14 +23,6 @@ export function WmsMobileBottomNav() {
       icon: LayoutDashboard,
       count: 0,
       exact: true,
-    },
-    {
-      id: 'orders',
-      label: 'Pipeline',
-      href: '/wms/orders',
-      icon: Layers,
-      count: counts.readyToPick + counts.picked + counts.packed,
-      exact: false,
     },
     {
       id: 'pick',
@@ -54,7 +45,7 @@ export function WmsMobileBottomNav() {
       label: 'Handover',
       href: '/wms/handover',
       icon: Truck,
-      count: counts.booked,
+      count: counts.packed + counts.booked,
       exact: false,
     },
   ];
@@ -64,7 +55,7 @@ export function WmsMobileBottomNav() {
       aria-label="Staff Portal Mobile Navigation"
       className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-navy-950/95 backdrop-blur-xl border-t border-slate-200/90 dark:border-white/10 shadow-[0_-8px_30px_rgba(15,23,42,0.08)] dark:shadow-[0_-8px_30px_rgba(0,0,0,0.4)] pb-[env(safe-area-inset-bottom)]"
     >
-      <div className="grid grid-cols-5 h-16 max-w-lg mx-auto px-1.5">
+      <div className="grid grid-cols-4 h-16 max-w-lg mx-auto px-2">
         {items.map((item) => {
           const isActive = item.exact
             ? pathname === item.href

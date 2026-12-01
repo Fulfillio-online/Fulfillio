@@ -1,64 +1,34 @@
 'use client';
 
-import React, { Suspense, useEffect, useState } from 'react';
-import { useSearchParams, useRouter } from 'next/navigation';
-import {
-  OrdersPipelineManager,
-  PipelineMainTab,
-  WorkerPipelineScope,
-} from '@/features/admin/orders';
-import { getActiveWorkerSession, ActiveWorkerSession } from '@/lib/warehouseSync';
+import React, { Suspense, useEffect } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 
-function WorkerOrdersPipelineContent() {
-  const searchParams = useSearchParams();
+function WmsOrdersRedirect() {
   const router = useRouter();
-  const [workerSession, setWorkerSession] = useState<ActiveWorkerSession | null>(null);
+  const searchParams = useSearchParams();
 
   useEffect(() => {
-    setWorkerSession(getActiveWorkerSession());
-    const onSync = () => setWorkerSession(getActiveWorkerSession());
-    window.addEventListener('fulfillio-warehouse-sync', onSync);
-    window.addEventListener('storage', onSync);
-    return () => {
-      window.removeEventListener('fulfillio-warehouse-sync', onSync);
-      window.removeEventListener('storage', onSync);
-    };
-  }, []);
-
-  const rawTab = searchParams.get('tab');
-  const rawScope = searchParams.get('scope');
-  const searchQuery =
-    searchParams.get('search') || searchParams.get('q') || searchParams.get('sku') || '';
-
-  const activeTab: PipelineMainTab =
-    rawTab === 'pack' || rawTab === 'dispatch' ? rawTab : 'pick';
-
-  const initialWorkerScope: WorkerPipelineScope =
-    rawScope === 'my'
-      ? 'MY_ASSIGNED'
-      : rawScope === 'unassigned'
-      ? 'UNASSIGNED'
-      : rawScope === 'handled'
-      ? 'HANDLED_BY_ME'
-      : 'ALL_ACTIVE';
-
-  const handleTabChange = (newTab: PipelineMainTab) => {
+    const rawTab = searchParams.get('tab');
     const qs = new URLSearchParams();
-    qs.set('tab', newTab);
-    if (rawScope) qs.set('scope', rawScope);
-    if (searchQuery) qs.set('search', searchQuery);
-    router.replace(`/wms/orders?${qs.toString()}`, { scroll: false });
-  };
+    const scope = searchParams.get('scope');
+    const search = searchParams.get('search') || searchParams.get('q') || searchParams.get('sku');
+    if (scope) qs.set('scope', scope);
+    if (search) qs.set('search', search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+
+    if (rawTab === 'pack') {
+      router.replace(`/wms/pack${suffix}`);
+    } else if (rawTab === 'dispatch') {
+      router.replace(`/wms/handover${suffix}`);
+    } else {
+      router.replace(`/wms/pick${suffix}`);
+    }
+  }, [router, searchParams]);
 
   return (
-    <OrdersPipelineManager
-      portalMode="worker"
-      activeTab={activeTab}
-      initialSearch={searchQuery}
-      initialWorkerScope={initialWorkerScope}
-      currentWorker={workerSession}
-      onTabChange={handleTabChange}
-    />
+    <div className="p-8 text-center text-slate-500 dark:text-slate-400 text-sm animate-pulse">
+      Redirecting to Staff Fulfillment...
+    </div>
   );
 }
 
@@ -66,12 +36,12 @@ export default function WmsOrdersPipelinePage() {
   return (
     <Suspense
       fallback={
-        <div className="p-8 text-center text-slate-600 dark:text-slate-300 tabular-nums text-sm animate-pulse">
-          Loading Staff Order Pipeline...
+        <div className="p-8 text-center text-slate-500 dark:text-slate-400 text-sm animate-pulse">
+          Loading...
         </div>
       }
     >
-      <WorkerOrdersPipelineContent />
+      <WmsOrdersRedirect />
     </Suspense>
   );
 }
