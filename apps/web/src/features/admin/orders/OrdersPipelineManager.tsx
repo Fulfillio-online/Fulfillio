@@ -1,11 +1,23 @@
 'use client';
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import { AlertTriangle, CheckCircle2, ListOrdered } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ClipboardCheck,
+  Inbox,
+  Layers,
+  ListOrdered,
+  UserCheck,
+  UserCog,
+} from 'lucide-react';
 import { shippingApi } from '@/lib/api/shippingApi';
+import { staffApi, getCachedStaffDirectory } from '@/lib/api/staffApi';
+import type { StaffProfileDto } from '@fulfillio/contracts';
 import {
   CourierPartner,
+  OrderStaffActivityEntry,
   PendingConfirmationAction,
   PipelineMainTab,
   WarehousePipelineOrder,
@@ -26,23 +38,37 @@ import {
   updateOrderStatusInDatabase,
   cancelOrderInDatabase,
   getAuthHeaders,
+  getActiveWorkerSession,
+  ActiveWorkerSession,
 } from '@/lib/warehouseSync';
 
+export type WorkerPipelineScope = 'MY_ASSIGNED' | 'UNASSIGNED' | 'ALL_ACTIVE' | 'HANDLED_BY_ME';
+
 export interface OrdersPipelineManagerProps {
+  portalMode?: 'admin' | 'worker';
   initialTab?: PipelineMainTab;
   activeTab?: PipelineMainTab;
   initialSearch?: string;
+  initialWorkerScope?: WorkerPipelineScope;
+  currentWorker?: ActiveWorkerSession | null;
   onTabChange?: (tab: PipelineMainTab) => void;
   onOpenDeliveryTracker?: () => void;
 }
 
 export function OrdersPipelineManager({
+  portalMode = 'admin',
   initialTab = 'pick',
   activeTab: controlledTab,
   initialSearch = '',
+  initialWorkerScope = 'ALL_ACTIVE',
+  currentWorker: propWorker = null,
   onTabChange,
 }: OrdersPipelineManagerProps) {
   const [orders, setOrders] = useState<WarehousePipelineOrder[]>(INITIAL_PIPELINE_ORDERS);
+  const [staffList, setStaffList] = useState<StaffProfileDto[]>(() => getCachedStaffDirectory());
+  const [activeWorker, setActiveWorker] = useState<ActiveWorkerSession | null>(propWorker);
+  const [workerScope, setWorkerScope] = useState<WorkerPipelineScope>(initialWorkerScope);
+
   const [internalTab, setInternalTab] = useState<PipelineMainTab>(controlledTab ?? initialTab);
   const activeTab = controlledTab ?? internalTab;
 
@@ -57,8 +83,18 @@ export function OrdersPipelineManager({
       setSearchQuery(initialSearch);
     }
   }, [initialSearch]);
+
+  useEffect(() => {
+    if (propWorker) {
+      setActiveWorker(propWorker);
+    } else if (portalMode === 'worker') {
+      setActiveWorker(getActiveWorkerSession());
+    }
+  }, [propWorker, portalMode]);
+
   const [merchantFilter, setMerchantFilter] = useState<string>('ALL');
   const [courierFilter, setCourierFilter] = useState<string>('ALL');
+  const [staffFilter, setStaffFilter] = useState<string>('ALL');
 
   // Pagination & Rows limit
   const [pageSize, setPageSize] = useState<number>(10);
@@ -71,7 +107,38 @@ export function OrdersPipelineManager({
   const [printingOrders, setPrintingOrders] = useState<WarehousePipelineOrder[]>([]);
   const [pendingAction, setPendingAction] = useState<PendingConfirmationAction | null>(null);
 
-  // Hydrate orders from localStorage on mount & reconcile with Merchant orders
+  // Resolve current actor for local optimistic activity stamps
+  const getCurrentActor = useCallback(() => {
+    if (portalMode === 'worker') {
+      const w = activeWorker || getActiveWorkerSession();
+      if (w) {
+        return {
+          id: w.id,
+          code: w.staffCode,
+          name: w.name,
+          isStaff: true,
+        };
+      }
+      return { id: null, code: null, name: 'Warehouse Staff', isStaff: true };
+    }
+    return { id: null, code: null, name: 'Super Admin', isStaff: false };
+  }, [portalMode, activeWorker]);
+
+  // Load Staff Directory
+  useEffect(() => {
+    let cancelled = false;
+    staffApi
+      .listStaff()
+      .then((list) => {
+        if (!cancelled && Array.isArray(list)) setStaffList(list);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Hydrate orders from localStorage on mount & reconcile with Merchant orders + DB
   useEffect(() => {
     const loadOrders = async () => {
       try {
@@ -114,6 +181,9 @@ export function OrdersPipelineManager({
     const handleSync = (e: Event) => {
       const customEvent = e as CustomEvent<{ source?: string }>;
       if (customEvent.detail?.source === 'OrdersPipelineManager') return;
+      if (portalMode === 'worker') {
+        setActiveWorker(getActiveWorkerSession());
+      }
       loadOrders();
     };
 
@@ -123,7 +193,7 @@ export function OrdersPipelineManager({
       window.removeEventListener('fulfillio-warehouse-sync', handleSync);
       window.removeEventListener('storage', handleSync);
     };
-  }, []);
+  }, [portalMode]);
 
   // Helper to update orders state and persist to localStorage
   const updateOrdersAndPersist = (
@@ -150,7 +220,7 @@ export function OrdersPipelineManager({
   useEffect(() => {
     setCurrentPage(1);
     setSelectedIds([]);
-  }, [searchQuery, merchantFilter, courierFilter, activeTab, pickSubFilter, pageSize]);
+  }, [searchQuery, merchantFilter, courierFilter, staffFilter, workerScope, activeTab, pickSubFilter, pageSize]);
 
   // Sync tab props
   useEffect(() => {
@@ -199,6 +269,45 @@ export function OrdersPipelineManager({
     }
   };
 
+  // Helper: check if an order belongs to / was handled by the active worker
+  const isOrderAssignedToWorker = useCallback(
+    (o: WarehousePipelineOrder) => {
+      if (!activeWorker) return false;
+      return (
+        (Boolean(o.assignedStaffId) && o.assignedStaffId === activeWorker.id) ||
+        (Boolean(o.assignedStaffCode) && o.assignedStaffCode === activeWorker.staffCode) ||
+        (typeof o.assignedStaffName === 'string' &&
+          o.assignedStaffName.toLowerCase() === activeWorker.name.toLowerCase())
+      );
+    },
+    [activeWorker]
+  );
+
+  const isOrderHandledByWorker = useCallback(
+    (o: WarehousePipelineOrder) => {
+      if (!activeWorker) return false;
+      return (
+        o.lastHandledByStaffId === activeWorker.id ||
+        o.pickedByStaffId === activeWorker.id ||
+        o.packedByStaffId === activeWorker.id ||
+        o.dispatchedByStaffId === activeWorker.id ||
+        o.lastHandledByStaffName === activeWorker.name ||
+        o.pickedByStaffName === activeWorker.name ||
+        o.packedByStaffName === activeWorker.name ||
+        o.dispatchedByStaffName === activeWorker.name ||
+        Boolean(
+          o.staffActivities?.some(
+            (a) =>
+              a.staffId === activeWorker.id ||
+              a.staffCode === activeWorker.staffCode ||
+              a.staffName === activeWorker.name
+          )
+        )
+      );
+    },
+    [activeWorker]
+  );
+
   // Strictly active warehouse pipeline orders (exclude completed/handed-over & cancelled/returned)
   const activePipelineOrders = useMemo(
     () =>
@@ -212,7 +321,34 @@ export function OrdersPipelineManager({
     [orders]
   );
 
-  // Dynamic merchant options from active pipeline orders
+  // Worker scope counters
+  const workerScopeCounts = useMemo(
+    () => ({
+      myAssigned: activePipelineOrders.filter(isOrderAssignedToWorker).length,
+      unassigned: activePipelineOrders.filter((o) => !o.assignedStaffId && !o.assignedStaffName)
+        .length,
+      allActive: activePipelineOrders.length,
+      handledByMe: orders.filter(isOrderHandledByWorker).length,
+    }),
+    [activePipelineOrders, orders, isOrderAssignedToWorker, isOrderHandledByWorker]
+  );
+
+  // Scoped base pool for Worker Portal
+  const scopedPipelineOrders = useMemo(() => {
+    if (portalMode !== 'worker') return activePipelineOrders;
+    if (workerScope === 'MY_ASSIGNED') {
+      return activePipelineOrders.filter(isOrderAssignedToWorker);
+    }
+    if (workerScope === 'UNASSIGNED') {
+      return activePipelineOrders.filter((o) => !o.assignedStaffId && !o.assignedStaffName);
+    }
+    if (workerScope === 'HANDLED_BY_ME') {
+      return activePipelineOrders.filter(isOrderHandledByWorker);
+    }
+    return activePipelineOrders;
+  }, [portalMode, workerScope, activePipelineOrders, isOrderAssignedToWorker, isOrderHandledByWorker]);
+
+  // Dynamic merchant options
   const merchants = useMemo(() => {
     const map = new Map<string, string>();
     for (const o of activePipelineOrders) {
@@ -228,9 +364,16 @@ export function OrdersPipelineManager({
   // Filtered pipeline orders for the active stage
   const filteredOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return activePipelineOrders.filter((o) => {
+    return scopedPipelineOrders.filter((o) => {
       const matchesMerchant = merchantFilter === 'ALL' || o.merchantCode === merchantFilter;
       const matchesCourier = courierFilter === 'ALL' || o.courier === courierFilter;
+      const matchesStaff =
+        portalMode !== 'admin' ||
+        staffFilter === 'ALL' ||
+        (staffFilter === 'UNASSIGNED'
+          ? !o.assignedStaffId && !o.assignedStaffName
+          : o.assignedStaffId === staffFilter || o.assignedStaffCode === staffFilter);
+
       const matchesSearch =
         !q ||
         o.id.toLowerCase().includes(q) ||
@@ -238,6 +381,9 @@ export function OrdersPipelineManager({
         o.customerPhone.includes(searchQuery.trim()) ||
         o.sku.toLowerCase().includes(q) ||
         (o.productTitle && o.productTitle.toLowerCase().includes(q)) ||
+        (o.assignedStaffName && o.assignedStaffName.toLowerCase().includes(q)) ||
+        (o.assignedStaffCode && o.assignedStaffCode.toLowerCase().includes(q)) ||
+        (o.lastHandledByStaffName && o.lastHandledByStaffName.toLowerCase().includes(q)) ||
         (o.items &&
           o.items.some(
             (it) =>
@@ -246,7 +392,7 @@ export function OrdersPipelineManager({
         o.bin.toLowerCase().includes(q) ||
         o.memoCode.toLowerCase().includes(q);
 
-      if (!matchesMerchant || !matchesCourier || !matchesSearch) return false;
+      if (!matchesMerchant || !matchesCourier || !matchesStaff || !matchesSearch) return false;
 
       if (activeTab === 'pick') {
         return pickSubFilter === 'READY' ? o.stage === 'PICK' : o.stage === 'WAITING';
@@ -254,20 +400,29 @@ export function OrdersPipelineManager({
       if (activeTab === 'pack') return o.stage === 'PACK';
       return o.stage === 'DISPATCH';
     });
-  }, [activePipelineOrders, activeTab, pickSubFilter, merchantFilter, courierFilter, searchQuery]);
+  }, [
+    scopedPipelineOrders,
+    activeTab,
+    pickSubFilter,
+    merchantFilter,
+    courierFilter,
+    staffFilter,
+    portalMode,
+    searchQuery,
+  ]);
 
-  // Stage counts
+  // Stage counts (reflecting worker scope when in Worker Portal)
   const counts = useMemo(
     () => ({
-      pickReady: activePipelineOrders.filter((o) => o.stage === 'PICK').length,
-      pickWaiting: activePipelineOrders.filter((o) => o.stage === 'WAITING').length,
-      pack: activePipelineOrders.filter((o) => o.stage === 'PACK').length,
-      dispatch: activePipelineOrders.filter((o) => o.stage === 'DISPATCH').length,
-      dispatchBooked: activePipelineOrders.filter(
+      pickReady: scopedPipelineOrders.filter((o) => o.stage === 'PICK').length,
+      pickWaiting: scopedPipelineOrders.filter((o) => o.stage === 'WAITING').length,
+      pack: scopedPipelineOrders.filter((o) => o.stage === 'PACK').length,
+      dispatch: scopedPipelineOrders.filter((o) => o.stage === 'DISPATCH').length,
+      dispatchBooked: scopedPipelineOrders.filter(
         (o) => o.stage === 'DISPATCH' && o.isCourierBooked
       ).length,
     }),
-    [activePipelineOrders]
+    [scopedPipelineOrders]
   );
 
   // Pagination calculations
@@ -290,9 +445,166 @@ export function OrdersPipelineManager({
     );
   };
 
+  // Helper to stamp actor & append activity locally
+  const stampOrderWithActor = (
+    order: WarehousePipelineOrder,
+    action: string,
+    toStage: string,
+    notes?: string
+  ): Partial<WarehousePipelineOrder> => {
+    const actor = getCurrentActor();
+    const nowIso = new Date().toISOString();
+    const activityEntry: OrderStaffActivityEntry = {
+      id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      orderId: order.id,
+      staffId: actor.id,
+      staffCode: actor.code,
+      staffName: actor.name,
+      action,
+      fromStage: order.stage,
+      toStage,
+      notes: notes || null,
+      createdAt: nowIso,
+    };
+
+    const autoAssign =
+      actor.isStaff && !order.assignedStaffId && !order.assignedStaffName
+        ? {
+            assignedStaffId: actor.id,
+            assignedStaffCode: actor.code,
+            assignedStaffName: actor.name,
+            assignedAt: nowIso,
+            assignedByName: actor.name,
+          }
+        : {};
+
+    const stageStamp: Partial<WarehousePipelineOrder> = {};
+    if (action === 'PICKED') {
+      stageStamp.pickedByStaffId = actor.id;
+      stageStamp.pickedByStaffName = actor.name;
+      stageStamp.pickedAt = nowIso;
+    } else if (action === 'PACKED_AND_PRINTED') {
+      stageStamp.packedByStaffId = actor.id;
+      stageStamp.packedByStaffName = actor.name;
+      stageStamp.packedAt = nowIso;
+    } else if (action === 'COURIER_BOOKED' || action === 'HANDED_OVER') {
+      stageStamp.dispatchedByStaffId = actor.id;
+      stageStamp.dispatchedByStaffName = actor.name;
+      stageStamp.dispatchedAt = nowIso;
+    }
+
+    return {
+      ...autoAssign,
+      ...stageStamp,
+      lastHandledByStaffId: actor.id,
+      lastHandledByStaffCode: actor.code,
+      lastHandledByStaffName: actor.name,
+      lastHandledAt: nowIso,
+      staffActivities: [activityEntry, ...(order.staffActivities || [])].slice(0, 25),
+    };
+  };
+
+  // Assign / unassign staff to one or multiple orders
+  const applyStaffAssignment = async (
+    orderIds: string[],
+    staffId: string | null,
+    note?: string
+  ) => {
+    const actor = getCurrentActor();
+    const targetStaff = staffId
+      ? staffList.find((s) => s.id === staffId || s.staffCode === staffId) ||
+        (activeWorker && (activeWorker.id === staffId || activeWorker.staffCode === staffId)
+          ? {
+              id: activeWorker.id,
+              staffCode: activeWorker.staffCode,
+              name: activeWorker.name,
+            }
+          : null)
+      : null;
+
+    const nowIso = new Date().toISOString();
+
+    updateOrdersAndPersist((prev) =>
+      prev.map((o) => {
+        if (!orderIds.includes(o.id)) return o;
+        const isSelfClaim = Boolean(targetStaff && actor.id && targetStaff.id === actor.id);
+        const activity: OrderStaffActivityEntry = {
+          id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          orderId: o.id,
+          staffId: targetStaff ? targetStaff.id : actor.id,
+          staffCode: targetStaff ? targetStaff.staffCode : actor.code,
+          staffName: targetStaff ? targetStaff.name : actor.name,
+          action: !targetStaff ? 'UNASSIGNED' : isSelfClaim ? 'SELF_CLAIMED' : 'ASSIGNED',
+          fromStage: o.stage,
+          toStage: o.stage,
+          notes:
+            note ||
+            (!targetStaff
+              ? `Unassigned by ${actor.name}`
+              : isSelfClaim
+              ? `Self-claimed by ${targetStaff.name}`
+              : `Assigned to ${targetStaff.name} by ${actor.name}`),
+          createdAt: nowIso,
+        };
+        return {
+          ...o,
+          assignedStaffId: targetStaff ? targetStaff.id : null,
+          assignedStaffCode: targetStaff ? targetStaff.staffCode : null,
+          assignedStaffName: targetStaff ? targetStaff.name : null,
+          assignedAt: targetStaff ? nowIso : null,
+          assignedByName: targetStaff ? actor.name : null,
+          staffActivities: [activity, ...(o.staffActivities || [])].slice(0, 25),
+        };
+      })
+    );
+
+    if (orderIds.length === 1) {
+      staffApi.assignOrderStaff(orderIds[0], staffId, note).catch(() => {});
+    } else if (orderIds.length > 1) {
+      staffApi.bulkAssignOrderStaff(orderIds, staffId, note).catch(() => {});
+    }
+
+    setSelectedIds([]);
+    if (!targetStaff) {
+      showToast(`Removed staff assignment from ${orderIds.length} order(s).`);
+    } else if (actor.isStaff && targetStaff.id === actor.id) {
+      showToast(`Claimed ${orderIds.length} order(s) to your queue (${targetStaff.staffCode}).`);
+    } else {
+      showToast(
+        `Assigned ${orderIds.length} order(s) to ${targetStaff.name} (${targetStaff.staffCode}).`
+      );
+    }
+  };
+
+  const handleInlineStaffAssign = (orderId: string, staffId: string | null) => {
+    applyStaffAssignment([orderId], staffId);
+  };
+
+  const handleClaimOrder = (order: WarehousePipelineOrder) => {
+    const w = activeWorker || getActiveWorkerSession();
+    if (!w) {
+      showToast('Sign in as a warehouse staff member to claim orders.', 'error');
+      return;
+    }
+    applyStaffAssignment([order.id], w.id, `Claimed in Worker Portal by ${w.name}`);
+  };
+
   const handleInlineCourierChange = (orderId: string, newCourier: CourierPartner) => {
     updateOrdersAndPersist((prev) =>
-      prev.map((o) => (o.id === orderId ? { ...o, courier: newCourier } : o))
+      prev.map((o) =>
+        o.id === orderId
+          ? {
+              ...o,
+              courier: newCourier,
+              ...stampOrderWithActor(
+                o,
+                'COURIER_CHANGED',
+                o.stage,
+                newCourier ? `Courier changed to ${newCourier}` : 'Courier cleared'
+              ),
+            }
+          : o
+      )
     );
     const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
     fetch(`${API_BASE}/orders/${encodeURIComponent(orderId)}/courier`, {
@@ -311,15 +623,29 @@ export function OrdersPipelineManager({
   const handleConfirmAction = async (
     action: PendingConfirmationAction,
     holdReasonInput?: string,
-    courierOverride?: 'KEEP_ORDER_COURIER' | CourierPartner
+    courierOverride?: 'KEEP_ORDER_COURIER' | CourierPartner,
+    selectedStaffId?: string | null
   ) => {
     const ids = action.orders.map((o) => o.id);
 
     switch (action.type) {
+      case 'ASSIGN_STAFF':
+        await applyStaffAssignment(ids, selectedStaffId ?? null, holdReasonInput?.trim() || undefined);
+        break;
+
       case 'MARK_PICKED':
         ids.forEach((id) => updateOrderStatusInDatabase(id, 'PACKED').catch(() => {}));
         updateOrdersAndPersist((prev) =>
-          prev.map((o) => (ids.includes(o.id) ? { ...o, stage: 'PACK', holdReason: undefined } : o))
+          prev.map((o) =>
+            ids.includes(o.id)
+              ? {
+                  ...o,
+                  stage: 'PACK',
+                  holdReason: undefined,
+                  ...stampOrderWithActor(o, 'PICKED', 'PACK', 'Items verified & picked from bin'),
+                }
+              : o
+          )
         );
         setSelectedIds([]);
         showToast(`${ids.length} order(s) verified from Bin & moved to 2. Pack List!`);
@@ -329,7 +655,16 @@ export function OrdersPipelineManager({
         const reason = holdReasonInput?.trim() || 'Awaiting merchant stock delivery';
         ids.forEach((id) => updateOrderStatusInDatabase(id, 'ON_HOLD_STOCK').catch(() => {}));
         updateOrdersAndPersist((prev) =>
-          prev.map((o) => (ids.includes(o.id) ? { ...o, stage: 'WAITING', holdReason: reason } : o))
+          prev.map((o) =>
+            ids.includes(o.id)
+              ? {
+                  ...o,
+                  stage: 'WAITING',
+                  holdReason: reason,
+                  ...stampOrderWithActor(o, 'PUT_ON_HOLD', 'WAITING', reason),
+                }
+              : o
+          )
         );
         setSelectedIds([]);
         showToast(`${ids.length} order(s) moved to Waiting / Hold (${reason}).`);
@@ -339,7 +674,16 @@ export function OrdersPipelineManager({
       case 'RESUME_PICK':
         ids.forEach((id) => updateOrderStatusInDatabase(id, 'ALLOCATED').catch(() => {}));
         updateOrdersAndPersist((prev) =>
-          prev.map((o) => (ids.includes(o.id) ? { ...o, stage: 'PICK', holdReason: undefined } : o))
+          prev.map((o) =>
+            ids.includes(o.id)
+              ? {
+                  ...o,
+                  stage: 'PICK',
+                  holdReason: undefined,
+                  ...stampOrderWithActor(o, 'RESUMED_PICK', 'PICK', 'Restored to Ready to Pick'),
+                }
+              : o
+          )
         );
         setSelectedIds([]);
         setPickSubFilter('READY');
@@ -353,7 +697,18 @@ export function OrdersPipelineManager({
         updateOrdersAndPersist((prev) =>
           prev.map((o) =>
             ids.includes(o.id)
-              ? { ...o, stage: 'DISPATCH', dbStatus: 'PACKED', isMemoPrinted: true }
+              ? {
+                  ...o,
+                  stage: 'DISPATCH',
+                  dbStatus: 'PACKED',
+                  isMemoPrinted: true,
+                  ...stampOrderWithActor(
+                    o,
+                    'PACKED_AND_PRINTED',
+                    'DISPATCH',
+                    '4x6" Thermal Memo printed & parcel sealed'
+                  ),
+                }
               : o
           )
         );
@@ -462,6 +817,12 @@ export function OrdersPipelineManager({
                 isCourierBooked: true,
                 trackingCode: booked.trackingCode,
                 consignmentId: booked.consignmentId,
+                ...stampOrderWithActor(
+                  o,
+                  'COURIER_BOOKED',
+                  'DISPATCH',
+                  `Booked with ${booked.courier} (Tracking: ${booked.trackingCode})`
+                ),
               };
             })
           );
@@ -512,6 +873,12 @@ export function OrdersPipelineManager({
               dbStatus: 'DISPATCHED',
               isCourierBooked: true,
               handedOverAt: 'Just now',
+              ...stampOrderWithActor(
+                o,
+                'HANDED_OVER',
+                'HANDED_OVER',
+                `Handed over to ${o.courier || 'courier'} pickup rider`
+              ),
             };
           })
         );
@@ -530,7 +897,12 @@ export function OrdersPipelineManager({
         updateOrdersAndPersist((prev) =>
           prev.map((o) =>
             ids.includes(o.id)
-              ? { ...o, stage: 'CANCELLED', holdReason: cancelReason }
+              ? {
+                  ...o,
+                  stage: 'CANCELLED',
+                  holdReason: cancelReason,
+                  ...stampOrderWithActor(o, 'CANCELLED', 'CANCELLED', cancelReason),
+                }
               : o
           )
         );
@@ -547,6 +919,8 @@ export function OrdersPipelineManager({
     () => filteredOrders.filter((o) => selectedIds.includes(o.id)),
     [filteredOrders, selectedIds]
   );
+
+  const currentWorkerId = activeWorker?.id || activeWorker?.staffCode || null;
 
   return (
     <div className="space-y-6">
@@ -569,22 +943,115 @@ export function OrdersPipelineManager({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-navy-900 dark:text-white">
-            Order Pipeline
+            {portalMode === 'worker' ? 'Worker Order Pipeline' : 'Order Pipeline'}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Active warehouse workflow: 1. Pick List (Bin Verified) → 2. Pack &amp; 4x6&quot; Print → 3. Courier Dispatch.
+            {portalMode === 'worker'
+              ? `Managing active fulfillment as ${activeWorker?.name || 'Warehouse Staff'} (${activeWorker?.staffCode || 'STF-001'}) · 1. Pick List → 2. Pack & 4x6" Print → 3. Courier Dispatch.`
+              : 'Active warehouse workflow: 1. Pick List (Bin Verified) → 2. Pack & 4x6" Print → 3. Courier Dispatch.'}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Link
-            href="/admin/orders/all"
-            className="px-3.5 py-2 rounded-xl bg-white dark:bg-navy-900 hover:bg-slate-100 dark:hover:bg-navy-800 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-800 dark:text-slate-100 flex items-center gap-2 shadow-2xs transition-colors"
-          >
-            <ListOrdered className="h-4 w-4 text-orange-600 dark:text-orange-400" />
-            <span>All Orders History</span>
-          </Link>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          {portalMode === 'admin' ? (
+            <>
+              <Link
+                href="/admin/staff"
+                className="px-3.5 py-2 rounded-xl bg-white dark:bg-navy-900 hover:bg-slate-100 dark:hover:bg-navy-800 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-800 dark:text-slate-100 flex items-center gap-2 shadow-2xs transition-colors"
+              >
+                <UserCog className="h-4 w-4 text-orange-600 dark:text-orange-400" />
+                <span>Manage Staff</span>
+              </Link>
+              <Link
+                href="/admin/orders/all"
+                className="px-3.5 py-2 rounded-xl bg-white dark:bg-navy-900 hover:bg-slate-100 dark:hover:bg-navy-800 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-800 dark:text-slate-100 flex items-center gap-2 shadow-2xs transition-colors"
+              >
+                <ListOrdered className="h-4 w-4 text-orange-600 dark:text-orange-400" />
+                <span>All Orders History</span>
+              </Link>
+            </>
+          ) : (
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 text-xs shadow-2xs">
+              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+              <span className="font-bold text-navy-900 dark:text-white">
+                {activeWorker?.name || 'Station Operator'}
+              </span>
+              <span className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded bg-orange-500/10 text-orange-600 dark:text-orange-400 border border-orange-500/20">
+                {activeWorker?.staffCode || 'STF-001'}
+              </span>
+            </div>
+          )}
         </div>
       </div>
+
+      {/* Worker Scope Switcher (My Assigned / Unassigned / All Active / Handled by Me) */}
+      {portalMode === 'worker' && (
+        <div className="flex flex-wrap items-center gap-2 p-2 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 shadow-sm">
+          <button
+            type="button"
+            onClick={() => setWorkerScope('MY_ASSIGNED')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
+              workerScope === 'MY_ASSIGNED'
+                ? 'bg-orange-600 text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800'
+            }`}
+          >
+            <UserCheck className="w-3.5 h-3.5" />
+            <span>My Assigned</span>
+            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-black/15">
+              {workerScopeCounts.myAssigned}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setWorkerScope('UNASSIGNED')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
+              workerScope === 'UNASSIGNED'
+                ? 'bg-orange-600 text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800'
+            }`}
+          >
+            <Inbox className="w-3.5 h-3.5" />
+            <span>Unassigned Queue</span>
+            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-black/15">
+              {workerScopeCounts.unassigned}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setWorkerScope('ALL_ACTIVE')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
+              workerScope === 'ALL_ACTIVE'
+                ? 'bg-orange-600 text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>All Active Orders</span>
+            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-black/15">
+              {workerScopeCounts.allActive}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setWorkerScope('HANDLED_BY_ME')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
+              workerScope === 'HANDLED_BY_ME'
+                ? 'bg-orange-600 text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800'
+            }`}
+          >
+            <ClipboardCheck className="w-3.5 h-3.5" />
+            <span>Handled by Me</span>
+            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-black/15">
+              {workerScopeCounts.handledByMe}
+            </span>
+          </button>
+        </div>
+      )}
 
       {/* 3 Clickable Stage KPI Cards */}
       <PipelineStageCards
@@ -617,6 +1084,7 @@ export function OrdersPipelineManager({
 
       {/* Filters & Stage-Scoped Bulk Action Bar */}
       <PipelineFiltersBar
+        portalMode={portalMode}
         activeTab={activeTab}
         pickSubFilter={pickSubFilter}
         searchQuery={searchQuery}
@@ -626,10 +1094,14 @@ export function OrdersPipelineManager({
         merchants={merchants}
         courierFilter={courierFilter}
         onCourierFilterChange={setCourierFilter}
+        staffFilter={staffFilter}
+        onStaffFilterChange={setStaffFilter}
+        staffOptions={staffList}
         onResetFilters={() => {
           setSearchQuery('');
           setMerchantFilter('ALL');
           setCourierFilter('ALL');
+          setStaffFilter('ALL');
         }}
         selectedOrders={selectedOrders}
         onPrintPickSheet={() =>
@@ -648,13 +1120,37 @@ export function OrdersPipelineManager({
         }
         onPrintMemos={() => triggerIsolatedPrint('MEMOS', selectedOrders)}
         onCancelSelected={() => setPendingAction({ type: 'CANCEL_ORDER', orders: selectedOrders })}
+        onAssignStaffSelected={() =>
+          setPendingAction({ type: 'ASSIGN_STAFF', orders: selectedOrders })
+        }
+        onClaimSelected={() => {
+          const w = activeWorker || getActiveWorkerSession();
+          if (!w) {
+            showToast('Sign in as a warehouse staff member to claim orders.', 'error');
+            return;
+          }
+          applyStaffAssignment(
+            selectedOrders.map((o) => o.id),
+            w.id,
+            `Bulk claimed by ${w.name}`
+          );
+        }}
+        onUnassignSelected={() =>
+          applyStaffAssignment(
+            selectedOrders.map((o) => o.id),
+            null
+          )
+        }
       />
 
       {/* Pipeline Stage Views (Pick -> Pack -> Dispatch) */}
       {activeTab === 'pick' && (
         <OrdersPickTab
+          portalMode={portalMode}
           orders={paginatedOrders}
           selectedIds={selectedIds}
+          staffOptions={staffList}
+          currentWorkerId={currentWorkerId}
           onToggleSelectRow={toggleSelectRow}
           onToggleSelectAll={toggleSelectAll}
           allVisibleSelected={allVisibleSelected}
@@ -674,6 +1170,15 @@ export function OrdersPipelineManager({
           onPageChange={setCurrentPage}
           onPreviewMemo={(ord) => setPreviewMemoOrder(ord)}
           onInlineCourierChange={handleInlineCourierChange}
+          onInlineStaffAssign={handleInlineStaffAssign}
+          onAssignStaffModal={(ord) =>
+            setPendingAction({
+              type: 'ASSIGN_STAFF',
+              orders: [ord],
+              initialStaffId: ord.assignedStaffId || null,
+            })
+          }
+          onClaimOrder={handleClaimOrder}
           onMarkWaiting={(ord) => setPendingAction({ type: 'MARK_WAITING', orders: [ord] })}
           onMarkPicked={(ord) => setPendingAction({ type: 'MARK_PICKED', orders: [ord] })}
           onResumePick={(ord) => setPendingAction({ type: 'RESUME_PICK', orders: [ord] })}
@@ -688,8 +1193,11 @@ export function OrdersPipelineManager({
 
       {activeTab === 'pack' && (
         <OrdersPackTab
+          portalMode={portalMode}
           orders={paginatedOrders}
           selectedIds={selectedIds}
+          staffOptions={staffList}
+          currentWorkerId={currentWorkerId}
           onToggleSelectRow={toggleSelectRow}
           onToggleSelectAll={toggleSelectAll}
           allVisibleSelected={allVisibleSelected}
@@ -703,6 +1211,15 @@ export function OrdersPipelineManager({
           onPageChange={setCurrentPage}
           onPreviewMemo={(ord) => setPreviewMemoOrder(ord)}
           onInlineCourierChange={handleInlineCourierChange}
+          onInlineStaffAssign={handleInlineStaffAssign}
+          onAssignStaffModal={(ord) =>
+            setPendingAction({
+              type: 'ASSIGN_STAFF',
+              orders: [ord],
+              initialStaffId: ord.assignedStaffId || null,
+            })
+          }
+          onClaimOrder={handleClaimOrder}
           onMarkWaiting={(ord) => setPendingAction({ type: 'MARK_WAITING', orders: [ord] })}
           onMarkPicked={(ord) => setPendingAction({ type: 'MARK_PICKED', orders: [ord] })}
           onResumePick={(ord) => setPendingAction({ type: 'RESUME_PICK', orders: [ord] })}
@@ -717,8 +1234,11 @@ export function OrdersPipelineManager({
 
       {activeTab === 'dispatch' && (
         <OrdersDispatchTab
+          portalMode={portalMode}
           orders={paginatedOrders}
           selectedIds={selectedIds}
+          staffOptions={staffList}
+          currentWorkerId={currentWorkerId}
           onToggleSelectRow={toggleSelectRow}
           onToggleSelectAll={toggleSelectAll}
           allVisibleSelected={allVisibleSelected}
@@ -732,6 +1252,15 @@ export function OrdersPipelineManager({
           onPageChange={setCurrentPage}
           onPreviewMemo={(ord) => setPreviewMemoOrder(ord)}
           onInlineCourierChange={handleInlineCourierChange}
+          onInlineStaffAssign={handleInlineStaffAssign}
+          onAssignStaffModal={(ord) =>
+            setPendingAction({
+              type: 'ASSIGN_STAFF',
+              orders: [ord],
+              initialStaffId: ord.assignedStaffId || null,
+            })
+          }
+          onClaimOrder={handleClaimOrder}
           onMarkWaiting={(ord) => setPendingAction({ type: 'MARK_WAITING', orders: [ord] })}
           onMarkPicked={(ord) => setPendingAction({ type: 'MARK_PICKED', orders: [ord] })}
           onResumePick={(ord) => setPendingAction({ type: 'RESUME_PICK', orders: [ord] })}
@@ -749,6 +1278,7 @@ export function OrdersPipelineManager({
         isOpen={Boolean(pendingAction)}
         onClose={() => setPendingAction(null)}
         pendingAction={pendingAction}
+        staffOptions={staffList}
         onConfirm={handleConfirmAction}
       />
 
@@ -767,7 +1297,18 @@ export function OrdersPipelineManager({
             updateOrdersAndPersist((prev) =>
               prev.map((o) =>
                 o.id === targetOrder.id
-                  ? { ...o, stage: 'DISPATCH', dbStatus: 'PACKED', isMemoPrinted: true }
+                  ? {
+                      ...o,
+                      stage: 'DISPATCH',
+                      dbStatus: 'PACKED',
+                      isMemoPrinted: true,
+                      ...stampOrderWithActor(
+                        o,
+                        'PACKED_AND_PRINTED',
+                        'DISPATCH',
+                        '4x6" Thermal Memo printed from preview'
+                      ),
+                    }
                   : o
               )
             );

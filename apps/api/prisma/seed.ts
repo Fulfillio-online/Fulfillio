@@ -58,18 +58,82 @@ async function main() {
     },
   });
 
-  await prisma.user.upsert({
-    where: { email: 'jasim@fulfillio.online' },
-    update: {},
-    create: {
+  const staffProfiles = [
+    {
+      staffCode: 'STF-001',
       name: 'Jasim Uddin',
       email: 'jasim@fulfillio.online',
-      passwordHash,
+      phone: '01711-880101',
       workerPin: '1234',
+      designation: 'Floor Supervisor',
+      department: 'Warehouse Operations',
+      shift: 'Morning (08:00 - 16:00)',
+      assignedStation: 'Pack Station 01 (Central Hub)',
+      assignedZone: 'Zone A',
       role: UserRole.WAREHOUSE_OPERATOR,
     },
-  });
-  console.log('✓ Demo Merchant user and WMS operator seeded');
+    {
+      staffCode: 'STF-002',
+      name: 'Faruk Hossain',
+      email: 'faruk@fulfillio.online',
+      phone: '01711-880102',
+      workerPin: '2345',
+      designation: 'Senior Picker',
+      department: 'Picking & Packing',
+      shift: 'Morning (08:00 - 16:00)',
+      assignedStation: 'Pick Runner Cart #1',
+      assignedZone: 'Zone A',
+      role: UserRole.WAREHOUSE_OPERATOR,
+    },
+    {
+      staffCode: 'STF-003',
+      name: 'Sharmin Akter',
+      email: 'sharmin@fulfillio.online',
+      phone: '01711-880103',
+      workerPin: '3456',
+      designation: 'Packing Specialist',
+      department: 'Picking & Packing',
+      shift: 'Evening (16:00 - 00:00)',
+      assignedStation: 'Pack Station 02 (Bulk & Boxes)',
+      assignedZone: 'Zone B',
+      role: UserRole.WAREHOUSE_OPERATOR,
+    },
+    {
+      staffCode: 'STF-004',
+      name: 'Rashid Khan',
+      email: 'rashid@fulfillio.online',
+      phone: '01711-880104',
+      workerPin: '4567',
+      designation: 'Dispatch Officer',
+      department: 'Dispatch & Courier',
+      shift: 'Evening (16:00 - 00:00)',
+      assignedStation: 'Courier Handover Bay 01',
+      assignedZone: 'All Zones',
+      role: UserRole.WAREHOUSE_OPERATOR,
+    },
+  ];
+
+  for (const stf of staffProfiles) {
+    await prisma.user.upsert({
+      where: { email: stf.email },
+      update: {
+        staffCode: stf.staffCode,
+        phone: stf.phone,
+        designation: stf.designation,
+        department: stf.department,
+        shift: stf.shift,
+        assignedStation: stf.assignedStation,
+        assignedZone: stf.assignedZone,
+        isActive: true,
+      },
+      create: {
+        ...stf,
+        passwordHash,
+        isActive: true,
+      },
+    });
+  }
+  console.log('✓ Demo Merchant user and 4 warehouse staff profiles seeded');
 
   // 4. Seed Warehouse Locations & Shelf Bins
   const binCodes = [

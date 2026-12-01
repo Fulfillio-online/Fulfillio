@@ -410,11 +410,168 @@ export function getActiveMerchantSession(): ActiveMerchantSession {
   };
 }
 
+export const STORAGE_KEY_ACTIVE_WORKER_SESSION = 'fulfillio_active_worker_session_v1';
+
+export interface ActiveWorkerSession {
+  id: string;
+  staffCode: string;
+  name: string;
+  email: string;
+  phone?: string;
+  role: string;
+  designation?: string;
+  department?: string;
+  shift?: string;
+  assignedStation?: string;
+  assignedZone?: string;
+  authenticatedAt?: string;
+}
+
+export function getActiveWorkerSession(): ActiveWorkerSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_ACTIVE_WORKER_SESSION);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && (parsed.email || parsed.staffCode || parsed.name)) {
+      return {
+        id: parsed.id || parsed.staffCode || 'stf-seed-001',
+        staffCode: parsed.staffCode || 'STF-001',
+        name: parsed.name || 'Station Operator',
+        email: parsed.email || 'jasim@fulfillio.online',
+        phone: parsed.phone || '',
+        role: parsed.role || 'WAREHOUSE_OPERATOR',
+        designation: parsed.designation || 'Warehouse Operator',
+        department: parsed.department || 'Warehouse Operations',
+        shift: parsed.shift || 'Morning (08:00 - 16:00)',
+        assignedStation: parsed.assignedStation || parsed.station || 'Pack Station 01 (Central Hub)',
+        assignedZone: parsed.assignedZone || 'Zone A',
+        authenticatedAt: parsed.authenticatedAt,
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export function setActiveWorkerSession(session: ActiveWorkerSession): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(STORAGE_KEY_ACTIVE_WORKER_SESSION, JSON.stringify(session));
+    window.dispatchEvent(
+      new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'WorkerSession' } })
+    );
+  } catch {
+    // ignore
+  }
+}
+
+export function clearActiveWorkerSession(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(STORAGE_KEY_ACTIVE_WORKER_SESSION);
+    localStorage.removeItem('fulfillio_worker_token');
+    window.dispatchEvent(
+      new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'WorkerSession' } })
+    );
+  } catch {
+    // ignore
+  }
+}
+
+export async function authenticateStaffLogin(
+  identifier: string,
+  password: string
+): Promise<{ ok: boolean; session?: ActiveWorkerSession; error?: string }> {
+  const cleanId = identifier.trim();
+  const cleanPass = password.trim();
+  if (!cleanId || !cleanPass) {
+    return { ok: false, error: 'Please provide your Staff ID / email and password.' };
+  }
+
+  try {
+    const res = await fetch(`${API_BASE}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: cleanId, password: cleanPass }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.accessToken || !data?.user) {
+      return {
+        ok: false,
+        error: data?.message || 'Invalid staff credentials or account suspended.',
+      };
+    }
+
+    const role = String(data.user.role || '').toUpperCase();
+    if (role === 'MERCHANT') {
+      return {
+        ok: false,
+        error: 'This account is a Merchant account. Please switch to the Merchant tab to sign in.',
+      };
+    }
+    if (role !== 'WAREHOUSE_OPERATOR' && role !== 'COURIER_AGENT' && role !== 'SUPER_ADMIN') {
+      return {
+        ok: false,
+        error: 'This account does not have warehouse staff access.',
+      };
+    }
+    if (data.user.isActive === false) {
+      return {
+        ok: false,
+        error: 'Your staff account is currently suspended. Contact warehouse administration.',
+      };
+    }
+
+    const session: ActiveWorkerSession = {
+      id: data.user.id,
+      staffCode: data.user.staffCode || 'STF-001',
+      name: data.user.name || 'Warehouse Staff',
+      email: data.user.email,
+      phone: data.user.phone || '',
+      role,
+      designation: data.user.designation || 'Warehouse Operator',
+      department: data.user.department || 'Warehouse Operations',
+      shift: data.user.shift || 'Morning (08:00 - 16:00)',
+      assignedStation: data.user.assignedStation || 'Pack Station 01 (Central Hub)',
+      assignedZone: data.user.assignedZone || 'Zone A',
+      authenticatedAt: new Date().toISOString(),
+    };
+
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('fulfillio_worker_token', data.accessToken);
+      localStorage.setItem('fulfillio_token', data.accessToken);
+      if (role === 'SUPER_ADMIN') {
+        localStorage.setItem('fulfillio_admin_token', data.accessToken);
+      }
+      setActiveWorkerSession(session);
+    }
+
+    return { ok: true, session };
+  } catch {
+    return {
+      ok: false,
+      error: 'Unable to reach Fulfillio authentication server. Please try again.',
+    };
+  }
+}
+
 export function getPortalAuthToken(): string {
   if (typeof window === 'undefined') return '';
   try {
     const pathname = window.location?.pathname || '';
-    if (pathname.startsWith('/admin') || pathname.startsWith('/wms')) {
+    if (pathname.startsWith('/wms')) {
+      return (
+        localStorage.getItem('fulfillio_worker_token') ||
+        localStorage.getItem('fulfillio_admin_token') ||
+        localStorage.getItem('fulfillio_token') ||
+        localStorage.getItem('token') ||
+        ''
+      );
+    }
+    if (pathname.startsWith('/admin')) {
       return (
         localStorage.getItem('fulfillio_admin_token') ||
         localStorage.getItem('fulfillio_token') ||
@@ -432,6 +589,7 @@ export function getPortalAuthToken(): string {
     }
     return (
       localStorage.getItem('fulfillio_token') ||
+      localStorage.getItem('fulfillio_worker_token') ||
       localStorage.getItem('fulfillio_merchant_token') ||
       localStorage.getItem('fulfillio_admin_token') ||
       localStorage.getItem('token') ||
@@ -442,9 +600,42 @@ export function getPortalAuthToken(): string {
   }
 }
 
+export function getActorHeaders(): Record<string, string> {
+  if (typeof window === 'undefined') return {};
+  const headers: Record<string, string> = {};
+  try {
+    const pathname = window.location?.pathname || '';
+    if (pathname.startsWith('/wms')) {
+      const worker = getActiveWorkerSession();
+      if (worker) {
+        if (worker.id) headers['x-staff-id'] = worker.id;
+        if (worker.staffCode) headers['x-staff-code'] = worker.staffCode;
+        if (worker.name) headers['x-staff-name'] = worker.name;
+        if (worker.role) headers['x-actor-role'] = worker.role;
+      }
+    } else if (pathname.startsWith('/admin')) {
+      const rawAdmin = localStorage.getItem('fulfillio_active_admin_session_v1');
+      if (rawAdmin) {
+        const a = JSON.parse(rawAdmin);
+        if (a?.id) headers['x-staff-id'] = String(a.id);
+        if (a?.name) headers['x-staff-name'] = String(a.name);
+      } else {
+        headers['x-staff-name'] = 'Super Admin';
+      }
+      headers['x-actor-role'] = 'SUPER_ADMIN';
+    }
+  } catch {
+    // ignore
+  }
+  return headers;
+}
+
 export function getAuthHeaders(): Record<string, string> {
   const token = getPortalAuthToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  return {
+    ...getActorHeaders(),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
 }
 
 export function isMerchantLoggedIn(): boolean {
@@ -3670,6 +3861,38 @@ export function mapDbOrderToWarehouseOrder(o: any): WarehousePipelineOrder {
         : DB_STAGE_MAP[o.status] || 'PICK',
     isMemoPrinted: Boolean(o.isMemoPrinted),
     isCourierBooked: Boolean(o.consignmentId || o.trackingCode),
+    assignedStaffId: o.assignedStaffId || o.assignedStaff?.id || null,
+    assignedStaffCode: o.assignedStaff?.staffCode || null,
+    assignedStaffName: o.assignedStaff?.name || null,
+    assignedAt: o.assignedAt ? new Date(o.assignedAt).toISOString() : null,
+    assignedByName: o.assignedByName || null,
+    lastHandledByStaffId: o.lastHandledByStaffId || o.lastHandledByStaff?.id || null,
+    lastHandledByStaffCode: o.lastHandledByStaff?.staffCode || null,
+    lastHandledByStaffName: o.lastHandledByStaff?.name || null,
+    lastHandledAt: o.lastHandledAt ? new Date(o.lastHandledAt).toISOString() : null,
+    pickedByStaffId: o.pickedByStaffId || null,
+    pickedByStaffName: o.pickedByStaffName || null,
+    pickedAt: o.pickedAt ? new Date(o.pickedAt).toISOString() : null,
+    packedByStaffId: o.packedByStaffId || null,
+    packedByStaffName: o.packedByStaffName || null,
+    packedAt: o.packedAt ? new Date(o.packedAt).toISOString() : null,
+    dispatchedByStaffId: o.dispatchedByStaffId || null,
+    dispatchedByStaffName: o.dispatchedByStaffName || null,
+    dispatchedAt: o.dispatchedAt ? new Date(o.dispatchedAt).toISOString() : null,
+    staffActivities: Array.isArray(o.staffActivities)
+      ? o.staffActivities.map((act: any) => ({
+          id: act.id,
+          orderId: act.orderId,
+          staffId: act.staffId || null,
+          staffCode: act.staffCode || null,
+          staffName: act.staffName || 'Warehouse Staff',
+          action: act.action,
+          fromStage: act.fromStage || null,
+          toStage: act.toStage || null,
+          notes: act.notes || null,
+          createdAt: act.createdAt ? new Date(act.createdAt).toISOString() : new Date().toISOString(),
+        }))
+      : undefined,
   };
 }
 
@@ -3707,6 +3930,8 @@ export async function fetchOrdersFromDatabase(params?: {
   status?: string;
   merchantCode?: string;
   courier?: string;
+  assignedStaffId?: string;
+  handledByStaffId?: string;
   limit?: number;
 }): Promise<WarehousePipelineOrder[]> {
   try {
@@ -3720,6 +3945,12 @@ export async function fetchOrdersFromDatabase(params?: {
       qs.set('merchantCode', params.merchantCode);
     }
     if (params?.courier && params.courier !== 'ALL') qs.set('courier', params.courier);
+    if (params?.assignedStaffId && params.assignedStaffId !== 'ALL') {
+      qs.set('assignedStaffId', params.assignedStaffId);
+    }
+    if (params?.handledByStaffId && params.handledByStaffId !== 'ALL') {
+      qs.set('handledByStaffId', params.handledByStaffId);
+    }
 
     const res = await fetch(`${API_BASE}/orders?${qs.toString()}`, {
       method: 'GET',

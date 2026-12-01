@@ -359,6 +359,35 @@ function AllOrdersRow({
         </div>
       </td>
 
+      {/* 4b. Staff Assigned / Handled */}
+      <td className="py-3.5 px-3 align-top">
+        <div className="space-y-0.5 max-w-[140px]">
+          {order.assignedStaffName ? (
+            <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-lg bg-orange-500/10 text-orange-700 dark:text-orange-300 border border-orange-500/20 truncate max-w-[135px]">
+              {order.assignedStaffName}
+            </span>
+          ) : (
+            <span className="text-[11px] text-slate-400 dark:text-slate-500 font-medium">
+              Unassigned
+            </span>
+          )}
+          {(order.dispatchedByStaffName ||
+            order.packedByStaffName ||
+            order.pickedByStaffName ||
+            order.lastHandledByStaffName) && (
+            <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate leading-tight">
+              {order.dispatchedByStaffName
+                ? `Disp: ${order.dispatchedByStaffName}`
+                : order.packedByStaffName
+                ? `Pack: ${order.packedByStaffName}`
+                : order.pickedByStaffName
+                ? `Pick: ${order.pickedByStaffName}`
+                : `By: ${order.lastHandledByStaffName}`}
+            </div>
+          )}
+        </div>
+      </td>
+
       {/* 5. Courier (Read-Only) */}
       <td className="py-3.5 px-3 align-top whitespace-nowrap">
         <div className="space-y-1">
@@ -707,6 +736,7 @@ export function AllOrdersTable({
               <th className="py-3 px-3 whitespace-nowrap">Products / SKU</th>
               <th className="py-3 px-3 whitespace-nowrap">Memo</th>
               <th className="py-3 px-3 whitespace-nowrap">Customer</th>
+              <th className="py-3 px-3 whitespace-nowrap">Staff</th>
               <th className="py-3 px-3 whitespace-nowrap">Courier</th>
               <th className="py-3 px-3 whitespace-nowrap">Amount</th>
               <th className="py-3 px-3 text-center whitespace-nowrap">Status</th>
@@ -717,7 +747,7 @@ export function AllOrdersTable({
             {orders.length === 0 ? (
               <tr>
                 <td
-                  colSpan={8}
+                  colSpan={9}
                   className="p-10 text-center text-xs text-slate-500 dark:text-slate-400"
                 >
                   No orders found for the selected date range and filters.

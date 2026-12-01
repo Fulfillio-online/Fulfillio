@@ -11,15 +11,22 @@ import {
   PackageCheck,
   CheckCircle2,
   XCircle,
+  UserCheck,
 } from 'lucide-react';
 import { CourierPartner, OrderStage, WarehousePipelineOrder, formatOrderDate } from '../../types';
+import type { StaffProfileDto } from '@fulfillio/contracts';
 
 export interface OrdersMobileCardProps {
+  portalMode?: 'admin' | 'worker';
   order: WarehousePipelineOrder;
   isSelected: boolean;
+  staffOptions?: StaffProfileDto[];
+  currentWorkerId?: string | null;
   onToggleSelect: (id: string) => void;
   onPreviewMemo: (order: WarehousePipelineOrder) => void;
   onInlineCourierChange: (orderId: string, newCourier: CourierPartner) => void;
+  onInlineStaffAssign?: (orderId: string, staffId: string | null) => void;
+  onClaimOrder?: (order: WarehousePipelineOrder) => void;
   onInlineStageChange?: (
     orderId: string,
     newStage: OrderStage | 'COURIER_BOOKED',
@@ -36,11 +43,16 @@ export interface OrdersMobileCardProps {
 }
 
 export function OrdersMobileCard({
+  portalMode = 'admin',
   order,
   isSelected,
+  staffOptions = [],
+  currentWorkerId = null,
   onToggleSelect,
   onPreviewMemo,
   onInlineCourierChange,
+  onInlineStaffAssign,
+  onClaimOrder,
   onMarkWaiting,
   onMarkPicked,
   onResumePick,
@@ -57,7 +69,8 @@ export function OrdersMobileCard({
     if (onViewOrder) {
       onViewOrder(order);
     } else {
-      router.push(`/admin/orders/${encodeURIComponent(order.id)}`);
+      const prefix = portalMode === 'worker' ? '/wms/orders' : '/admin/orders';
+      router.push(`${prefix}/${encodeURIComponent(order.id)}`);
     }
   };
 
@@ -66,6 +79,12 @@ export function OrdersMobileCard({
   };
 
   const dateDisplay = formatOrderDate(order.createdAt);
+  const activeStaffOptions = staffOptions.filter((s) => s.isActive !== false);
+  const isAssignedToMe = Boolean(
+    currentWorkerId &&
+      (order.assignedStaffId === currentWorkerId ||
+        (order.assignedStaffCode && order.assignedStaffCode === currentWorkerId))
+  );
 
   return (
     <div
@@ -101,9 +120,16 @@ export function OrdersMobileCard({
             </span>
           </div>
 
-          {/* Row 2: Merchant Name */}
-          <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
-            {order.merchantName}
+          {/* Row 2: Merchant Name + Assigned Staff */}
+          <div className="flex items-center gap-2 flex-wrap text-xs">
+            <span className="font-bold text-slate-700 dark:text-slate-200">
+              {order.merchantName}
+            </span>
+            {order.assignedStaffName && (
+              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
+                {isAssignedToMe ? 'You' : order.assignedStaffName}
+              </span>
+            )}
           </div>
 
           {/* Row 3: Customer & Amount */}
@@ -120,7 +146,7 @@ export function OrdersMobileCard({
         {/* Right: Stage Badge & Dropdown Arrow */}
         <div className="flex flex-col items-end gap-2 shrink-0">
           <span
-            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border select-none ${
               order.stage === 'PICK'
                 ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30'
                 : order.stage === 'WAITING'
@@ -168,6 +194,48 @@ export function OrdersMobileCard({
             <div className="text-[11px] text-slate-500 dark:text-slate-400">
               {order.customerAddress || order.city}
             </div>
+          </div>
+
+          {/* Staff Assignment */}
+          <div className="pt-1 border-t border-slate-200/50 dark:border-white/5 space-y-1">
+            <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider block">
+              Assigned Staff
+            </span>
+            {portalMode === 'admin' && onInlineStaffAssign ? (
+              <select
+                value={order.assignedStaffId || ''}
+                onChange={(e) => onInlineStaffAssign(order.id, e.target.value || null)}
+                aria-label="Assign Staff"
+                className="w-full text-xs font-bold px-2.5 py-1.5 rounded-lg bg-white dark:bg-navy-900 text-navy-900 dark:text-slate-100 border border-slate-200 dark:border-white/10"
+              >
+                <option value="">Unassigned</option>
+                {activeStaffOptions.map((stf) => (
+                  <option key={stf.id} value={stf.id}>
+                    {stf.staffCode} · {stf.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-navy-900 dark:text-white">
+                  {order.assignedStaffName
+                    ? isAssignedToMe
+                      ? `${order.assignedStaffName} (You)`
+                      : order.assignedStaffName
+                    : 'Unassigned'}
+                </span>
+                {!isAssignedToMe && onClaimOrder && (
+                  <button
+                    type="button"
+                    onClick={() => onClaimOrder(order)}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <UserCheck className="w-3 h-3" />
+                    <span>Claim</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Courier & Memo info */}

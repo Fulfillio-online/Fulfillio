@@ -1,19 +1,22 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { CheckCircle2, ShieldAlert } from 'lucide-react';
+import { CheckCircle2, ShieldAlert, UserCog } from 'lucide-react';
 import { Modal } from '@/components/admin/AdminModal';
-import { CourierPartner, PendingConfirmationAction, WarehousePipelineOrder } from '../../types';
+import { CourierPartner, PendingConfirmationAction } from '../../types';
 import { HOLD_REASON_PRESETS } from '../../mockData';
+import type { StaffProfileDto } from '@fulfillio/contracts';
 
 interface ActionConfirmModalProps {
   isOpen: boolean;
   onClose: () => void;
   pendingAction: PendingConfirmationAction | null;
+  staffOptions?: StaffProfileDto[];
   onConfirm: (
     action: PendingConfirmationAction,
     holdReason?: string,
-    courierOverride?: 'KEEP_ORDER_COURIER' | CourierPartner
+    courierOverride?: 'KEEP_ORDER_COURIER' | CourierPartner,
+    selectedStaffId?: string | null
   ) => void;
 }
 
@@ -29,10 +32,13 @@ export function ActionConfirmModal({
   isOpen,
   onClose,
   pendingAction,
+  staffOptions = [],
   onConfirm,
 }: ActionConfirmModalProps) {
   const [holdReasonInput, setHoldReasonInput] = useState<string>(HOLD_REASON_PRESETS[0]);
   const [cancelReasonInput, setCancelReasonInput] = useState<string>(CANCEL_REASON_PRESETS[0]);
+  const [assignNoteInput, setAssignNoteInput] = useState<string>('');
+  const [selectedStaffId, setSelectedStaffId] = useState<string>('');
   const [courierOverride, setCourierOverride] = useState<'KEEP_ORDER_COURIER' | CourierPartner>(
     'KEEP_ORDER_COURIER'
   );
@@ -48,6 +54,16 @@ export function ActionConfirmModal({
       setCourierOverride(
         pendingAction.orders.length === 1 ? pendingAction.orders[0].courier : 'KEEP_ORDER_COURIER'
       );
+    }
+    if (pendingAction?.type === 'ASSIGN_STAFF') {
+      const initial =
+        pendingAction.initialStaffId !== undefined
+          ? pendingAction.initialStaffId || ''
+          : pendingAction.orders.length === 1
+          ? pendingAction.orders[0].assignedStaffId || ''
+          : '';
+      setSelectedStaffId(initial);
+      setAssignNoteInput('');
     }
   }, [pendingAction]);
 
@@ -69,15 +85,28 @@ export function ActionConfirmModal({
         return 'Confirm Physical Courier Handover & Dispatch';
       case 'CANCEL_ORDER':
         return 'Confirm Order Cancellation & Stock Return';
+      case 'ASSIGN_STAFF':
+        return 'Assign Warehouse Staff to Order(s)';
     }
   };
 
   const handleProceed = () => {
     const reasonToPass =
-      pendingAction.type === 'CANCEL_ORDER' ? cancelReasonInput : holdReasonInput;
-    onConfirm(pendingAction, reasonToPass, courierOverride);
+      pendingAction.type === 'CANCEL_ORDER'
+        ? cancelReasonInput
+        : pendingAction.type === 'ASSIGN_STAFF'
+        ? assignNoteInput
+        : holdReasonInput;
+    onConfirm(
+      pendingAction,
+      reasonToPass,
+      courierOverride,
+      pendingAction.type === 'ASSIGN_STAFF' ? selectedStaffId || null : undefined
+    );
     onClose();
   };
+
+  const activeStaffOptions = staffOptions.filter((s) => s.isActive !== false);
 
   return (
     <Modal
@@ -98,7 +127,11 @@ export function ActionConfirmModal({
               : 'bg-emerald-50 dark:bg-emerald-950/25 border-emerald-500/35 text-navy-800 dark:text-slate-100'
           }`}
         >
-          <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5 text-orange-600 dark:text-orange-400" />
+          {pendingAction.type === 'ASSIGN_STAFF' ? (
+            <UserCog className="w-5 h-5 shrink-0 mt-0.5 text-orange-600 dark:text-orange-400" />
+          ) : (
+            <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5 text-orange-600 dark:text-orange-400" />
+          )}
           <div className="space-y-1">
             <div className="font-bold text-navy-800 dark:text-white">
               {pendingAction.type === 'MARK_PICKED' &&
@@ -115,6 +148,8 @@ export function ActionConfirmModal({
                 `Confirm courier pickup rider handover for ${pendingAction.orders.length} parcel(s). They will leave the active warehouse pipeline and move to Dispatched & Delivery Tracker.`}
               {pendingAction.type === 'CANCEL_ORDER' &&
                 `Cancel order(s) and move to Returns & Cancellations (Pending Restock) for manual warehouse bin restocking.`}
+              {pendingAction.type === 'ASSIGN_STAFF' &&
+                `Choose which staff member will manage ${pendingAction.orders.length} selected order(s) in the Worker Portal pipeline.`}
             </div>
           </div>
         </div>
@@ -149,11 +184,46 @@ export function ActionConfirmModal({
                 <span className="tabular-nums font-bold text-orange-600 dark:text-orange-400 block">
                   ৳ {ord.codAmount.toLocaleString()}
                 </span>
-                <span className="text-[11px] font-semibold text-sky-700 dark:text-sky-300">{ord.courier}</span>
+                <span className="text-[11px] font-semibold text-sky-700 dark:text-sky-300">{ord.courier || 'Unassigned'}</span>
               </div>
             </div>
           ))}
         </div>
+
+        {/* Extra Input: Assign Staff Selector */}
+        {pendingAction.type === 'ASSIGN_STAFF' && (
+          <div className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-white/10">
+            <div>
+              <label className="block font-bold text-navy-900 dark:text-white mb-1">
+                Assign Staff Member:
+              </label>
+              <select
+                value={selectedStaffId}
+                onChange={(e) => setSelectedStaffId(e.target.value)}
+                className="w-full rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 px-3 py-2.5 text-navy-800 dark:text-white font-bold focus:outline-none focus:border-orange-500 cursor-pointer"
+              >
+                <option value="">Unassigned (Remove Staff Assignment)</option>
+                {activeStaffOptions.map((stf) => (
+                  <option key={stf.id} value={stf.id}>
+                    {stf.staffCode} — {stf.name} ({stf.designation || 'Operator'} · {stf.assignedStation || 'Floor'})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                Assignment Note (Optional):
+              </label>
+              <input
+                type="text"
+                value={assignNoteInput}
+                onChange={(e) => setAssignNoteInput(e.target.value)}
+                placeholder="e.g. Priority dispatch before 4 PM rider pickup"
+                className="w-full rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 px-3 py-2 text-navy-800 dark:text-white focus:outline-none focus:border-orange-500"
+              />
+            </div>
+          </div>
+        )}
 
         {/* Extra Input: Cancel Reason */}
         {pendingAction.type === 'CANCEL_ORDER' && (

@@ -32,8 +32,13 @@ import {
   MoreVertical,
   CheckCheck,
   RefreshCw,
+  UserCheck,
+  UserCog,
+  Activity,
 } from 'lucide-react';
 import { shippingApi } from '@/lib/api/shippingApi';
+import { staffApi, getCachedStaffDirectory } from '@/lib/api/staffApi';
+import type { StaffProfileDto } from '@fulfillio/contracts';
 import {
   CourierPartner,
   OrderStage,
@@ -53,19 +58,32 @@ import {
   getStoredAdminProducts,
   fetchOrderByIdFromDatabase,
   updateOrderStatusInDatabase,
+  getActiveWorkerSession,
 } from '@/lib/warehouseSync';
 
 interface OrderDetailsViewProps {
   orderId: string;
+  portalMode?: 'admin' | 'worker';
 }
 
-export function OrderDetailsView({ orderId }: OrderDetailsViewProps) {
+export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetailsViewProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const fromAllOrders = searchParams.get('from') === 'all';
-  const backHref = fromAllOrders ? '/admin/orders/all' : '/admin/orders';
-  const backLabel = fromAllOrders ? 'All Orders' : 'Order Pipeline';
+  const backHref =
+    portalMode === 'worker'
+      ? '/wms/orders'
+      : fromAllOrders
+      ? '/admin/orders/all'
+      : '/admin/orders';
+  const backLabel =
+    portalMode === 'worker'
+      ? 'Worker Order Pipeline'
+      : fromAllOrders
+      ? 'All Orders'
+      : 'Order Pipeline';
   const [order, setOrder] = useState<WarehousePipelineOrder | null>(null);
+  const [staffList, setStaffList] = useState<StaffProfileDto[]>(() => getCachedStaffDirectory());
   const [isLoaded, setIsLoaded] = useState(false);
   const [previewMemo, setPreviewMemo] = useState<WarehousePipelineOrder | null>(null);
   const [isPrinting, setIsPrinting] = useState(false);
@@ -76,6 +94,15 @@ export function OrderDetailsView({ orderId }: OrderDetailsViewProps) {
   const [isTimelineMobileExpanded, setIsTimelineMobileExpanded] = useState(false);
   const [isSyncingCourier, setIsSyncingCourier] = useState(false);
   const [liveCourierStatus, setLiveCourierStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    staffApi
+      .listStaff()
+      .then((list) => {
+        if (Array.isArray(list)) setStaffList(list);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -1211,6 +1238,181 @@ export function OrderDetailsView({ orderId }: OrderDetailsViewProps) {
                 <span>Atomic FOR UPDATE WMS Stock Protected</span>
               </span>
             </div>
+          </div>
+
+          {/* Card 3: Staff Assignment & Handling Audit */}
+          <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-navy-900 p-5 shadow-sm space-y-4">
+            <div className="flex items-center gap-2 pb-3.5 border-b border-slate-200/80 dark:border-white/10">
+              <div className="h-8 w-8 rounded-lg bg-orange-500/10 border border-orange-500/20 flex items-center justify-center text-orange-600 dark:text-orange-400">
+                <UserCog className="h-4 w-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-navy-900 dark:text-white">
+                  Staff Assignment &amp; Audit
+                </h3>
+                <p className="text-xs text-slate-400">Who manages &amp; handled this order</p>
+              </div>
+            </div>
+
+            {/* Assigned Staff Control */}
+            <div className="space-y-1.5 text-xs">
+              <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider block">
+                Assigned Staff
+              </span>
+              {portalMode === 'admin' ? (
+                <select
+                  value={order.assignedStaffId || ''}
+                  onChange={async (e) => {
+                    const nextStaffId = e.target.value || null;
+                    const target = nextStaffId
+                      ? staffList.find((s) => s.id === nextStaffId)
+                      : null;
+                    const nowIso = new Date().toISOString();
+                    setOrder((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            assignedStaffId: target ? target.id : null,
+                            assignedStaffCode: target ? target.staffCode : null,
+                            assignedStaffName: target ? target.name : null,
+                            assignedAt: target ? nowIso : null,
+                          }
+                        : prev
+                    );
+                    try {
+                      await staffApi.assignOrderStaff(order.dbId || order.id, nextStaffId);
+                    } catch {}
+                    try {
+                      const raw = localStorage.getItem(STORAGE_KEY_ORDERS);
+                      if (raw) {
+                        const list: WarehousePipelineOrder[] = JSON.parse(raw);
+                        const nextList = list.map((o) =>
+                          o.id === order.id
+                            ? {
+                                ...o,
+                                assignedStaffId: target ? target.id : null,
+                                assignedStaffCode: target ? target.staffCode : null,
+                                assignedStaffName: target ? target.name : null,
+                                assignedAt: target ? nowIso : null,
+                              }
+                            : o
+                        );
+                        localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(nextList));
+                        window.dispatchEvent(new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'OrderDetailsView' } }));
+                      }
+                    } catch {}
+                    showToast(
+                      target
+                        ? `Assigned ${order.id} to ${target.name} (${target.staffCode})`
+                        : `Unassigned staff from ${order.id}`
+                    );
+                  }}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-xs font-bold text-navy-900 dark:text-white focus:outline-none focus:border-orange-500 cursor-pointer"
+                >
+                  <option value="">Unassigned</option>
+                  {staffList
+                    .filter((s) => s.isActive !== false)
+                    .map((stf) => (
+                      <option key={stf.id} value={stf.id}>
+                        {stf.staffCode} — {stf.name} ({stf.designation || 'Operator'})
+                      </option>
+                    ))}
+                </select>
+              ) : (
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-navy-950/80 border border-slate-200/80 dark:border-white/10">
+                  <span className="font-bold text-navy-900 dark:text-white">
+                    {order.assignedStaffName
+                      ? `${order.assignedStaffName}${order.assignedStaffCode ? ` (${order.assignedStaffCode})` : ''}`
+                      : 'Unassigned'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const w = getActiveWorkerSession();
+                      if (!w) return;
+                      const nowIso = new Date().toISOString();
+                      setOrder((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              assignedStaffId: w.id,
+                              assignedStaffCode: w.staffCode,
+                              assignedStaffName: w.name,
+                              assignedAt: nowIso,
+                            }
+                          : prev
+                      );
+                      try {
+                        await staffApi.assignOrderStaff(order.dbId || order.id, w.id);
+                      } catch {}
+                      showToast(`Order ${order.id} claimed by ${w.name}`);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+                  >
+                    <UserCheck className="w-3 h-3" />
+                    <span>Claim</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Stage Handlers Summary */}
+            <div className="grid grid-cols-1 gap-2 text-[11px]">
+              <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950/60 border border-slate-200/60 dark:border-white/5">
+                <span className="text-slate-500 dark:text-slate-400 font-semibold">Picked By</span>
+                <span className="font-bold text-navy-900 dark:text-slate-100">
+                  {order.pickedByStaffName || '—'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950/60 border border-slate-200/60 dark:border-white/5">
+                <span className="text-slate-500 dark:text-slate-400 font-semibold">Packed By</span>
+                <span className="font-bold text-navy-900 dark:text-slate-100">
+                  {order.packedByStaffName || '—'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950/60 border border-slate-200/60 dark:border-white/5">
+                <span className="text-slate-500 dark:text-slate-400 font-semibold">Dispatched By</span>
+                <span className="font-bold text-navy-900 dark:text-slate-100">
+                  {order.dispatchedByStaffName || '—'}
+                </span>
+              </div>
+            </div>
+
+            {/* Staff Activity History */}
+            {order.staffActivities && order.staffActivities.length > 0 && (
+              <div className="pt-2 border-t border-slate-100 dark:border-white/10 space-y-2">
+                <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider flex items-center gap-1">
+                  <Activity className="w-3 h-3 text-orange-500" />
+                  <span>Staff Activity Log</span>
+                </span>
+                <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+                  {order.staffActivities.map((act) => (
+                    <div
+                      key={act.id}
+                      className="p-2 rounded-lg bg-slate-50 dark:bg-navy-950/60 border border-slate-200/60 dark:border-white/5 text-[11px]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-navy-900 dark:text-white truncate">
+                          {act.staffName}
+                          {act.staffCode ? ` (${act.staffCode})` : ''}
+                        </span>
+                        <span className="text-[10px] font-mono text-orange-600 dark:text-orange-400 shrink-0">
+                          {act.action}
+                        </span>
+                      </div>
+                      {act.notes && (
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          {act.notes}
+                        </p>
+                      )}
+                      <span className="text-[9px] text-slate-400 block mt-0.5">
+                        {new Date(act.createdAt).toLocaleString()}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

@@ -176,10 +176,11 @@ export class ShippingRepository {
     consignmentId: string,
     trackingLink?: string | null,
     courierDeliveryStatus?: string | null,
+    actor?: { staffId?: string | null; staffCode?: string | null; staffName?: string | null },
   ) {
     const existing = await this.prisma.order.findUnique({
       where: { id: orderId },
-      select: { timeline: true },
+      select: { timeline: true, status: true },
     });
     const timeline = Array.isArray(existing?.timeline) ? [...(existing.timeline as any[])] : [];
     timeline.push({
@@ -187,11 +188,13 @@ export class ShippingRepository {
       provider,
       consignmentId,
       trackingCode,
+      actor: actor?.staffName || undefined,
       message: `Booked with ${provider} (Consignment: ${consignmentId}, Tracking: ${trackingCode})`,
       timestamp: new Date().toISOString(),
     });
 
-    return this.prisma.order.update({
+    const now = new Date();
+    const updated = await this.prisma.order.update({
       where: { id: orderId },
       data: {
         courierProvider: provider as any,
@@ -199,10 +202,37 @@ export class ShippingRepository {
         consignmentId,
         courierTrackingLink: trackingLink ?? null,
         courierDeliveryStatus: courierDeliveryStatus ?? 'in_review',
-        courierSyncedAt: new Date(),
+        courierSyncedAt: now,
         timeline,
+        ...(actor?.staffName
+          ? {
+              lastHandledByStaffId: actor.staffId || undefined,
+              lastHandledAt: now,
+              dispatchedByStaffId: actor.staffId || undefined,
+              dispatchedByStaffName: actor.staffName,
+            }
+          : {}),
       },
     });
+
+    if (actor?.staffName) {
+      await this.prisma.orderStaffActivity
+        .create({
+          data: {
+            orderId,
+            staffId: actor.staffId || null,
+            staffCode: actor.staffCode || null,
+            staffName: actor.staffName,
+            action: 'COURIER_BOOKED',
+            fromStage: existing?.status || 'PACKED',
+            toStage: existing?.status || 'PACKED',
+            notes: `Booked with ${provider} (Tracking: ${trackingCode})`,
+          },
+        })
+        .catch(() => {});
+    }
+
+    return updated;
   }
 
   async getManifestOrders(provider: CourierProvider) {

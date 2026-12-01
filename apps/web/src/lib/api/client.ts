@@ -43,15 +43,41 @@ export async function fetchApi<T = any>(
     }
   }
 
-  // Retrieve token from client storage scoped by active portal if available
+  // Retrieve token & actor metadata from client storage scoped by active portal
   let token: string | null = null;
+  const actorHeaders: Record<string, string> = {};
   if (typeof window !== 'undefined') {
     const pathname = window.location?.pathname || '';
-    if (pathname.startsWith('/admin') || pathname.startsWith('/wms')) {
+    if (pathname.startsWith('/wms')) {
+      token =
+        localStorage.getItem('fulfillio_worker_token') ||
+        localStorage.getItem('fulfillio_admin_token') ||
+        localStorage.getItem('fulfillio_token') ||
+        localStorage.getItem('token');
+      try {
+        const rawWorker = localStorage.getItem('fulfillio_active_worker_session_v1');
+        if (rawWorker) {
+          const w = JSON.parse(rawWorker);
+          if (w?.id) actorHeaders['x-staff-id'] = String(w.id);
+          if (w?.staffCode) actorHeaders['x-staff-code'] = String(w.staffCode);
+          if (w?.name) actorHeaders['x-staff-name'] = String(w.name);
+          if (w?.role) actorHeaders['x-actor-role'] = String(w.role);
+        }
+      } catch {}
+    } else if (pathname.startsWith('/admin')) {
       token =
         localStorage.getItem('fulfillio_admin_token') ||
         localStorage.getItem('fulfillio_token') ||
         localStorage.getItem('token');
+      try {
+        const rawAdmin = localStorage.getItem('fulfillio_active_admin_session_v1');
+        if (rawAdmin) {
+          const a = JSON.parse(rawAdmin);
+          if (a?.id) actorHeaders['x-staff-id'] = String(a.id);
+          if (a?.name) actorHeaders['x-staff-name'] = String(a.name);
+          actorHeaders['x-actor-role'] = 'SUPER_ADMIN';
+        }
+      } catch {}
     } else if (pathname.startsWith('/merchant')) {
       token =
         localStorage.getItem('fulfillio_merchant_token') ||
@@ -60,6 +86,7 @@ export async function fetchApi<T = any>(
     } else {
       token =
         localStorage.getItem('fulfillio_token') ||
+        localStorage.getItem('fulfillio_worker_token') ||
         localStorage.getItem('fulfillio_merchant_token') ||
         localStorage.getItem('fulfillio_admin_token') ||
         localStorage.getItem('token');
@@ -68,6 +95,7 @@ export async function fetchApi<T = any>(
 
   const finalHeaders: HeadersInit = {
     'Content-Type': 'application/json',
+    ...actorHeaders,
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(headers as any),
   };

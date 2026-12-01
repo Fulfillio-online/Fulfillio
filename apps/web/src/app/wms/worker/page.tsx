@@ -7,12 +7,12 @@ export default function WorkerRedirect() {
   const router = useRouter();
 
   useEffect(() => {
-    router.replace('/wms/pick');
+    router.replace('/wms/orders');
   }, [router]);
 
   return (
-    <div className="p-12 text-center text-xs text-slate-400 font-mono">
-      Redirecting to Fulfillio WMS Pick List...
+    <div className="p-12 text-center text-xs text-slate-500 dark:text-slate-400 font-mono">
+      Redirecting to Fulfillio Worker Order Pipeline...
     </div>
   );
 }

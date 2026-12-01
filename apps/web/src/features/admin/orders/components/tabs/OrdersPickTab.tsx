@@ -4,10 +4,14 @@ import React from 'react';
 import { ClipboardList, AlertTriangle, MapPin } from 'lucide-react';
 import { CourierPartner, OrderStage, WarehousePipelineOrder } from '../../types';
 import { OrdersTableCard } from './OrdersTableCard';
+import type { StaffProfileDto } from '@fulfillio/contracts';
 
 export interface OrdersPickTabProps {
+  portalMode?: 'admin' | 'worker';
   orders: WarehousePipelineOrder[];
   selectedIds: string[];
+  staffOptions?: StaffProfileDto[];
+  currentWorkerId?: string | null;
   onToggleSelectRow: (id: string) => void;
   onToggleSelectAll: () => void;
   allVisibleSelected: boolean;
@@ -29,6 +33,9 @@ export interface OrdersPickTabProps {
   // Action callbacks
   onPreviewMemo: (order: WarehousePipelineOrder) => void;
   onInlineCourierChange: (orderId: string, newCourier: CourierPartner) => void;
+  onInlineStaffAssign?: (orderId: string, staffId: string | null) => void;
+  onAssignStaffModal?: (order: WarehousePipelineOrder) => void;
+  onClaimOrder?: (order: WarehousePipelineOrder) => void;
   onInlineStageChange?: (
     orderId: string,
     newStage: OrderStage | 'COURIER_BOOKED',
@@ -45,8 +52,11 @@ export interface OrdersPickTabProps {
 }
 
 export function OrdersPickTab({
+  portalMode = 'admin',
   orders,
   selectedIds,
+  staffOptions = [],
+  currentWorkerId = null,
   onToggleSelectRow,
   onToggleSelectAll,
   allVisibleSelected,
@@ -63,6 +73,9 @@ export function OrdersPickTab({
   onPageChange,
   onPreviewMemo,
   onInlineCourierChange,
+  onInlineStaffAssign,
+  onAssignStaffModal,
+  onClaimOrder,
   onInlineStageChange,
   onMarkWaiting,
   onMarkPicked,
@@ -117,8 +130,11 @@ export function OrdersPickTab({
 
       {/* Orders Table Card with Integrated Header & Footer */}
       <OrdersTableCard
+        portalMode={portalMode}
         orders={orders}
         selectedIds={selectedIds}
+        staffOptions={staffOptions}
+        currentWorkerId={currentWorkerId}
         onToggleSelectRow={onToggleSelectRow}
         onToggleSelectAll={onToggleSelectAll}
         allVisibleSelected={allVisibleSelected}
@@ -137,6 +153,9 @@ export function OrdersPickTab({
         }
         onPreviewMemo={onPreviewMemo}
         onInlineCourierChange={onInlineCourierChange}
+        onInlineStaffAssign={onInlineStaffAssign}
+        onAssignStaffModal={onAssignStaffModal}
+        onClaimOrder={onClaimOrder}
         onInlineStageChange={onInlineStageChange}
         onMarkWaiting={onMarkWaiting}
         onMarkPicked={onMarkPicked}

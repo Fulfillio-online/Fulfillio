@@ -318,6 +318,7 @@ export class ShippingService {
       alternativePhone?: string;
       recipientEmail?: string;
       forceRebook?: boolean;
+      actor?: { staffId?: string | null; staffCode?: string | null; staffName?: string | null };
     },
   ): Promise<CourierBookingResultDto> {
     const provider = this.normalizeProvider(rawProvider);
@@ -358,6 +359,7 @@ export class ShippingService {
         consignmentId,
         null,
         'in_review',
+        options?.actor,
       );
       return {
         orderId: order.id,
@@ -383,6 +385,7 @@ export class ShippingService {
       booked.consignmentId,
       booked.trackingLink ?? null,
       booked.deliveryStatus ?? 'in_review',
+      options?.actor,
     );
 
     return {
@@ -399,6 +402,7 @@ export class ShippingService {
   async bookBulkConsignments(
     orderIds: string[],
     rawProvider: CourierProvider | string,
+    actor?: { staffId?: string | null; staffCode?: string | null; staffName?: string | null },
   ): Promise<CourierBulkBookingResponseDto> {
     if (!Array.isArray(orderIds) || orderIds.length === 0) {
       throw new BadRequestException('Provide at least one orderId for bulk booking.');
@@ -469,6 +473,7 @@ export class ShippingService {
             consignmentId,
             null,
             'in_review',
+            actor,
           );
           results.push({
             orderId: ord.id,
@@ -496,6 +501,7 @@ export class ShippingService {
               item.consignmentId,
               item.trackingLink ?? null,
               item.deliveryStatus ?? 'in_review',
+              actor,
             );
           }
           results.push({

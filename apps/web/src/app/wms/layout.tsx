@@ -14,11 +14,11 @@ function WmsLayoutInner({ children }: { children: React.ReactNode }) {
   const { toastMessage, activePrintOrder, setActivePrintOrder } = useWms();
 
   return (
-    <div className="flex flex-col min-h-screen bg-slate-950 text-slate-100 selection:bg-emerald-500 selection:text-white font-sans antialiased">
+    <div className="flex flex-col min-h-screen bg-slate-50 dark:bg-navy-950 text-navy-900 dark:text-slate-100 selection:bg-orange-500 selection:text-white font-sans antialiased transition-colors">
       {/* Top Floor Header */}
       <WmsHeader />
 
-      {/* 4-Step Pipeline Navigation Bar */}
+      {/* Pipeline Navigation Bar */}
       <WmsPipelineNav />
 
       {/* Toast Notification */}

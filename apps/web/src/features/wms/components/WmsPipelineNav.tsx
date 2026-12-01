@@ -3,111 +3,138 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { PackageCheck, Printer, BookmarkCheck, Truck, ChevronRight } from 'lucide-react';
+import {
+  LayoutDashboard,
+  Layers,
+  PackageCheck,
+  Printer,
+  BookmarkCheck,
+  Truck,
+} from 'lucide-react';
 import { useWms } from '../WmsContext';
 
 export function WmsPipelineNav() {
   const pathname = usePathname();
   const { counts } = useWms();
 
-  const steps = [
+  const navItems = [
+    {
+      id: 'orders',
+      label: 'Order Pipeline',
+      sublabel: 'Pick · Pack · Dispatch',
+      href: '/wms/orders',
+      count: counts.readyToPick + counts.picked + counts.packed,
+      icon: Layers,
+      primary: true,
+    },
+    {
+      id: 'dashboard',
+      label: 'Floor Overview',
+      sublabel: 'Shift Summary',
+      href: '/wms',
+      count: 0,
+      icon: LayoutDashboard,
+    },
     {
       id: 'pick',
-      label: '1. Pick List',
-      sublabel: 'Collect from Bins',
+      label: 'Pick Station',
+      sublabel: 'Scanner Pick',
       href: '/wms/pick',
       count: counts.readyToPick,
       icon: PackageCheck,
-      color: 'emerald',
     },
     {
       id: 'pack',
-      label: '2. Pack & Print',
+      label: 'Pack Desk',
       sublabel: '4x6 Thermal Slip',
       href: '/wms/pack',
       count: counts.picked,
       icon: Printer,
-      color: 'indigo',
     },
     {
       id: 'book',
-      label: '3. Courier Booking',
+      label: 'Courier Book',
       sublabel: 'API Consignment',
       href: '/wms/book',
       count: counts.packed,
       icon: BookmarkCheck,
-      color: 'amber',
     },
     {
       id: 'handover',
-      label: '4. Courier Handover',
+      label: 'Handover',
       sublabel: 'Rider Manifest',
       href: '/wms/handover',
       count: counts.booked,
       icon: Truck,
-      color: 'teal',
     },
   ];
 
   return (
-    <nav className="bg-slate-950/80 border-b border-slate-800/80 sticky top-[61px] z-30 backdrop-blur-md px-4 py-2.5">
+    <nav className="bg-white/90 dark:bg-navy-950/90 border-b border-slate-200 dark:border-white/10 sticky top-[64px] z-30 backdrop-blur-md px-4 py-2.5 transition-colors">
       <div className="max-w-7xl mx-auto flex items-center justify-between overflow-x-auto gap-2 no-scrollbar py-0.5">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-max">
-          {steps.map((step, idx) => {
-            const isActive = pathname === step.href;
-            const Icon = step.icon;
+          {navItems.map((item) => {
+            const isActive =
+              item.href === '/wms'
+                ? pathname === '/wms'
+                : pathname === item.href || pathname.startsWith(`${item.href}/`);
+            const Icon = item.icon;
 
             return (
-              <React.Fragment key={step.id}>
-                {idx > 0 && (
-                  <ChevronRight className="h-4 w-4 text-slate-700 shrink-0 hidden md:block" />
-                )}
-                <Link
-                  href={step.href}
-                  className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-all shrink-0 border ${
+              <Link
+                key={item.id}
+                href={item.href}
+                className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-all shrink-0 border ${
+                  isActive
+                    ? 'bg-orange-600 text-white border-orange-600 shadow-sm shadow-orange-600/25'
+                    : item.primary
+                    ? 'bg-orange-500/10 text-orange-700 dark:text-orange-300 border-orange-500/30 hover:bg-orange-500/20'
+                    : 'bg-slate-50 dark:bg-navy-900/70 text-slate-600 dark:text-slate-300 hover:text-navy-900 dark:hover:text-white border-slate-200 dark:border-white/10 hover:border-orange-500/40'
+                }`}
+              >
+                <div
+                  className={`h-6 w-6 rounded-lg flex items-center justify-center shrink-0 ${
                     isActive
-                      ? 'bg-slate-800 text-white border-emerald-500/50 shadow-sm ring-1 ring-emerald-500/20'
-                      : 'bg-slate-900/60 text-slate-400 hover:text-slate-200 border-slate-800 hover:border-slate-700'
+                      ? 'bg-white/20 text-white'
+                      : item.primary
+                      ? 'bg-orange-500/20 text-orange-600 dark:text-orange-400'
+                      : 'bg-slate-200/80 dark:bg-navy-800 text-slate-600 dark:text-slate-300'
                   }`}
                 >
-                  <div
-                    className={`h-6 w-6 rounded-lg flex items-center justify-center shrink-0 ${
-                      isActive
-                        ? 'bg-emerald-500 text-slate-950'
-                        : 'bg-slate-800 text-slate-400'
+                  <Icon className="h-3.5 w-3.5" />
+                </div>
+
+                <div className="text-left">
+                  <span className="font-bold block leading-tight">{item.label}</span>
+                  <span
+                    className={`text-[10px] hidden lg:block leading-tight ${
+                      isActive ? 'text-orange-100' : 'text-slate-500 dark:text-slate-400'
                     }`}
                   >
-                    <Icon className="h-3.5 w-3.5" />
-                  </div>
+                    {item.sublabel}
+                  </span>
+                </div>
 
-                  <div className="text-left">
-                    <span className="font-bold block leading-tight">{step.label}</span>
-                    <span className="text-[10px] text-slate-400 hidden lg:block leading-tight">
-                      {step.sublabel}
-                    </span>
-                  </div>
-
-                  {step.count > 0 && (
-                    <span
-                      className={`ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold ${
-                        isActive
-                          ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                          : 'bg-slate-800 text-slate-300'
-                      }`}
-                    >
-                      {step.count}
-                    </span>
-                  )}
-                </Link>
-              </React.Fragment>
+                {item.count > 0 && (
+                  <span
+                    className={`ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+                      isActive
+                        ? 'bg-black/20 text-white'
+                        : 'bg-slate-200 dark:bg-navy-800 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    {item.count}
+                  </span>
+                )}
+              </Link>
             );
           })}
         </div>
 
         {/* Live Dispatched count pill */}
-        <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-400 font-mono pl-3 shrink-0">
-          <span className="text-slate-500">Dispatched Today:</span>
-          <span className="font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/30">
+        <div className="hidden xl:flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono pl-3 shrink-0">
+          <span>Dispatched:</span>
+          <span className="font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-lg border border-emerald-500/30">
             {counts.dispatched} parcels
           </span>
         </div>

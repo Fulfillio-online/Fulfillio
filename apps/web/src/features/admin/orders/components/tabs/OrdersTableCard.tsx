@@ -5,10 +5,14 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { CourierPartner, OrderStage, WarehousePipelineOrder } from '../../types';
 import { OrdersTableRow } from './OrdersTableRow';
 import { OrdersMobileCard } from './OrdersMobileCard';
+import type { StaffProfileDto } from '@fulfillio/contracts';
 
 export interface OrdersTableCardProps {
+  portalMode?: 'admin' | 'worker';
   orders: WarehousePipelineOrder[];
   selectedIds: string[];
+  staffOptions?: StaffProfileDto[];
+  currentWorkerId?: string | null;
   onToggleSelectRow: (id: string) => void;
   onToggleSelectAll: () => void;
   allVisibleSelected: boolean;
@@ -26,6 +30,9 @@ export interface OrdersTableCardProps {
   // Action handlers
   onPreviewMemo: (order: WarehousePipelineOrder) => void;
   onInlineCourierChange: (orderId: string, newCourier: CourierPartner) => void;
+  onInlineStaffAssign?: (orderId: string, staffId: string | null) => void;
+  onAssignStaffModal?: (order: WarehousePipelineOrder) => void;
+  onClaimOrder?: (order: WarehousePipelineOrder) => void;
   onInlineStageChange?: (
     orderId: string,
     newStage: OrderStage | 'COURIER_BOOKED',
@@ -42,12 +49,14 @@ export interface OrdersTableCardProps {
 }
 
 export function OrdersTableCard({
+  portalMode = 'admin',
   orders,
   selectedIds,
+  staffOptions = [],
+  currentWorkerId = null,
   onToggleSelectRow,
   onToggleSelectAll,
   allVisibleSelected,
-  onClearSelection,
   totalItems,
   startIndex,
   pageSize,
@@ -58,6 +67,9 @@ export function OrdersTableCard({
   emptyMessage = 'No active warehouse orders found in this stage matching your filter.',
   onPreviewMemo,
   onInlineCourierChange,
+  onInlineStaffAssign,
+  onAssignStaffModal,
+  onClaimOrder,
   onInlineStageChange,
   onMarkWaiting,
   onMarkPicked,
@@ -70,9 +82,8 @@ export function OrdersTableCard({
 }: OrdersTableCardProps) {
   return (
     <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-navy-900 overflow-hidden shadow-lg">
-      {/* 1. Top Attached Sub-header Row: Bulk Selection Info (Left) & Rows-to-Show Selector (Right) */}
+      {/* 1. Top Attached Sub-header Row */}
       <div className="flex items-center justify-between px-4 py-2.5 bg-slate-50/80 dark:bg-navy-950/80 border-b border-slate-200 dark:border-white/10 text-xs text-slate-600 dark:text-slate-300">
-        {/* Left: Bulk selection info in standard subtle typography */}
         <div>
           <span className="text-slate-500 dark:text-slate-400 text-xs font-medium">
             {selectedIds.length > 0
@@ -81,7 +92,6 @@ export function OrdersTableCard({
           </span>
         </div>
 
-        {/* Right: Show rows per page selector */}
         <div className="flex items-center gap-1.5">
           <span className="text-slate-500 dark:text-slate-400 font-medium">Show</span>
           <select
@@ -102,7 +112,7 @@ export function OrdersTableCard({
         </div>
       </div>
 
-      {/* 2. Mobile Collapsible List (Visible on mobile screens) */}
+      {/* 2. Mobile Collapsible List */}
       <div className="block md:hidden p-2.5 space-y-2.5">
         {orders.length === 0 ? (
           <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
@@ -112,11 +122,16 @@ export function OrdersTableCard({
           orders.map((order) => (
             <OrdersMobileCard
               key={order.id}
+              portalMode={portalMode}
               order={order}
               isSelected={selectedIds.includes(order.id)}
+              staffOptions={staffOptions}
+              currentWorkerId={currentWorkerId}
               onToggleSelect={onToggleSelectRow}
               onPreviewMemo={onPreviewMemo}
               onInlineCourierChange={onInlineCourierChange}
+              onInlineStaffAssign={onInlineStaffAssign}
+              onClaimOrder={onClaimOrder}
               onInlineStageChange={onInlineStageChange}
               onMarkWaiting={onMarkWaiting}
               onMarkPicked={onMarkPicked}
@@ -131,7 +146,7 @@ export function OrdersTableCard({
         )}
       </div>
 
-      {/* 3. Desktop Full Table (Visible on md screens and larger, 100% responsive without scroll) */}
+      {/* 3. Desktop Full Table */}
       <div className="hidden md:block overflow-x-auto">
         <table className="w-full text-left text-xs sm:text-sm">
           <thead className="bg-slate-50/80 dark:bg-navy-950/80 text-slate-500 dark:text-slate-400 text-[11px] uppercase tracking-wider font-bold border-b border-slate-200 dark:border-white/10">
@@ -148,6 +163,7 @@ export function OrdersTableCard({
               <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Order ID &amp; Merchant</th>
               <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Memo / Invoice</th>
               <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Customer</th>
+              <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Staff Assigned</th>
               <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Courier</th>
               <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Total Amount</th>
               <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Stage</th>
@@ -157,7 +173,7 @@ export function OrdersTableCard({
           <tbody className="divide-y divide-slate-100 dark:divide-white/5">
             {orders.length === 0 ? (
               <tr>
-                <td colSpan={8} className="p-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                <td colSpan={9} className="p-10 text-center text-xs text-slate-500 dark:text-slate-400">
                   {emptyMessage}
                 </td>
               </tr>
@@ -165,12 +181,18 @@ export function OrdersTableCard({
               orders.map((order, idx) => (
                 <OrdersTableRow
                   key={order.id}
+                  portalMode={portalMode}
                   order={order}
                   isSelected={selectedIds.includes(order.id)}
                   isNearBottom={idx >= orders.length - 2}
+                  staffOptions={staffOptions}
+                  currentWorkerId={currentWorkerId}
                   onToggleSelect={onToggleSelectRow}
                   onPreviewMemo={onPreviewMemo}
                   onInlineCourierChange={onInlineCourierChange}
+                  onInlineStaffAssign={onInlineStaffAssign}
+                  onAssignStaffModal={onAssignStaffModal}
+                  onClaimOrder={onClaimOrder}
                   onInlineStageChange={onInlineStageChange}
                   onMarkWaiting={onMarkWaiting}
                   onMarkPicked={onMarkPicked}

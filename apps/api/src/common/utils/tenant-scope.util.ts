@@ -2,7 +2,11 @@ import { ForbiddenException } from '@nestjs/common';
 import { UserRole } from '@fulfillio/contracts';
 
 export function isStaffRole(role?: string | null): boolean {
-  return role === UserRole.SUPER_ADMIN || role === UserRole.WAREHOUSE_OPERATOR;
+  return (
+    role === UserRole.SUPER_ADMIN ||
+    role === UserRole.WAREHOUSE_OPERATOR ||
+    role === UserRole.COURIER_AGENT
+  );
 }
 
 export function isSuperAdminRole(role?: string | null): boolean {

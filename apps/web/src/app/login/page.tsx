@@ -4,7 +4,7 @@ import React, { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Lock, Eye, EyeOff, AlertCircle, Sun, Moon } from 'lucide-react';
-import { authenticateMerchantLogin } from '@/lib/warehouseSync';
+import { authenticateMerchantLogin, authenticateStaffLogin } from '@/lib/warehouseSync';
 import { MerchantRegisterModal } from '@/features/marketing';
 import { useTheme } from '@/lib/hooks/useTheme';
 
@@ -68,49 +68,14 @@ function LoginForm() {
       return;
     }
 
-    // Warehouse Staff Authentication against backend PostgreSQL JWT API
-    const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
-    try {
-      const res = await fetch(`${apiBase}/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: cleanEmail.toLowerCase(), password: cleanPassword }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.accessToken) {
-        setError(data?.message || 'Invalid warehouse staff credentials.');
-        setLoading(false);
-        return;
-      }
-
-      const role = String(data?.user?.role || '').toUpperCase();
-      if (role !== 'WAREHOUSE_OPERATOR' && role !== 'SUPER_ADMIN') {
-        setError('This account does not have warehouse operator access.');
-        setLoading(false);
-        return;
-      }
-
-      localStorage.setItem('fulfillio_token', data.accessToken);
-      if (role === 'SUPER_ADMIN') {
-        localStorage.setItem('fulfillio_admin_token', data.accessToken);
-      }
-      localStorage.setItem(
-        'fulfillio_active_worker_session_v1',
-        JSON.stringify({
-          id: data.user?.id,
-          email: data.user?.email || cleanEmail,
-          role,
-          name: data.user?.name || 'Station Operator',
-          station: 'Dock Bay 1',
-          authenticatedAt: new Date().toISOString(),
-        }),
-      );
-      setLoading(false);
-      router.push('/wms/pick');
-    } catch {
-      setError('Unable to reach Fulfillio authentication server. Please try again.');
-      setLoading(false);
+    // Warehouse Staff Authentication against backend PostgreSQL JWT API (Email or Staff Code e.g. STF-001)
+    const staffRes = await authenticateStaffLogin(cleanEmail, cleanPassword);
+    setLoading(false);
+    if (!staffRes.ok) {
+      setError(staffRes.error || 'Staff authentication failed. Please verify your credentials.');
+      return;
     }
+    router.push('/wms/orders');
   };
 
   return (

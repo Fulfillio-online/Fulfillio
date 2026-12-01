@@ -16,7 +16,9 @@ export function isThemedRoute(pathname: string | null): boolean {
     pathname.startsWith('/admin/') ||
     pathname === '/admin-login' ||
     pathname === '/merchant' ||
-    pathname.startsWith('/merchant/')
+    pathname.startsWith('/merchant/') ||
+    pathname === '/wms' ||
+    pathname.startsWith('/wms/')
   );
 }
 

@@ -30,7 +30,7 @@ export class ShippingController {
 
   @Get('integrations')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
   async listIntegrations() {
     return this.shippingService.listIntegrations();
   }
@@ -61,10 +61,25 @@ export class ShippingController {
   // CONSIGNMENT BOOKING (SINGLE & BULK — STAFF / ADMIN ONLY)
   // =========================================================================
 
+  private extractActor(req: any) {
+    const u = req?.user;
+    const hId = req?.headers?.['x-staff-id'];
+    const hCode = req?.headers?.['x-staff-code'];
+    const hName = req?.headers?.['x-staff-name'];
+    const staffId = (Array.isArray(hId) ? hId[0] : hId) || u?.sub || null;
+    const staffCode = (Array.isArray(hCode) ? hCode[0] : hCode) || u?.staffCode || null;
+    const staffName =
+      (Array.isArray(hName) ? hName[0] : hName) ||
+      u?.name ||
+      (u?.role === 'SUPER_ADMIN' ? 'Super Admin' : u?.email || null);
+    if (!staffName && !staffId) return undefined;
+    return { staffId, staffCode, staffName: staffName || 'Warehouse Staff' };
+  }
+
   @Post('book')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
-  async book(@Body() body: any) {
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
+  async book(@Req() req: any, @Body() body: any) {
     return this.shippingService.bookConsignment(body.orderId, body.provider, {
       note: body.note,
       deliveryType: body.deliveryType,
@@ -72,14 +87,19 @@ export class ShippingController {
       alternativePhone: body.alternativePhone,
       recipientEmail: body.recipientEmail,
       forceRebook: body.forceRebook,
+      actor: this.extractActor(req),
     });
   }
 
   @Post('book/bulk')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
-  async bookBulk(@Body() body: any) {
-    return this.shippingService.bookBulkConsignments(body.orderIds || [], body.provider);
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
+  async bookBulk(@Req() req: any, @Body() body: any) {
+    return this.shippingService.bookBulkConsignments(
+      body.orderIds || [],
+      body.provider,
+      this.extractActor(req),
+    );
   }
 
   // =========================================================================
@@ -89,7 +109,7 @@ export class ShippingController {
   @Post('orders/:orderId/sync-status')
   @HttpCode(200)
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
   async syncOrderStatus(@Param('orderId') orderId: string) {
     return this.shippingService.syncOrderCourierStatus(orderId);
   }
@@ -118,7 +138,7 @@ export class ShippingController {
 
   @Get('manifest/:provider')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
   async getManifest(@Param('provider') provider: CourierProvider) {
     return this.shippingService.generateHandoverManifest(provider);
   }

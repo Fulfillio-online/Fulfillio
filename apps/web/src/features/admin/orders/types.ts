@@ -41,6 +41,19 @@ export interface OrderItem {
   bin: string;
 }
 
+export interface OrderStaffActivityEntry {
+  id: string;
+  orderId?: string;
+  staffId?: string | null;
+  staffCode?: string | null;
+  staffName: string;
+  action: string;
+  fromStage?: string | null;
+  toStage?: string | null;
+  notes?: string | null;
+  createdAt: string;
+}
+
 export interface WarehousePipelineOrder {
   id: string;
   dbId?: string;
@@ -85,6 +98,26 @@ export interface WarehousePipelineOrder {
   isMemoPrinted?: boolean;
   isCourierBooked?: boolean;
   handedOverAt?: string;
+  // Staff Assignment & Handling Audit
+  assignedStaffId?: string | null;
+  assignedStaffCode?: string | null;
+  assignedStaffName?: string | null;
+  assignedAt?: string | null;
+  assignedByName?: string | null;
+  lastHandledByStaffId?: string | null;
+  lastHandledByStaffCode?: string | null;
+  lastHandledByStaffName?: string | null;
+  lastHandledAt?: string | null;
+  pickedByStaffId?: string | null;
+  pickedByStaffName?: string | null;
+  pickedAt?: string | null;
+  packedByStaffId?: string | null;
+  packedByStaffName?: string | null;
+  packedAt?: string | null;
+  dispatchedByStaffId?: string | null;
+  dispatchedByStaffName?: string | null;
+  dispatchedAt?: string | null;
+  staffActivities?: OrderStaffActivityEntry[];
 }
 
 export interface CatalogProductItem {
@@ -136,6 +169,11 @@ export type PendingConfirmationAction =
   | {
       type: 'CANCEL_ORDER';
       orders: WarehousePipelineOrder[];
+    }
+  | {
+      type: 'ASSIGN_STAFF';
+      orders: WarehousePipelineOrder[];
+      initialStaffId?: string | null;
     };
 
 /**

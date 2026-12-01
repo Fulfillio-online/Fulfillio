@@ -8,7 +8,21 @@ export class AuthRepository {
 
   async findUserByEmail(email: string) {
     return this.prisma.user.findUnique({
-      where: { email },
+      where: { email: email.trim().toLowerCase() },
+      include: { merchant: true },
+    });
+  }
+
+  async findUserByEmailOrStaffCode(identifier: string) {
+    const clean = (identifier || '').trim();
+    if (!clean) return null;
+    return this.prisma.user.findFirst({
+      where: {
+        OR: [
+          { email: { equals: clean, mode: 'insensitive' } },
+          { staffCode: { equals: clean.toUpperCase(), mode: 'insensitive' } },
+        ],
+      },
       include: { merchant: true },
     });
   }
@@ -21,12 +35,24 @@ export class AuthRepository {
   }
 
   async findOperatorByCodeOrEmail(operatorCode: string) {
+    const clean = (operatorCode || '').trim();
     return this.prisma.user.findFirst({
       where: {
-        role: UserRole.WAREHOUSE_OPERATOR,
-        OR: [{ email: operatorCode }, { name: { contains: operatorCode, mode: 'insensitive' } }],
+        role: { in: [UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT] },
+        OR: [
+          { staffCode: { equals: clean.toUpperCase(), mode: 'insensitive' } },
+          { email: { equals: clean, mode: 'insensitive' } },
+          { name: { contains: clean, mode: 'insensitive' } },
+        ],
       },
       include: { merchant: true },
+    });
+  }
+
+  async touchLastActive(userId: string) {
+    return this.prisma.user.update({
+      where: { id: userId },
+      data: { lastActiveAt: new Date() },
     });
   }
 

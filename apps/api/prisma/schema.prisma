@@ -202,19 +202,35 @@ model Merchant {
 }
 
 model User {
-  id           String    @id @default(uuid())
-  merchantId   String?
-  name         String
-  email        String    @unique
-  passwordHash String
-  workerPin    String?
-  role         UserRole  @default(MERCHANT)
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id              String    @id @default(uuid())
+  merchantId      String?
+  staffCode       String?   @unique
+  name            String
+  email           String    @unique
+  phone           String?
+  passwordHash    String
+  workerPin       String?
+  role            UserRole  @default(MERCHANT)
+  designation     String?
+  department      String?
+  shift           String?
+  assignedStation String?
+  assignedZone    String?
+  isActive        Boolean   @default(true)
+  avatarUrl       String?
+  notes           String?
+  lastActiveAt    DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
-  merchant     Merchant? @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  merchant        Merchant?            @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  assignedOrders  Order[]              @relation("AssignedStaffOrders")
+  handledOrders   Order[]              @relation("LastHandledStaffOrders")
+  orderActivities OrderStaffActivity[]
 
   @@index([merchantId, role])
+  @@index([role, isActive])
+  @@index([staffCode])
   @@map("users")
 }
 
@@ -414,22 +430,61 @@ model Order {
   isRestocked       Boolean          @default(false)
   restockedAt       DateTime?
   restockedBin      String?
-  deliveredAt       DateTime?
-  returnedAt        DateTime?
-  timeline          Json?            @db.JsonB
-  createdAt         DateTime         @default(now())
-  updatedAt         DateTime         @updatedAt
+  deliveredAt           DateTime?
+  returnedAt            DateTime?
+  assignedStaffId       String?
+  assignedAt            DateTime?
+  assignedByName        String?
+  lastHandledByStaffId  String?
+  lastHandledAt         DateTime?
+  pickedByStaffId       String?
+  pickedByStaffName     String?
+  pickedAt              DateTime?
+  packedByStaffId       String?
+  packedByStaffName     String?
+  packedAt              DateTime?
+  dispatchedByStaffId   String?
+  dispatchedByStaffName String?
+  dispatchedAt          DateTime?
+  timeline              Json?            @db.JsonB
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
 
-  merchant          Merchant         @relation(fields: [merchantId], references: [id], onDelete: Cascade)
-  items             OrderItem[]
-  fulfillments      Fulfillment[]
-  earning           OrderEarning?
+  merchant           Merchant             @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  assignedStaff      User?                @relation("AssignedStaffOrders", fields: [assignedStaffId], references: [id], onDelete: SetNull)
+  lastHandledByStaff User?                @relation("LastHandledStaffOrders", fields: [lastHandledByStaffId], references: [id], onDelete: SetNull)
+  items              OrderItem[]
+  fulfillments       Fulfillment[]
+  earning            OrderEarning?
+  staffActivities    OrderStaffActivity[]
 
   @@index([merchantId, status])
+  @@index([assignedStaffId, status])
+  @@index([lastHandledByStaffId])
   @@index([memoCode])
   @@index([trackingCode])
   @@index([customerPhone])
   @@map("orders")
+}
+
+model OrderStaffActivity {
+  id        String   @id @default(uuid())
+  orderId   String
+  staffId   String?
+  staffCode String?
+  staffName String
+  action    String
+  fromStage String?
+  toStage   String?
+  notes     String?
+  createdAt DateTime @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  staff User? @relation(fields: [staffId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, createdAt])
+  @@index([staffId, createdAt])
+  @@map("order_staff_activities")
 }
 
 model OrderItem {

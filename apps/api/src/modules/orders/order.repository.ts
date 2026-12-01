@@ -36,12 +36,48 @@ export class OrderRepository {
     dateFrom?: string;
     dateTo?: string;
     courier?: string;
+    assignedStaffId?: string;
+    handledByStaffId?: string;
   }) {
-    const { merchantId, status, search, dateFrom, dateTo, courier } = options;
+    const {
+      merchantId,
+      status,
+      search,
+      dateFrom,
+      dateTo,
+      courier,
+      assignedStaffId,
+      handledByStaffId,
+    } = options;
     const where: any = {};
 
     if (merchantId) where.merchantId = merchantId;
     if (status) where.status = status;
+
+    if (assignedStaffId && assignedStaffId.trim() && assignedStaffId !== 'ALL') {
+      const cleanStaff = assignedStaffId.trim();
+      if (cleanStaff.toUpperCase() === 'UNASSIGNED') {
+        where.assignedStaffId = null;
+      } else {
+        where.assignedStaffId = cleanStaff;
+      }
+    }
+
+    if (handledByStaffId && handledByStaffId.trim() && handledByStaffId !== 'ALL') {
+      const cleanHandler = handledByStaffId.trim();
+      where.AND = [
+        ...(where.AND || []),
+        {
+          OR: [
+            { lastHandledByStaffId: cleanHandler },
+            { pickedByStaffId: cleanHandler },
+            { packedByStaffId: cleanHandler },
+            { dispatchedByStaffId: cleanHandler },
+            { staffActivities: { some: { staffId: cleanHandler } } },
+          ],
+        },
+      ];
+    }
 
     if (courier && courier.trim()) {
       const upperCourier = courier.trim().toUpperCase();
@@ -88,6 +124,32 @@ export class OrderRepository {
     return where;
   }
 
+  private getStaffRelationsInclude() {
+    return {
+      assignedStaff: {
+        select: {
+          id: true,
+          staffCode: true,
+          name: true,
+          designation: true,
+          assignedStation: true,
+        },
+      },
+      lastHandledByStaff: {
+        select: {
+          id: true,
+          staffCode: true,
+          name: true,
+          designation: true,
+        },
+      },
+      staffActivities: {
+        orderBy: { createdAt: 'desc' as const },
+        take: 20,
+      },
+    };
+  }
+
   async findManyWithFilters(options: {
     merchantId?: string;
     status?: OrderStatus;
@@ -95,6 +157,8 @@ export class OrderRepository {
     dateFrom?: string;
     dateTo?: string;
     courier?: string;
+    assignedStaffId?: string;
+    handledByStaffId?: string;
     limit?: number;
     offset?: number;
   }) {
@@ -113,6 +177,7 @@ export class OrderRepository {
             logoUrl: true,
           },
         },
+        ...this.getStaffRelationsInclude(),
         items: {
           include: {
             variant: {
@@ -142,6 +207,8 @@ export class OrderRepository {
     dateFrom?: string;
     dateTo?: string;
     courier?: string;
+    assignedStaffId?: string;
+    handledByStaffId?: string;
   }) {
     const where = this.buildWhereClause(options);
     return this.prisma.order.count({ where });
@@ -164,6 +231,7 @@ export class OrderRepository {
       where,
       include: {
         merchant: true,
+        ...this.getStaffRelationsInclude(),
         items: {
           include: {
             variant: {
@@ -320,9 +388,12 @@ export class OrderRepository {
   async updateStatus(
     id: string,
     status: OrderStatus,
-    options?: { isMemoPrinted?: boolean },
+    options?: {
+      isMemoPrinted?: boolean;
+      extraData?: Record<string, any>;
+    },
   ) {
-    const data: any = { status };
+    const data: any = { status, ...(options?.extraData || {}) };
     if (status === OrderStatus.DELIVERED || status === OrderStatus.PARTIAL_DELIVERED) {
       data.deliveredAt = new Date();
     } else if (status === OrderStatus.RETURNED) {
@@ -336,7 +407,10 @@ export class OrderRepository {
     return this.prisma.order.update({
       where: { id },
       data,
-      include: { items: true },
+      include: {
+        items: true,
+        ...this.getStaffRelationsInclude(),
+      },
     });
   }
 
@@ -366,6 +440,7 @@ export class OrderRepository {
     orderIds: string[],
     packagingType: PackagingType,
     packagingCost: number,
+    extraData?: Record<string, any>,
   ) {
     return this.prisma.order.updateMany({
       where: { id: { in: orderIds } },
@@ -375,6 +450,7 @@ export class OrderRepository {
         memoPrintedAt: new Date(),
         packagingType,
         packagingCost,
+        ...(extraData || {}),
       },
     });
   }
@@ -413,18 +489,99 @@ export class OrderRepository {
     });
   }
 
-  async updateOrderCourier(orderId: string, courierProvider?: string | null) {
+  async updateOrderCourier(
+    orderId: string,
+    courierProvider?: string | null,
+    extraData?: Record<string, any>,
+  ) {
     const normalized = normalizeCourierProvider(courierProvider);
     const existing = await this.prisma.order.findFirst({
       where: {
         OR: [{ id: orderId }, { externalOrderId: orderId }],
       },
-      select: { id: true },
+      select: { id: true, status: true },
     });
     if (!existing) return null;
     return this.prisma.order.update({
       where: { id: existing.id },
-      data: { courierProvider: normalized },
+      data: { courierProvider: normalized, ...(extraData || {}) },
+      include: {
+        ...this.getStaffRelationsInclude(),
+      },
+    });
+  }
+
+  async findStaffByIdOrCode(identifier: string) {
+    const clean = (identifier || '').trim();
+    if (!clean) return null;
+    return this.prisma.user.findFirst({
+      where: {
+        OR: [
+          { id: clean },
+          { staffCode: { equals: clean.toUpperCase(), mode: 'insensitive' } },
+          { email: { equals: clean, mode: 'insensitive' } },
+        ],
+      },
+      select: {
+        id: true,
+        staffCode: true,
+        name: true,
+        email: true,
+        role: true,
+        designation: true,
+        assignedStation: true,
+        isActive: true,
+      },
+    });
+  }
+
+  async assignStaffToOrder(
+    orderId: string,
+    staffId: string | null,
+    assignedByName?: string | null,
+  ) {
+    return this.prisma.order.update({
+      where: { id: orderId },
+      data: {
+        assignedStaffId: staffId,
+        assignedAt: staffId ? new Date() : null,
+        assignedByName: staffId ? assignedByName || 'Admin' : null,
+      },
+      include: {
+        ...this.getStaffRelationsInclude(),
+      },
+    });
+  }
+
+  async recordStaffActivity(entry: {
+    orderId: string;
+    staffId?: string | null;
+    staffCode?: string | null;
+    staffName: string;
+    action: string;
+    fromStage?: string | null;
+    toStage?: string | null;
+    notes?: string | null;
+  }) {
+    return this.prisma.orderStaffActivity.create({
+      data: {
+        orderId: entry.orderId,
+        staffId: entry.staffId || null,
+        staffCode: entry.staffCode || null,
+        staffName: entry.staffName,
+        action: entry.action,
+        fromStage: entry.fromStage || null,
+        toStage: entry.toStage || null,
+        notes: entry.notes || null,
+      },
+    });
+  }
+
+  async getOrderStaffActivities(orderId: string) {
+    return this.prisma.orderStaffActivity.findMany({
+      where: { orderId },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
     });
   }
 }

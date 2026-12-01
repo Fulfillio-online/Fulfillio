@@ -10,6 +10,7 @@ import { PrismaModule } from './prisma/prisma.module';
 
 // Domain Modules
 import { AuthModule } from './modules/auth/auth.module';
+import { StaffModule } from './modules/staff/staff.module';
 import { MerchantModule } from './modules/merchants/merchant.module';
 import { WarehousesModule } from './modules/warehouses/warehouses.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
@@ -38,6 +39,7 @@ import { QueueModule } from './modules/queue/queue.module';
 
     // Auth & Identity
     AuthModule,
+    StaffModule,
 
     // Core Domain
     MerchantModule,

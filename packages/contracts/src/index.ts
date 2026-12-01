@@ -861,3 +861,87 @@ export interface AdminOperationsDashboardDto {
   recentActivity: AdminOperationsActivityDto[];
 }
 
+export interface StaffWorkloadStatsDto {
+  assignedActive: number;
+  pickedCount: number;
+  packedCount: number;
+  dispatchedCount: number;
+  totalHandled: number;
+}
+
+export interface StaffProfileDto {
+  id: string;
+  staffCode: string;
+  name: string;
+  email: string;
+  phone?: string | null;
+  role: UserRole;
+  designation?: string | null;
+  department?: string | null;
+  shift?: string | null;
+  assignedStation?: string | null;
+  assignedZone?: string | null;
+  workerPin?: string | null;
+  isActive: boolean;
+  avatarUrl?: string | null;
+  notes?: string | null;
+  lastActiveAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  stats?: StaffWorkloadStatsDto;
+}
+
+export interface CreateStaffDto {
+  staffCode?: string;
+  name: string;
+  email: string;
+  phone?: string;
+  password: string;
+  workerPin?: string;
+  role?: UserRole;
+  designation?: string;
+  department?: string;
+  shift?: string;
+  assignedStation?: string;
+  assignedZone?: string;
+  isActive?: boolean;
+  notes?: string;
+}
+
+export interface UpdateStaffDto {
+  staffCode?: string;
+  name?: string;
+  email?: string;
+  phone?: string | null;
+  password?: string;
+  workerPin?: string | null;
+  role?: UserRole;
+  designation?: string | null;
+  department?: string | null;
+  shift?: string | null;
+  assignedStation?: string | null;
+  assignedZone?: string | null;
+  isActive?: boolean;
+  notes?: string | null;
+}
+
+export interface OrderStaffActivityDto {
+  id: string;
+  orderId: string;
+  staffId?: string | null;
+  staffCode?: string | null;
+  staffName: string;
+  action: string;
+  fromStage?: string | null;
+  toStage?: string | null;
+  notes?: string | null;
+  createdAt: string;
+}
+
+export interface AssignOrderStaffDto {
+  orderIds: string[];
+  staffId: string | null;
+  notes?: string;
+}
+
+

@@ -54,10 +54,10 @@ export class AuthService {
   }
 
   /**
-   * Authenticate user with password and return JWT
+   * Authenticate user with password (by email or staffCode) and return JWT
    */
-  async login(email: string, pass: string) {
-    const user = await this.authRepo.findUserByEmail(email);
+  async login(emailOrCode: string, pass: string) {
+    const user = await this.authRepo.findUserByEmailOrStaffCode(emailOrCode);
     if (!user) {
       throw new UnauthorizedException('Invalid credentials.');
     }
@@ -65,6 +65,12 @@ export class AuthService {
     const isValid = await bcrypt.compare(pass, user.passwordHash);
     if (!isValid) {
       throw new UnauthorizedException('Invalid credentials.');
+    }
+
+    if (user.isActive === false) {
+      throw new ForbiddenException(
+        'Your staff account is currently suspended. Please contact warehouse administration.',
+      );
     }
 
     if (user.role === UserRole.MERCHANT && user.merchant) {
@@ -79,6 +85,8 @@ export class AuthService {
         );
       }
     }
+
+    await this.authRepo.touchLastActive(user.id).catch(() => {});
 
     return this.issueTokens(user);
   }
@@ -95,6 +103,11 @@ export class AuthService {
     if (!user || !user.workerPin || user.workerPin !== pin) {
       throw new UnauthorizedException('Invalid operator code or PIN.');
     }
+    if (user.isActive === false) {
+      throw new ForbiddenException('Your staff account is currently suspended.');
+    }
+
+    await this.authRepo.touchLastActive(user.id).catch(() => {});
 
     return this.issueTokens(user);
   }
@@ -102,6 +115,8 @@ export class AuthService {
   private async issueTokens(user: any) {
     const payload = {
       sub: user.id,
+      name: user.name,
+      staffCode: user.staffCode || undefined,
       merchantId: user.merchantId,
       merchantCode: user.merchant?.merchantCode || undefined,
       email: user.email,
@@ -123,13 +138,20 @@ export class AuthService {
       refreshToken,
       user: {
         id: user.id,
+        staffCode: user.staffCode || null,
         name: user.name,
         email: user.email,
+        phone: user.phone || user.merchant?.phone || '',
         role: user.role,
+        designation: user.designation || null,
+        department: user.department || null,
+        shift: user.shift || null,
+        assignedStation: user.assignedStation || null,
+        assignedZone: user.assignedZone || null,
+        isActive: user.isActive !== false,
         merchantId: user.merchantId,
         merchantCode: user.merchant?.merchantCode || undefined,
         businessName: user.merchant?.businessName || user.name,
-        phone: user.merchant?.phone || '',
         merchantStatus: user.merchant?.status,
       },
     };

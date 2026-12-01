@@ -5,3 +5,4 @@ export * from './packingApi';
 export * from './returnsApi';
 export * from './billingApi';
 export * from './shippingApi';
+export * from './staffApi';

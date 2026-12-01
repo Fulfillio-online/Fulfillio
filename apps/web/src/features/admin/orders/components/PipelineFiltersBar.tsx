@@ -8,8 +8,10 @@ import {
 } from 'lucide-react';
 import { SearchInput } from '@/components/ui';
 import { PipelineMainTab, WarehousePipelineOrder } from '../types';
+import type { StaffProfileDto } from '@fulfillio/contracts';
 
 interface PipelineFiltersBarProps {
+  portalMode?: 'admin' | 'worker';
   activeTab: PipelineMainTab;
   pickSubFilter: 'READY' | 'WAITING';
   searchQuery: string;
@@ -19,6 +21,9 @@ interface PipelineFiltersBarProps {
   merchants: Array<{ code: string; name: string }>;
   courierFilter: string;
   onCourierFilterChange: (courier: string) => void;
+  staffFilter?: string;
+  onStaffFilterChange?: (staffId: string) => void;
+  staffOptions?: StaffProfileDto[];
   onResetFilters: () => void;
   selectedOrders: WarehousePipelineOrder[];
   onPrintPickSheet: () => void;
@@ -31,9 +36,13 @@ interface PipelineFiltersBarProps {
   onConfirmHandover: () => void;
   onPrintMemos: () => void;
   onCancelSelected: () => void;
+  onAssignStaffSelected?: () => void;
+  onClaimSelected?: () => void;
+  onUnassignSelected?: () => void;
 }
 
 export function PipelineFiltersBar({
+  portalMode = 'admin',
   activeTab,
   pickSubFilter,
   searchQuery,
@@ -43,6 +52,9 @@ export function PipelineFiltersBar({
   merchants,
   courierFilter,
   onCourierFilterChange,
+  staffFilter = 'ALL',
+  onStaffFilterChange,
+  staffOptions = [],
   onResetFilters,
   selectedOrders,
   onPrintPickSheet,
@@ -55,6 +67,9 @@ export function PipelineFiltersBar({
   onConfirmHandover,
   onPrintMemos,
   onCancelSelected,
+  onAssignStaffSelected,
+  onClaimSelected,
+  onUnassignSelected,
 }: PipelineFiltersBarProps) {
   const [bulkAction, setBulkAction] = useState<string>('');
 
@@ -63,20 +78,36 @@ export function PipelineFiltersBar({
   }, [activeTab, pickSubFilter]);
 
   const hasActiveFilters = Boolean(
-    searchQuery || merchantFilter !== 'ALL' || courierFilter !== 'ALL'
+    searchQuery ||
+      merchantFilter !== 'ALL' ||
+      courierFilter !== 'ALL' ||
+      (staffFilter && staffFilter !== 'ALL')
   );
 
   const stageBulkOptions = useMemo(() => {
+    const staffBulkItems =
+      portalMode === 'worker'
+        ? [
+            { value: 'CLAIM_TO_ME', label: 'Claim / Assign to Me' },
+            { value: 'UNASSIGN_STAFF', label: 'Release Assignment' },
+          ]
+        : [
+            { value: 'ASSIGN_STAFF', label: 'Assign to Staff...' },
+            { value: 'UNASSIGN_STAFF', label: 'Unassign Staff' },
+          ];
+
     if (activeTab === 'pick') {
       if (pickSubFilter === 'WAITING') {
         return [
           { value: 'RESUME_PICK', label: 'Resume to Pick List' },
+          ...staffBulkItems,
           { value: 'CANCEL', label: 'Cancel Orders' },
         ];
       }
       return [
         { value: 'MARK_PICKED', label: 'Mark Picked → Move to Pack' },
         { value: 'MARK_WAITING', label: 'Put on Hold / Not in Bin' },
+        ...staffBulkItems,
         { value: 'PRINT_PICK_SHEET', label: 'Print Pick Sheet' },
         { value: 'CANCEL', label: 'Cancel Orders' },
       ];
@@ -86,6 +117,7 @@ export function PipelineFiltersBar({
       return [
         { value: 'PRINT_AND_PACK', label: 'Print 4x6" & Move to Dispatch' },
         { value: 'PRINT_MEMOS', label: 'Print 4x6" Memos Only' },
+        ...staffBulkItems,
         { value: 'MARK_WAITING', label: 'Put on Hold' },
         { value: 'CANCEL', label: 'Cancel Orders' },
       ];
@@ -95,9 +127,10 @@ export function PipelineFiltersBar({
       { value: 'BOOK_COURIER', label: 'Book Courier API' },
       { value: 'PRINT_MANIFEST', label: 'Print Handover Sheet' },
       { value: 'CONFIRM_HANDOVER', label: 'Confirm Handover to Driver' },
+      ...staffBulkItems,
       { value: 'CANCEL', label: 'Cancel Orders' },
     ];
-  }, [activeTab, pickSubFilter]);
+  }, [activeTab, pickSubFilter, portalMode]);
 
   const handleApplyBulkAction = () => {
     if (!bulkAction || selectedOrders.length === 0) return;
@@ -133,6 +166,15 @@ export function PipelineFiltersBar({
       case 'CANCEL':
         onCancelSelected();
         break;
+      case 'ASSIGN_STAFF':
+        onAssignStaffSelected?.();
+        break;
+      case 'CLAIM_TO_ME':
+        onClaimSelected?.();
+        break;
+      case 'UNASSIGN_STAFF':
+        onUnassignSelected?.();
+        break;
     }
     setBulkAction('');
   };
@@ -146,7 +188,7 @@ export function PipelineFiltersBar({
             value={searchQuery}
             onChange={onSearchChange}
             onClear={() => onSearchChange('')}
-            placeholder="Search Order ID, Bin Location, SKU, Product Title, Customer Name or Phone..."
+            placeholder="Search Order ID, Bin Location, SKU, Product Title, Staff Name, Customer Name or Phone..."
             className="w-full text-xs"
           />
         </div>
@@ -178,7 +220,7 @@ export function PipelineFiltersBar({
         )}
       </div>
 
-      {/* Row 2: Stage-Scoped Bulk Actions -> Apply -> Merchant Filter -> Courier Filter -> Reset */}
+      {/* Row 2: Stage-Scoped Bulk Actions -> Apply -> Merchant Filter -> Courier Filter -> Staff Filter -> Reset */}
       <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-slate-100 dark:border-white/5">
         <select
           value={bulkAction}
@@ -235,6 +277,23 @@ export function PipelineFiltersBar({
           <option value="Pathao">Pathao</option>
           <option value="RedX">RedX</option>
         </select>
+
+        {portalMode === 'admin' && onStaffFilterChange && (
+          <select
+            value={staffFilter}
+            onChange={(e) => onStaffFilterChange(e.target.value)}
+            aria-label="Filter by Assigned Staff"
+            className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-800 dark:text-slate-100 focus:outline-none focus:border-orange-500 cursor-pointer shadow-2xs"
+          >
+            <option value="ALL">All Staff</option>
+            <option value="UNASSIGNED">Unassigned Only</option>
+            {staffOptions.map((stf) => (
+              <option key={stf.id} value={stf.id}>
+                {stf.staffCode} — {stf.name}
+              </option>
+            ))}
+          </select>
+        )}
 
         {hasActiveFilters && (
           <button

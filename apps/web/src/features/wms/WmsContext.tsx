@@ -4,6 +4,11 @@ import React, { createContext, useContext, useState, useEffect, useCallback, Rea
 import { WmsOrder, WmsStationProfile, WmsStage } from './types';
 import { INITIAL_WMS_ORDERS, INITIAL_STATION_PROFILE } from './mockData';
 import { wmsApi } from './api';
+import {
+  getActiveWorkerSession,
+  setActiveWorkerSession,
+  ActiveWorkerSession,
+} from '@/lib/warehouseSync';
 
 const STORAGE_KEY_ORDERS = 'fulfillio_wms_orders_v1';
 const STORAGE_KEY_STATION = 'fulfillio_wms_station_v1';
@@ -13,6 +18,7 @@ export type AudioToneType = 'success' | 'error' | 'print';
 interface WmsContextType {
   orders: WmsOrder[];
   station: WmsStationProfile;
+  activeWorker: ActiveWorkerSession | null;
   audioEnabled: boolean;
   loading: boolean;
   toggleAudio: () => void;
@@ -33,7 +39,7 @@ interface WmsContextType {
 
   // Station & Operator
   updateStation: (stationName: string, zone: string) => void;
-  switchOperator: (name: string, id: string) => void;
+  switchOperator: (name: string, id: string, extra?: Partial<ActiveWorkerSession>) => void;
 
   // Quick stats
   counts: {
@@ -50,6 +56,7 @@ const WmsContext = createContext<WmsContextType | undefined>(undefined);
 export function WmsProvider({ children }: { children: ReactNode }) {
   const [orders, setOrders] = useState<WmsOrder[]>(INITIAL_WMS_ORDERS);
   const [station, setStation] = useState<WmsStationProfile>(INITIAL_STATION_PROFILE);
+  const [activeWorker, setActiveWorker] = useState<ActiveWorkerSession | null>(null);
   const [audioEnabled, setAudioEnabled] = useState(true);
   const [loading, setLoading] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -88,17 +95,39 @@ export function WmsProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Initial load
+  // Initial load + worker session sync
   useEffect(() => {
-    if (typeof window !== 'undefined') {
+    const syncStationFromSession = () => {
+      if (typeof window === 'undefined') return;
       try {
+        const worker = getActiveWorkerSession();
+        setActiveWorker(worker);
         const savedStation = localStorage.getItem(STORAGE_KEY_STATION);
-        if (savedStation) setStation(JSON.parse(savedStation));
+        const parsedStation: WmsStationProfile = savedStation
+          ? JSON.parse(savedStation)
+          : INITIAL_STATION_PROFILE;
+        if (worker) {
+          setStation({
+            ...parsedStation,
+            operatorName: worker.name || parsedStation.operatorName,
+            operatorId: worker.staffCode || worker.id || parsedStation.operatorId,
+            stationName: worker.assignedStation || parsedStation.stationName,
+            zone: worker.assignedZone || parsedStation.zone,
+            shift: worker.shift || parsedStation.shift,
+          });
+        } else {
+          setStation(parsedStation);
+        }
       } catch (e) {
         console.error('Failed to load WMS station cache', e);
       }
-    }
+    };
+
+    syncStationFromSession();
     refreshOrders();
+
+    window.addEventListener('fulfillio-warehouse-sync', syncStationFromSession);
+    return () => window.removeEventListener('fulfillio-warehouse-sync', syncStationFromSession);
   }, [refreshOrders]);
 
   // Web Audio API tone generator (zero latency, no audio file dependencies)
@@ -345,11 +374,38 @@ export function WmsProvider({ children }: { children: ReactNode }) {
     showToast(`Workstation updated to: ${stationName}`);
   };
 
-  const switchOperator = (operatorName: string, operatorId: string) => {
-    const next = { ...station, operatorName, operatorId };
+  const switchOperator = (
+    operatorName: string,
+    operatorId: string,
+    extra?: Partial<ActiveWorkerSession>,
+  ) => {
+    const next = {
+      ...station,
+      operatorName,
+      operatorId,
+      stationName: extra?.assignedStation || station.stationName,
+      zone: extra?.assignedZone || station.zone,
+      shift: extra?.shift || station.shift,
+    };
     setStation(next);
     if (typeof window !== 'undefined') {
       localStorage.setItem(STORAGE_KEY_STATION, JSON.stringify(next));
+      const nextWorker: ActiveWorkerSession = {
+        id: extra?.id || operatorId,
+        staffCode: extra?.staffCode || operatorId,
+        name: operatorName,
+        email: extra?.email || activeWorker?.email || `${operatorId.toLowerCase()}@fulfillio.online`,
+        phone: extra?.phone || activeWorker?.phone || '',
+        role: extra?.role || 'WAREHOUSE_OPERATOR',
+        designation: extra?.designation || 'Warehouse Operator',
+        department: extra?.department || 'Warehouse Operations',
+        shift: extra?.shift || next.shift,
+        assignedStation: extra?.assignedStation || next.stationName,
+        assignedZone: extra?.assignedZone || next.zone,
+        authenticatedAt: new Date().toISOString(),
+      };
+      setActiveWorker(nextWorker);
+      setActiveWorkerSession(nextWorker);
     }
     showToast(`Operator switched: ${operatorName} (${operatorId})`);
   };
@@ -367,6 +423,7 @@ export function WmsProvider({ children }: { children: ReactNode }) {
       value={{
         orders,
         station,
+        activeWorker,
         audioEnabled,
         loading,
         toggleAudio,

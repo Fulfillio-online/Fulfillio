@@ -85,6 +85,8 @@ export class OrderService {
     dateFrom?: string;
     dateTo?: string;
     courier?: string;
+    assignedStaffId?: string;
+    handledByStaffId?: string;
     page?: number;
     limit?: number;
   }) {
@@ -100,6 +102,8 @@ export class OrderService {
         dateFrom: options.dateFrom,
         dateTo: options.dateTo,
         courier: options.courier,
+        assignedStaffId: options.assignedStaffId,
+        handledByStaffId: options.handledByStaffId,
         limit,
         offset,
       }),
@@ -110,6 +114,8 @@ export class OrderService {
         dateFrom: options.dateFrom,
         dateTo: options.dateTo,
         courier: options.courier,
+        assignedStaffId: options.assignedStaffId,
+        handledByStaffId: options.handledByStaffId,
       }),
     ]);
 
@@ -133,14 +139,55 @@ export class OrderService {
     return order;
   }
 
+  private async resolveActor(actor?: {
+    userId?: string | null;
+    staffId?: string | null;
+    staffCode?: string | null;
+    name?: string | null;
+    role?: string | null;
+  }) {
+    if (!actor) return null;
+    const lookupId = actor.staffId || actor.userId || actor.staffCode;
+    if (lookupId) {
+      const dbUser = await this.orderRepository.findStaffByIdOrCode(String(lookupId)).catch(() => null);
+      if (dbUser) {
+        return {
+          staffId: dbUser.id,
+          staffCode: dbUser.staffCode || actor.staffCode || null,
+          staffName: dbUser.name || actor.name || 'Warehouse Staff',
+          role: dbUser.role || actor.role || null,
+        };
+      }
+    }
+    if (actor.name) {
+      return {
+        staffId: null,
+        staffCode: actor.staffCode || null,
+        staffName: actor.name,
+        role: actor.role || null,
+      };
+    }
+    return null;
+  }
+
   /**
-   * Update order status with strict state-machine validation & reserved stock consumption
+   * Update order status with strict state-machine validation, reserved stock consumption & staff attribution
    */
   async updateOrderStatus(
     id: string,
     status: OrderStatus,
     merchantId?: string,
-    options?: { isMemoPrinted?: boolean },
+    options?: {
+      isMemoPrinted?: boolean;
+      actor?: {
+        userId?: string | null;
+        staffId?: string | null;
+        staffCode?: string | null;
+        name?: string | null;
+        role?: string | null;
+      };
+      notes?: string;
+    },
   ) {
     const order = await this.getOrderById(id, merchantId);
     const prevStatus = order.status as OrderStatus;
@@ -179,10 +226,82 @@ export class OrderService {
     }
 
     if (status === OrderStatus.CANCELLED) {
-      return this.cancelOrder(order.id, 'Cancelled from status update');
+      return this.cancelOrder(
+        order.id,
+        options?.notes || 'Cancelled from status update',
+        merchantId,
+        options?.actor,
+      );
     }
 
-    const updated = await this.orderRepository.updateStatus(order.id, status, options);
+    const resolvedActor = await this.resolveActor(options?.actor);
+    const now = new Date();
+    const extraData: Record<string, any> = {};
+    let activityAction = `STATUS_${status}`;
+
+    if (resolvedActor) {
+      if (resolvedActor.staffId) {
+        extraData.lastHandledByStaffId = resolvedActor.staffId;
+        // Auto-assign to acting warehouse staff if order was previously unassigned
+        if (
+          !(order as any).assignedStaffId &&
+          (resolvedActor.role === 'WAREHOUSE_OPERATOR' || resolvedActor.role === 'COURIER_AGENT')
+        ) {
+          extraData.assignedStaffId = resolvedActor.staffId;
+          extraData.assignedAt = now;
+          extraData.assignedByName = resolvedActor.staffName;
+        }
+      }
+      extraData.lastHandledAt = now;
+
+      if (options?.isMemoPrinted) {
+        extraData.packedByStaffId = resolvedActor.staffId;
+        extraData.packedByStaffName = resolvedActor.staffName;
+        extraData.packedAt = now;
+        activityAction = 'PACKED_AND_PRINTED';
+      } else if (
+        status === OrderStatus.PICKING ||
+        (status === OrderStatus.PACKED &&
+          [OrderStatus.PENDING, OrderStatus.ALLOCATED, OrderStatus.PICKING].includes(prevStatus))
+      ) {
+        extraData.pickedByStaffId = resolvedActor.staffId;
+        extraData.pickedByStaffName = resolvedActor.staffName;
+        extraData.pickedAt = now;
+        activityAction = 'PICKED';
+      } else if (status === OrderStatus.ON_HOLD_STOCK || status === OrderStatus.ON_HOLD_FRAUD) {
+        activityAction = 'PUT_ON_HOLD';
+      } else if (
+        status === OrderStatus.ALLOCATED &&
+        (prevStatus === OrderStatus.ON_HOLD_STOCK || prevStatus === OrderStatus.ON_HOLD_FRAUD)
+      ) {
+        activityAction = 'RESUMED_PICK';
+      } else if (status === OrderStatus.DISPATCHED) {
+        extraData.dispatchedByStaffId = resolvedActor.staffId;
+        extraData.dispatchedByStaffName = resolvedActor.staffName;
+        extraData.dispatchedAt = now;
+        activityAction = 'HANDED_OVER';
+      }
+    }
+
+    const updated = await this.orderRepository.updateStatus(order.id, status, {
+      isMemoPrinted: options?.isMemoPrinted,
+      extraData,
+    });
+
+    if (resolvedActor) {
+      await this.orderRepository
+        .recordStaffActivity({
+          orderId: order.id,
+          staffId: resolvedActor.staffId,
+          staffCode: resolvedActor.staffCode,
+          staffName: resolvedActor.staffName,
+          action: activityAction,
+          fromStage: prevStatus,
+          toStage: status,
+          notes: options?.notes || null,
+        })
+        .catch(() => {});
+    }
 
     const preDispatchReservedStatuses: OrderStatus[] = [
       OrderStatus.ALLOCATED,
@@ -764,6 +883,13 @@ export class OrderService {
   async lockBatchMemoPrintAndPack(
     orderIds: string[],
     packagingType: PackagingType = PackagingType.POLY_SMALL,
+    actor?: {
+      userId?: string | null;
+      staffId?: string | null;
+      staffCode?: string | null;
+      name?: string | null;
+      role?: string | null;
+    },
   ) {
     if (!orderIds || orderIds.length === 0) {
       throw new BadRequestException('Select at least one order to print and pack.');
@@ -778,20 +904,63 @@ export class OrderService {
       );
     }
 
-    await this.orderRepository.lockBatchMemoPrintAndPack(orderIds, packagingType, packCost);
+    const resolvedActor = await this.resolveActor(actor);
+    const now = new Date();
+    const extraData: Record<string, any> = {};
+    if (resolvedActor) {
+      if (resolvedActor.staffId) {
+        extraData.lastHandledByStaffId = resolvedActor.staffId;
+      }
+      extraData.lastHandledAt = now;
+      extraData.packedByStaffId = resolvedActor.staffId;
+      extraData.packedByStaffName = resolvedActor.staffName;
+      extraData.packedAt = now;
+    }
+
+    await this.orderRepository.lockBatchMemoPrintAndPack(orderIds, packagingType, packCost, extraData);
+
+    if (resolvedActor) {
+      await Promise.all(
+        orderIds.map((oid) =>
+          this.orderRepository
+            .recordStaffActivity({
+              orderId: oid,
+              staffId: resolvedActor.staffId,
+              staffCode: resolvedActor.staffCode,
+              staffName: resolvedActor.staffName,
+              action: 'PACKED_AND_PRINTED',
+              fromStage: OrderStatus.PICKING,
+              toStage: OrderStatus.PACKED,
+              notes: `Packed (${packagingType}) & 4x6 thermal memo printed`,
+            })
+            .catch(() => {}),
+        ),
+      );
+    }
 
     return {
       packedCount: orderIds.length,
       packagingType,
       packagingUnitCost: packCost,
-      printedAt: new Date().toISOString(),
+      printedAt: now.toISOString(),
     };
   }
 
   /**
    * Cancel order (Manual Restock workflow: moves to Returns & Cancellations as Pending Restock)
    */
-  async cancelOrder(orderId: string, reason?: string, merchantId?: string) {
+  async cancelOrder(
+    orderId: string,
+    reason?: string,
+    merchantId?: string,
+    actor?: {
+      userId?: string | null;
+      staffId?: string | null;
+      staffCode?: string | null;
+      name?: string | null;
+      role?: string | null;
+    },
+  ) {
     const cleanId = orderId.replace(/^#/, '').trim();
     const order = await this.orderRepository.findById(cleanId, merchantId);
 
@@ -815,6 +984,7 @@ export class OrderService {
       );
     }
 
+    const resolvedActor = await this.resolveActor(actor);
     const finalReason = (reason || '').trim() || 'Cancelled from Order Pipeline — Pending Warehouse Restock';
     const hadNoReservedStock =
       order.status === OrderStatus.ON_HOLD_STOCK || order.status === OrderStatus.PENDING;
@@ -825,6 +995,7 @@ export class OrderService {
         stage: 'CANCELLED',
         timestamp: new Date().toISOString(),
         note: finalReason,
+        actor: resolvedActor?.staffName || undefined,
       },
     ];
 
@@ -833,8 +1004,29 @@ export class OrderService {
       data: {
         status: OrderStatus.CANCELLED,
         timeline: nextTimeline,
+        ...(resolvedActor
+          ? {
+              lastHandledByStaffId: resolvedActor.staffId || undefined,
+              lastHandledAt: new Date(),
+            }
+          : {}),
       },
     });
+
+    if (resolvedActor) {
+      await this.orderRepository
+        .recordStaffActivity({
+          orderId: order.id,
+          staffId: resolvedActor.staffId,
+          staffCode: resolvedActor.staffCode,
+          staffName: resolvedActor.staffName,
+          action: 'CANCELLED',
+          fromStage: order.status,
+          toStage: OrderStatus.CANCELLED,
+          notes: finalReason,
+        })
+        .catch(() => {});
+    }
 
     const isRestockedFlag = hadNoReservedStock;
     const restockedBinValue = hadNoReservedStock ? 'N/A (No Stock Reserved)' : null;
@@ -961,7 +1153,155 @@ export class OrderService {
     };
   }
 
-  async updateOrderCourier(orderId: string, courierProvider?: string | null) {
-    return this.orderRepository.updateOrderCourier(orderId, courierProvider);
+  async updateOrderCourier(
+    orderId: string,
+    courierProvider?: string | null,
+    actor?: {
+      userId?: string | null;
+      staffId?: string | null;
+      staffCode?: string | null;
+      name?: string | null;
+      role?: string | null;
+    },
+  ) {
+    const resolvedActor = await this.resolveActor(actor);
+    const updated = await this.orderRepository.updateOrderCourier(
+      orderId,
+      courierProvider,
+      resolvedActor
+        ? {
+            lastHandledByStaffId: resolvedActor.staffId || undefined,
+            lastHandledAt: new Date(),
+          }
+        : undefined,
+    );
+
+    if (updated && resolvedActor) {
+      await this.orderRepository
+        .recordStaffActivity({
+          orderId: updated.id,
+          staffId: resolvedActor.staffId,
+          staffCode: resolvedActor.staffCode,
+          staffName: resolvedActor.staffName,
+          action: 'COURIER_CHANGED',
+          fromStage: updated.status,
+          toStage: updated.status,
+          notes: courierProvider ? `Courier set to ${courierProvider}` : 'Courier cleared (Unassigned)',
+        })
+        .catch(() => {});
+    }
+
+    return updated;
+  }
+
+  /**
+   * Assign or unassign a warehouse staff member to an order and log activity
+   */
+  async assignOrderStaff(
+    orderId: string,
+    staffId: string | null,
+    options?: {
+      notes?: string;
+      actor?: {
+        userId?: string | null;
+        staffId?: string | null;
+        staffCode?: string | null;
+        name?: string | null;
+        role?: string | null;
+      };
+    },
+  ) {
+    const order = await this.getOrderById(orderId);
+    const resolvedActor = await this.resolveActor(options?.actor);
+
+    let targetStaff: Awaited<ReturnType<OrderRepository['findStaffByIdOrCode']>> = null;
+    if (staffId) {
+      targetStaff = await this.orderRepository.findStaffByIdOrCode(staffId);
+      if (!targetStaff) {
+        throw new NotFoundException(`Staff member '${staffId}' not found.`);
+      }
+      if (targetStaff.isActive === false) {
+        throw new BadRequestException(
+          `Cannot assign order to suspended staff member '${targetStaff.name}'.`,
+        );
+      }
+    }
+
+    const assignedByName = resolvedActor?.staffName || 'Super Admin';
+    const updated = await this.orderRepository.assignStaffToOrder(
+      order.id,
+      targetStaff ? targetStaff.id : null,
+      assignedByName,
+    );
+
+    const isSelfClaim = Boolean(
+      targetStaff && resolvedActor?.staffId && targetStaff.id === resolvedActor.staffId,
+    );
+
+    await this.orderRepository
+      .recordStaffActivity({
+        orderId: order.id,
+        staffId: targetStaff ? targetStaff.id : resolvedActor?.staffId || null,
+        staffCode: targetStaff ? targetStaff.staffCode : resolvedActor?.staffCode || null,
+        staffName: targetStaff ? targetStaff.name : assignedByName,
+        action: !targetStaff ? 'UNASSIGNED' : isSelfClaim ? 'SELF_CLAIMED' : 'ASSIGNED',
+        fromStage: order.status,
+        toStage: order.status,
+        notes:
+          options?.notes ||
+          (!targetStaff
+            ? `Unassigned by ${assignedByName}`
+            : isSelfClaim
+            ? `Self-claimed by ${targetStaff.name} (${targetStaff.staffCode || 'Staff'})`
+            : `Assigned to ${targetStaff.name} (${targetStaff.staffCode || 'Staff'}) by ${assignedByName}`),
+      })
+      .catch(() => {});
+
+    return updated;
+  }
+
+  /**
+   * Bulk assign or unassign multiple orders to a warehouse staff member
+   */
+  async bulkAssignOrderStaff(
+    orderIds: string[],
+    staffId: string | null,
+    options?: {
+      notes?: string;
+      actor?: {
+        userId?: string | null;
+        staffId?: string | null;
+        staffCode?: string | null;
+        name?: string | null;
+        role?: string | null;
+      };
+    },
+  ) {
+    if (!Array.isArray(orderIds) || orderIds.length === 0) {
+      throw new BadRequestException('Select at least one order to assign.');
+    }
+
+    const results: Array<{ orderId: string; success: boolean; error?: string }> = [];
+    for (const orderId of orderIds) {
+      try {
+        await this.assignOrderStaff(orderId, staffId, options);
+        results.push({ orderId, success: true });
+      } catch (err: any) {
+        results.push({ orderId, success: false, error: err?.message || 'Assignment failed' });
+      }
+    }
+
+    return {
+      total: orderIds.length,
+      succeeded: results.filter((r) => r.success).length,
+      failed: results.filter((r) => !r.success).length,
+      staffId,
+      results,
+    };
+  }
+
+  async getOrderStaffActivities(orderId: string) {
+    const order = await this.getOrderById(orderId);
+    return this.orderRepository.getOrderStaffActivities(order.id);
   }
 }

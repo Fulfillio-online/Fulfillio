@@ -4,10 +4,14 @@ import React from 'react';
 import { PackageCheck } from 'lucide-react';
 import { CourierPartner, OrderStage, WarehousePipelineOrder } from '../../types';
 import { OrdersTableCard } from './OrdersTableCard';
+import type { StaffProfileDto } from '@fulfillio/contracts';
 
 export interface OrdersPackTabProps {
+  portalMode?: 'admin' | 'worker';
   orders: WarehousePipelineOrder[];
   selectedIds: string[];
+  staffOptions?: StaffProfileDto[];
+  currentWorkerId?: string | null;
   onToggleSelectRow: (id: string) => void;
   onToggleSelectAll: () => void;
   allVisibleSelected: boolean;
@@ -23,6 +27,9 @@ export interface OrdersPackTabProps {
   // Action callbacks
   onPreviewMemo: (order: WarehousePipelineOrder) => void;
   onInlineCourierChange: (orderId: string, newCourier: CourierPartner) => void;
+  onInlineStaffAssign?: (orderId: string, staffId: string | null) => void;
+  onAssignStaffModal?: (order: WarehousePipelineOrder) => void;
+  onClaimOrder?: (order: WarehousePipelineOrder) => void;
   onInlineStageChange?: (
     orderId: string,
     newStage: OrderStage | 'COURIER_BOOKED',
@@ -39,8 +46,11 @@ export interface OrdersPackTabProps {
 }
 
 export function OrdersPackTab({
+  portalMode = 'admin',
   orders,
   selectedIds,
+  staffOptions = [],
+  currentWorkerId = null,
   onToggleSelectRow,
   onToggleSelectAll,
   allVisibleSelected,
@@ -54,6 +64,9 @@ export function OrdersPackTab({
   onPageChange,
   onPreviewMemo,
   onInlineCourierChange,
+  onInlineStaffAssign,
+  onAssignStaffModal,
+  onClaimOrder,
   onInlineStageChange,
   onMarkWaiting,
   onMarkPicked,
@@ -78,8 +91,11 @@ export function OrdersPackTab({
 
       {/* Orders Table Card with Integrated Header & Footer */}
       <OrdersTableCard
+        portalMode={portalMode}
         orders={orders}
         selectedIds={selectedIds}
+        staffOptions={staffOptions}
+        currentWorkerId={currentWorkerId}
         onToggleSelectRow={onToggleSelectRow}
         onToggleSelectAll={onToggleSelectAll}
         allVisibleSelected={allVisibleSelected}
@@ -94,6 +110,9 @@ export function OrdersPackTab({
         emptyMessage="No orders are currently waiting to be packed."
         onPreviewMemo={onPreviewMemo}
         onInlineCourierChange={onInlineCourierChange}
+        onInlineStaffAssign={onInlineStaffAssign}
+        onAssignStaffModal={onAssignStaffModal}
+        onClaimOrder={onClaimOrder}
         onInlineStageChange={onInlineStageChange}
         onMarkWaiting={onMarkWaiting}
         onMarkPicked={onMarkPicked}

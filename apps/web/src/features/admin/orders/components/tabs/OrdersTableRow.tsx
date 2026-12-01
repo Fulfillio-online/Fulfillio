@@ -13,16 +13,25 @@ import {
   XCircle,
   ChevronDown,
   PackageCheck,
+  UserCheck,
+  UserCog,
 } from 'lucide-react';
 import { CourierPartner, OrderStage, WarehousePipelineOrder, formatOrderDate } from '../../types';
+import type { StaffProfileDto } from '@fulfillio/contracts';
 
 export interface OrdersTableRowProps {
+  portalMode?: 'admin' | 'worker';
   order: WarehousePipelineOrder;
   isSelected: boolean;
   isNearBottom?: boolean;
+  staffOptions?: StaffProfileDto[];
+  currentWorkerId?: string | null;
   onToggleSelect: (id: string) => void;
   onPreviewMemo: (order: WarehousePipelineOrder) => void;
   onInlineCourierChange: (orderId: string, newCourier: CourierPartner) => void;
+  onInlineStaffAssign?: (orderId: string, staffId: string | null) => void;
+  onAssignStaffModal?: (order: WarehousePipelineOrder) => void;
+  onClaimOrder?: (order: WarehousePipelineOrder) => void;
   onInlineStageChange?: (
     orderId: string,
     newStage: OrderStage | 'COURIER_BOOKED',
@@ -39,13 +48,17 @@ export interface OrdersTableRowProps {
 }
 
 export function OrdersTableRow({
+  portalMode = 'admin',
   order,
   isSelected,
-  isNearBottom = false,
+  staffOptions = [],
+  currentWorkerId = null,
   onToggleSelect,
   onPreviewMemo,
   onInlineCourierChange,
-  onInlineStageChange,
+  onInlineStaffAssign,
+  onAssignStaffModal,
+  onClaimOrder,
   onMarkWaiting,
   onMarkPicked,
   onResumePick,
@@ -61,12 +74,17 @@ export function OrdersTableRow({
   const portalRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
 
+  const orderDetailHref =
+    portalMode === 'worker'
+      ? `/wms/orders/${encodeURIComponent(order.id)}`
+      : `/admin/orders/${encodeURIComponent(order.id)}`;
+
   const updateMenuPosition = useCallback(() => {
     if (!menuRef.current) return;
     const rect = menuRef.current.getBoundingClientRect();
     const spaceBelow = window.innerHeight - rect.bottom;
     const spaceAbove = rect.top;
-    const estimatedMenuHeight = 230;
+    const estimatedMenuHeight = 270;
     const openUpward = spaceBelow < estimatedMenuHeight && spaceAbove >= spaceBelow;
     const rawTop = openUpward
       ? rect.top - estimatedMenuHeight - 6
@@ -133,7 +151,7 @@ export function OrdersTableRow({
     if (onViewOrder) {
       onViewOrder(order);
     } else {
-      router.push(`/admin/orders/${encodeURIComponent(order.id)}`);
+      router.push(orderDetailHref);
     }
   };
 
@@ -143,6 +161,22 @@ export function OrdersTableRow({
   };
 
   const dateDisplay = formatOrderDate(order.createdAt);
+  const activeStaffOptions = staffOptions.filter((s) => s.isActive !== false);
+  const isAssignedToMe = Boolean(
+    currentWorkerId &&
+      (order.assignedStaffId === currentWorkerId ||
+        (order.assignedStaffCode && order.assignedStaffCode === currentWorkerId))
+  );
+
+  const lastHandlerSummary = order.dispatchedByStaffName
+    ? `Dispatched: ${order.dispatchedByStaffName}`
+    : order.packedByStaffName
+    ? `Packed: ${order.packedByStaffName}`
+    : order.pickedByStaffName
+    ? `Picked: ${order.pickedByStaffName}`
+    : order.lastHandledByStaffName
+    ? `Handled: ${order.lastHandledByStaffName}`
+    : null;
 
   return (
     <tr
@@ -165,16 +199,16 @@ export function OrdersTableRow({
         />
       </td>
 
-      {/* 2. Order ID & Merchant (Stacked: Order ID -> Merchant Name -> Date) */}
+      {/* 2. Order ID & Merchant */}
       <td className="py-3 px-2 sm:px-3 align-top">
         <div className="space-y-0.5">
           <Link
-            href={`/admin/orders/${encodeURIComponent(order.id)}`}
+            href={orderDetailHref}
             className="tabular-nums font-black text-navy-900 dark:text-white hover:text-orange-600 dark:hover:text-orange-400 block transition-colors leading-tight"
           >
             {order.id}
           </Link>
-          <div className="font-semibold text-slate-700 dark:text-slate-300 truncate max-w-[140px] leading-tight">
+          <div className="font-semibold text-slate-700 dark:text-slate-300 truncate max-w-[130px] leading-tight">
             {order.merchantName}
           </div>
           <div className="text-[11px] font-medium text-slate-400 dark:text-slate-400 leading-tight">
@@ -189,15 +223,15 @@ export function OrdersTableRow({
           <span className="tabular-nums font-bold px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 inline-block font-mono text-[11px]">
             {order.memoCode.replace(/^MEMO-?/i, '')}
           </span>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate max-w-[130px] font-medium leading-tight">
+          <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate max-w-[120px] font-medium leading-tight">
             {order.resellerName}
           </span>
         </div>
       </td>
 
-      {/* 4. Customer (Name, Phone Number, Address) */}
+      {/* 4. Customer */}
       <td className="py-3 px-2 sm:px-3 align-top">
-        <div className="space-y-0.5 max-w-[160px] sm:max-w-[200px]">
+        <div className="space-y-0.5 max-w-[155px] sm:max-w-[185px]">
           <div className="font-bold text-navy-900 dark:text-white truncate">
             {order.customerName}
           </div>
@@ -213,7 +247,66 @@ export function OrdersTableRow({
         </div>
       </td>
 
-      {/* 5. Courier (Partner & Tracking) */}
+      {/* 5. Staff Assigned & Handled */}
+      <td className="py-3 px-2 sm:px-3 align-top">
+        <div className="space-y-1 max-w-[165px]">
+          {portalMode === 'admin' && onInlineStaffAssign ? (
+            <select
+              value={order.assignedStaffId || ''}
+              onChange={(e) => onInlineStaffAssign(order.id, e.target.value || null)}
+              disabled={order.stage === 'CANCELLED'}
+              aria-label={`Assign staff to ${order.id}`}
+              className="w-full max-w-[155px] text-[11px] font-bold px-2 py-1 rounded-lg bg-slate-100 dark:bg-navy-950 text-navy-900 dark:text-slate-100 border border-slate-200 dark:border-white/15 hover:border-orange-500/60 focus:outline-none focus:border-orange-500 cursor-pointer shadow-2xs truncate"
+            >
+              <option value="">Unassigned</option>
+              {activeStaffOptions.map((stf) => (
+                <option key={stf.id} value={stf.id}>
+                  {stf.staffCode} · {stf.name}
+                </option>
+              ))}
+              {order.assignedStaffId &&
+                !activeStaffOptions.some((s) => s.id === order.assignedStaffId) && (
+                  <option value={order.assignedStaffId}>
+                    {order.assignedStaffCode ? `${order.assignedStaffCode} · ` : ''}
+                    {order.assignedStaffName || 'Assigned Staff'}
+                  </option>
+                )}
+            </select>
+          ) : (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {order.assignedStaffName ? (
+                <span
+                  className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border select-none ${
+                    isAssignedToMe
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                      : 'bg-slate-100 dark:bg-navy-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-white/10'
+                  }`}
+                >
+                  <UserCheck className="w-3 h-3 shrink-0" />
+                  <span className="truncate max-w-[115px]">
+                    {isAssignedToMe ? 'Assigned to You' : order.assignedStaffName}
+                  </span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25 select-none">
+                  Unassigned
+                </span>
+              )}
+            </div>
+          )}
+
+          {lastHandlerSummary && (
+            <div
+              className="text-[10px] text-slate-500 dark:text-slate-400 truncate leading-tight"
+              title={lastHandlerSummary}
+            >
+              {lastHandlerSummary}
+            </div>
+          )}
+        </div>
+      </td>
+
+      {/* 6. Courier */}
       <td className="py-3 px-2 sm:px-3 align-top">
         <div className="space-y-1">
           <select
@@ -237,7 +330,7 @@ export function OrdersTableRow({
         </div>
       </td>
 
-      {/* 6. Total / Amount (Order Value / COD) */}
+      {/* 7. Total Amount */}
       <td className="py-3 px-2 sm:px-3 align-top whitespace-nowrap">
         <div className="space-y-0.5">
           <div className="font-black text-navy-900 dark:text-white tabular-nums text-xs sm:text-sm">
@@ -249,11 +342,11 @@ export function OrdersTableRow({
         </div>
       </td>
 
-      {/* 7. Stage / Status (Clean, single-line Badge ONLY - NO Dropdown) */}
+      {/* 8. Stage / Status (Pure informative badge) */}
       <td className="py-3 px-2 sm:px-3 align-top whitespace-nowrap">
         <div className="space-y-0.5">
           <span
-            className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border whitespace-nowrap inline-flex items-center gap-1 leading-none ${
+            className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border whitespace-nowrap inline-flex items-center gap-1 leading-none select-none ${
               order.stage === 'PICK'
                 ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30'
                 : order.stage === 'WAITING'
@@ -291,7 +384,7 @@ export function OrdersTableRow({
         </div>
       </td>
 
-      {/* 8. Actions (Fully visible, text-right, whitespace-nowrap) */}
+      {/* 9. Actions */}
       <td className="py-3 px-2 sm:px-3 align-top text-right whitespace-nowrap">
         <div className="relative inline-block text-left" ref={menuRef}>
           <button
@@ -315,143 +408,174 @@ export function OrdersTableRow({
               <div
                 ref={portalRef}
                 style={menuStyle}
-                className="w-52 rounded-xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 shadow-2xl py-1 text-left font-sans text-xs"
+                className="w-56 rounded-xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 shadow-2xl py-1 text-left font-sans text-xs"
               >
-              {/* Option 1: View Order Details */}
-              <button
-                type="button"
-                onClick={handleView}
-                className="w-full px-3 py-2 text-left text-navy-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-navy-800 flex items-center gap-2 transition-colors cursor-pointer font-semibold"
-              >
-                <Eye className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" />
-                <span>View Order Details</span>
-              </button>
+                {/* Option 1: View Order Details */}
+                <button
+                  type="button"
+                  onClick={handleView}
+                  className="w-full px-3 py-2 text-left text-navy-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-navy-800 flex items-center gap-2 transition-colors cursor-pointer font-semibold"
+                >
+                  <Eye className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" />
+                  <span>View Order Details</span>
+                </button>
 
-              {/* Option 2: Print Memo */}
-              <button
-                type="button"
-                onClick={handlePrintMemo}
-                className="w-full px-3 py-2 text-left text-navy-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-navy-800 flex items-center gap-2 transition-colors cursor-pointer font-semibold"
-              >
-                <Printer className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                <span>Print Memo Invoice</span>
-              </button>
+                {/* Option 2: Print Memo */}
+                <button
+                  type="button"
+                  onClick={handlePrintMemo}
+                  className="w-full px-3 py-2 text-left text-navy-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-navy-800 flex items-center gap-2 transition-colors cursor-pointer font-semibold"
+                >
+                  <Printer className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span>Print Memo Invoice</span>
+                </button>
 
-              <div className="border-t border-slate-100 dark:border-white/10 my-1" />
-
-              {/* Stage-Scoped Pipeline Transitions */}
-              {order.stage === 'PICK' && (
-                <>
+                {/* Staff Assignment / Claim */}
+                {portalMode === 'admin' && onAssignStaffModal && (
                   <button
                     type="button"
                     onClick={() => {
                       setIsMenuOpen(false);
-                      onMarkPicked(order);
+                      onAssignStaffModal(order);
+                    }}
+                    className="w-full px-3 py-2 text-left text-navy-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-navy-800 flex items-center gap-2 transition-colors cursor-pointer font-semibold"
+                  >
+                    <UserCog className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" />
+                    <span>
+                      {order.assignedStaffName ? 'Reassign Staff...' : 'Assign to Staff...'}
+                    </span>
+                  </button>
+                )}
+
+                {portalMode === 'worker' && onClaimOrder && !isAssignedToMe && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMenuOpen(false);
+                      onClaimOrder(order);
+                    }}
+                    className="w-full px-3 py-2 text-left text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 flex items-center gap-2 transition-colors cursor-pointer font-semibold"
+                  >
+                    <UserCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>Claim Order to Me</span>
+                  </button>
+                )}
+
+                <div className="border-t border-slate-100 dark:border-white/10 my-1" />
+
+                {/* Stage-Scoped Pipeline Transitions */}
+                {order.stage === 'PICK' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMenuOpen(false);
+                        onMarkPicked(order);
+                      }}
+                      className="w-full px-3 py-2 text-left text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 font-semibold flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <PackageCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                      <span>Mark Picked → Move to Pack</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMenuOpen(false);
+                        onMarkWaiting(order);
+                      }}
+                      className="w-full px-3 py-2 text-left text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 font-semibold flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                      <span>Put on Hold</span>
+                    </button>
+                  </>
+                )}
+
+                {order.stage === 'WAITING' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMenuOpen(false);
+                      onResumePick(order);
                     }}
                     className="w-full px-3 py-2 text-left text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 font-semibold flex items-center gap-2 transition-colors cursor-pointer"
                   >
-                    <PackageCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                    <span>Mark Picked → Move to Pack</span>
+                    <CheckCircle2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <span>Resume to Pick List</span>
                   </button>
+                )}
+
+                {order.stage === 'PACK' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMenuOpen(false);
+                        onPrintAndPack(order);
+                      }}
+                      className="w-full px-3 py-2 text-left text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 font-semibold flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Truck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span>Print 4x6&quot; &amp; Move to Dispatch</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMenuOpen(false);
+                        onMarkWaiting(order);
+                      }}
+                      className="w-full px-3 py-2 text-left text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 font-semibold flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                      <span>Put on Hold</span>
+                    </button>
+                  </>
+                )}
+
+                {order.stage === 'DISPATCH' && !order.isCourierBooked && (
                   <button
                     type="button"
                     onClick={() => {
                       setIsMenuOpen(false);
-                      onMarkWaiting(order);
+                      onBookCourier(order);
                     }}
                     className="w-full px-3 py-2 text-left text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 font-semibold flex items-center gap-2 transition-colors cursor-pointer"
                   >
-                    <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                    <span>Put on Hold</span>
+                    <Truck className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                    <span>Book Courier</span>
                   </button>
-                </>
-              )}
+                )}
 
-              {order.stage === 'WAITING' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMenuOpen(false);
-                    onResumePick(order);
-                  }}
-                  className="w-full px-3 py-2 text-left text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 font-semibold flex items-center gap-2 transition-colors cursor-pointer"
-                >
-                  <CheckCircle2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                  <span>Resume to Pick List</span>
-                </button>
-              )}
-
-              {order.stage === 'PACK' && (
-                <>
+                {order.stage === 'DISPATCH' && order.isCourierBooked && (
                   <button
                     type="button"
                     onClick={() => {
                       setIsMenuOpen(false);
-                      onPrintAndPack(order);
+                      onConfirmHandover(order);
                     }}
                     className="w-full px-3 py-2 text-left text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 font-semibold flex items-center gap-2 transition-colors cursor-pointer"
                   >
-                    <Truck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span>Print 4x6&quot; &amp; Move to Dispatch</span>
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>Confirm Handover</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsMenuOpen(false);
-                      onMarkWaiting(order);
-                    }}
-                    className="w-full px-3 py-2 text-left text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 font-semibold flex items-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                    <span>Put on Hold</span>
-                  </button>
-                </>
-              )}
+                )}
 
-              {order.stage === 'DISPATCH' && !order.isCourierBooked && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMenuOpen(false);
-                    onBookCourier(order);
-                  }}
-                  className="w-full px-3 py-2 text-left text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 font-semibold flex items-center gap-2 transition-colors cursor-pointer"
-                >
-                  <Truck className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                  <span>Book Courier</span>
-                </button>
-              )}
-
-              {order.stage === 'DISPATCH' && order.isCourierBooked && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMenuOpen(false);
-                    onConfirmHandover(order);
-                  }}
-                  className="w-full px-3 py-2 text-left text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 font-semibold flex items-center gap-2 transition-colors cursor-pointer"
-                >
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span>Confirm Handover</span>
-                </button>
-              )}
-
-              {/* Cancel Order (Warehouse Exception) */}
-              {order.stage !== 'CANCELLED' && order.stage !== 'HANDED_OVER' && (
-                <div className="border-t border-slate-100 dark:border-white/10 my-1 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsMenuOpen(false);
-                      onCancelOrder(order);
-                    }}
-                    className="w-full px-3 py-2 text-left text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2 transition-colors cursor-pointer font-semibold"
-                  >
-                    <XCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-                    <span>Cancel Order</span>
-                  </button>
-                </div>
-              )}
+                {/* Cancel Order */}
+                {order.stage !== 'CANCELLED' && order.stage !== 'HANDED_OVER' && (
+                  <div className="border-t border-slate-100 dark:border-white/10 my-1 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMenuOpen(false);
+                        onCancelOrder(order);
+                      }}
+                      className="w-full px-3 py-2 text-left text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2 transition-colors cursor-pointer font-semibold"
+                    >
+                      <XCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                      <span>Cancel Order</span>
+                    </button>
+                  </div>
+                )}
               </div>,
               document.body
             )}
