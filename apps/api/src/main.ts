@@ -85,6 +85,10 @@ async function bootstrap() {
       'X-Merchant-Code',
       'X-Fulfillio-Signature',
       'Idempotency-Key',
+      'X-Staff-Id',
+      'X-Staff-Code',
+      'X-Staff-Name',
+      'X-Actor-Role',
     ],
   });
 
