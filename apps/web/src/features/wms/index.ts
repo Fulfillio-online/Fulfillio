@@ -12,4 +12,5 @@ export * from './components/WmsMobileBottomNav';
 export * from './components/ThermalMemoModal';
 export * from './components/StationSwitchModal';
 export * from './components/BarcodeScannerBar';
+export * from './components/BinFilterDropdown';
 export * from './api';

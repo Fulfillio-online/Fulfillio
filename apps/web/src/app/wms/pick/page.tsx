@@ -6,11 +6,9 @@ import {
   PackageCheck,
   CheckCircle2,
   Check,
-  Filter,
   ArrowRight,
-  MapPin,
 } from 'lucide-react';
-import { useWms, BarcodeScannerBar } from '@/features/wms';
+import { useWms, BarcodeScannerBar, BinFilterDropdown } from '@/features/wms';
 
 export default function WmsPickPage() {
   const { orders, activeWorker, markPicked, markBatchPicked, playAudio, showToast } = useWms();
@@ -76,96 +74,67 @@ export default function WmsPickPage() {
     markBatchPicked(filteredList.map((o) => o.id));
   };
 
+  const binCounts = useMemo(
+    () =>
+      availableBins.map((bin) => ({
+        bin,
+        count: pickList.filter((i) => String(i.bin || '').trim().toUpperCase() === bin).length,
+      })),
+    [availableBins, pickList]
+  );
+
+  const myAssignedCount = useMemo(
+    () =>
+      myAssignedBins.length === 0
+        ? pickList.length
+        : pickList.filter((i) =>
+            myAssignedBins.includes(String(i.bin || '').trim().toUpperCase())
+          ).length,
+    [pickList, myAssignedBins]
+  );
+
   return (
-    <div className="space-y-4 sm:space-y-5">
-      {/* Step Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono text-[10px] font-bold border border-amber-500/30">
-              STEP 1 OF 4 · PICK
-            </span>
-            <span className="text-xs text-slate-500 dark:text-slate-400 font-mono font-semibold">
-              {pickList.length} waiting
-            </span>
-          </div>
-          <h1 className="text-lg sm:text-xl font-black text-navy-900 dark:text-white tracking-tight mt-1 flex items-center gap-2">
-            <PackageCheck className="h-5 w-5 text-orange-600 dark:text-orange-400 shrink-0" />
-            <span>Bin-Guided Order Picking</span>
+    <div className="space-y-3.5">
+      {/* Compact Header Bar */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <PackageCheck className="h-5 w-5 text-orange-600 dark:text-orange-400 shrink-0" />
+          <h1 className="text-base sm:text-lg font-black text-navy-900 dark:text-white tracking-tight truncate">
+            Pick
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Walk to shelf bins, verify SKU labels, and collect items for packing.
-          </p>
+          <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25 shrink-0">
+            {pickList.length}
+          </span>
         </div>
 
-        {pickList.length > 0 && (
+        {filteredList.length > 0 && (
           <button
             type="button"
             onClick={handlePickAllVisible}
-            className="h-10 px-4 rounded-xl bg-navy-900 dark:bg-orange-600 hover:bg-orange-600 dark:hover:bg-orange-500 text-white text-xs font-bold transition-all flex items-center justify-center gap-2 shadow-sm active:scale-95 cursor-pointer"
+            className="h-9 px-3.5 rounded-xl bg-navy-900 dark:bg-orange-600 hover:bg-orange-600 dark:hover:bg-orange-500 text-white text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-sm active:scale-95 cursor-pointer shrink-0"
           >
-            <CheckCircle2 className="h-4 w-4" />
-            <span>Mark All Picked ({filteredList.length})</span>
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            <span>Mark All ({filteredList.length})</span>
           </button>
         )}
       </div>
 
-      {/* Barcode Scanner Bar */}
-      <BarcodeScannerBar
-        placeholder="Scan SKU barcode or Order ID..."
-        onScan={handleScan}
-      />
-
-      {/* Bin Filters (My Assigned Bins + Individual Shelf Bins) */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 text-xs">
-        <span className="text-slate-500 dark:text-slate-400 flex items-center gap-1 shrink-0 font-semibold">
-          <Filter className="h-3.5 w-3.5" />
-          <span>Bin:</span>
-        </span>
-        {myAssignedBins.length > 0 && (
-          <button
-            type="button"
-            onClick={() => setBinFilter('MY_BINS')}
-            className={`px-3.5 py-1.5 rounded-xl font-bold transition-all shrink-0 cursor-pointer border flex items-center gap-1.5 ${
-              binFilter === 'MY_BINS'
-                ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
-                : 'bg-orange-500/10 text-orange-700 dark:text-orange-300 border-orange-500/30 hover:border-orange-500'
-            }`}
-          >
-            <MapPin className="h-3.5 w-3.5" />
-            <span>My Assigned Bins ({myAssignedBins.join(', ')})</span>
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => setBinFilter('ALL')}
-          className={`px-3.5 py-1.5 rounded-xl font-mono font-bold transition-all shrink-0 cursor-pointer border ${
-            binFilter === 'ALL'
-              ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
-              : 'bg-white dark:bg-navy-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-orange-500/40'
-          }`}
-        >
-          All Bins ({pickList.length})
-        </button>
-        {availableBins.map((bin) => {
-          const count = pickList.filter(
-            (i) => String(i.bin || '').trim().toUpperCase() === bin
-          ).length;
-          return (
-            <button
-              key={bin}
-              type="button"
-              onClick={() => setBinFilter(bin)}
-              className={`px-3.5 py-1.5 rounded-xl font-mono font-bold transition-all shrink-0 cursor-pointer border ${
-                binFilter === bin
-                  ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
-                  : 'bg-white dark:bg-navy-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-orange-500/40'
-              }`}
-            >
-              {bin} ({count})
-            </button>
-          );
-        })}
+      {/* Scanner & Bin Filter Dropdown */}
+      <div className="flex flex-col sm:flex-row gap-2.5">
+        <div className="flex-1 min-w-0">
+          <BarcodeScannerBar
+            placeholder="Scan SKU or Order ID..."
+            onScan={handleScan}
+          />
+        </div>
+        <BinFilterDropdown
+          value={binFilter}
+          onChange={setBinFilter}
+          totalCount={pickList.length}
+          myAssignedBins={myAssignedBins}
+          myAssignedCount={myAssignedCount}
+          bins={binCounts}
+        />
       </div>
 
       {/* Pick List Display */}

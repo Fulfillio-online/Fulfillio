@@ -8,10 +8,8 @@ import {
   ArrowRight,
   Eye,
   Box,
-  Filter,
-  MapPin,
 } from 'lucide-react';
-import { useWms, BarcodeScannerBar, WmsOrder } from '@/features/wms';
+import { useWms, BarcodeScannerBar, BinFilterDropdown, WmsOrder } from '@/features/wms';
 
 const PACKAGING_OPTIONS = [
   { id: 'POLY_SMALL', name: 'Polybag Small', cost: '৳ 5' },
@@ -86,98 +84,69 @@ export default function WmsPackPage() {
     setActivePrintOrder(order);
   };
 
+  const binCounts = useMemo(
+    () =>
+      availableBins.map((bin) => ({
+        bin,
+        count: packList.filter((i) => String(i.bin || '').trim().toUpperCase() === bin).length,
+      })),
+    [availableBins, packList]
+  );
+
+  const myAssignedCount = useMemo(
+    () =>
+      myAssignedBins.length === 0
+        ? packList.length
+        : packList.filter((i) =>
+            myAssignedBins.includes(String(i.bin || '').trim().toUpperCase())
+          ).length,
+    [packList, myAssignedBins]
+  );
+
   return (
-    <div className="space-y-4 sm:space-y-5">
-      {/* Step Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-600/15 text-indigo-700 dark:text-indigo-300 font-mono text-[10px] font-bold border border-indigo-200 dark:border-indigo-500/30">
-              STEP 2 OF 4 · PACK
-            </span>
-            <span className="text-xs text-slate-500 dark:text-slate-400 font-mono font-semibold">
-              {packList.length} awaiting pack
-            </span>
-          </div>
-          <h1 className="text-lg sm:text-xl font-black text-navy-900 dark:text-white tracking-tight mt-1 flex items-center gap-2">
-            <Printer className="h-5 w-5 text-orange-600 dark:text-orange-400 shrink-0" />
-            <span>Packing Desk &amp; 4x6&quot; Thermal Memo</span>
+    <div className="space-y-3.5">
+      {/* Compact Header Bar */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <Printer className="h-5 w-5 text-orange-600 dark:text-orange-400 shrink-0" />
+          <h1 className="text-base sm:text-lg font-black text-navy-900 dark:text-white tracking-tight truncate">
+            Pack
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Verify picked items, select packaging, and print reseller branded 4x6&quot; thermal slips.
-          </p>
+          <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-lg bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25 shrink-0">
+            {packList.length}
+          </span>
         </div>
 
         {packList.length === 0 && (
           <Link
             href="/wms/book"
-            className="h-10 px-4 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95"
+            className="h-9 px-3.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-95 shrink-0"
           >
-            <span>Go to Courier Booking</span>
+            <span>Courier Book</span>
             <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         )}
       </div>
 
-      {/* Barcode Scanner Bar */}
-      <BarcodeScannerBar
-        placeholder="Scan picked SKU or Order ID to pack & print 4x6 Memo..."
-        onScan={handleScan}
-      />
-
-      {/* Bin Filter Bar (Anyone can pack any bin, or filter by assigned/specific bin) */}
-      {packList.length > 0 && (
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 text-xs">
-          <span className="text-slate-500 dark:text-slate-400 flex items-center gap-1 shrink-0 font-semibold">
-            <Filter className="h-3.5 w-3.5" />
-            <span>Filter by Bin:</span>
-          </span>
-          {myAssignedBins.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setBinFilter('MY_BINS')}
-              className={`px-3.5 py-1.5 rounded-xl font-bold transition-all shrink-0 cursor-pointer border flex items-center gap-1.5 ${
-                binFilter === 'MY_BINS'
-                  ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
-                  : 'bg-orange-500/10 text-orange-700 dark:text-orange-300 border-orange-500/30 hover:border-orange-500'
-              }`}
-            >
-              <MapPin className="h-3.5 w-3.5" />
-              <span>My Assigned Bins ({myAssignedBins.join(', ')})</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setBinFilter('ALL')}
-            className={`px-3.5 py-1.5 rounded-xl font-mono font-bold transition-all shrink-0 cursor-pointer border ${
-              binFilter === 'ALL'
-                ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
-                : 'bg-white dark:bg-navy-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-orange-500/40'
-            }`}
-          >
-            All Bins ({packList.length})
-          </button>
-          {availableBins.map((bin) => {
-            const count = packList.filter(
-              (i) => String(i.bin || '').trim().toUpperCase() === bin
-            ).length;
-            return (
-              <button
-                key={bin}
-                type="button"
-                onClick={() => setBinFilter(bin)}
-                className={`px-3.5 py-1.5 rounded-xl font-mono font-bold transition-all shrink-0 cursor-pointer border ${
-                  binFilter === bin
-                    ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
-                    : 'bg-white dark:bg-navy-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-orange-500/40'
-                }`}
-              >
-                {bin} ({count})
-              </button>
-            );
-          })}
+      {/* Scanner & Bin Filter Dropdown */}
+      <div className="flex flex-col sm:flex-row gap-2.5">
+        <div className="flex-1 min-w-0">
+          <BarcodeScannerBar
+            placeholder="Scan SKU or Order ID to pack..."
+            onScan={handleScan}
+          />
         </div>
-      )}
+        {packList.length > 0 && (
+          <BinFilterDropdown
+            value={binFilter}
+            onChange={setBinFilter}
+            totalCount={packList.length}
+            myAssignedBins={myAssignedBins}
+            myAssignedCount={myAssignedCount}
+            bins={binCounts}
+          />
+        )}
+      </div>
 
       {/* Packing Queue */}
       {filteredPackList.length === 0 ? (
