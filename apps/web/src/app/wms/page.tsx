@@ -75,15 +75,24 @@ export default function StaffPortalDashboardPage() {
     const pack = active.filter((o) => o.stage === 'PACK').length;
     const dispatch = active.filter((o) => o.stage === 'DISPATCH').length;
 
-    const myAssigned = activeWorker
-      ? active.filter(
-          (o) =>
-            o.assignedStaffId === activeWorker.id ||
-            o.assignedStaffCode === activeWorker.staffCode ||
-            o.assignedStaffName === activeWorker.name
-        ).length
-      : 0;
-    const unassigned = active.filter((o) => !o.assignedStaffId && !o.assignedStaffName).length;
+    const workerBinSet = new Set(
+      (activeWorker?.assignedBins || [])
+        .map((b) => String(b || '').trim().toUpperCase())
+        .filter(Boolean)
+    );
+    const myBinsOrders =
+      workerBinSet.size > 0
+        ? active.filter((o) => {
+            const primaryBin = String(o.bin || '').trim().toUpperCase();
+            if (primaryBin && workerBinSet.has(primaryBin)) return true;
+            return Boolean(
+              o.items?.some((it) => {
+                const itemBin = String(it.bin || '').trim().toUpperCase();
+                return Boolean(itemBin && workerBinSet.has(itemBin));
+              })
+            );
+          }).length
+        : 0;
     const handledByMe = activeWorker
       ? pipelineOrders.filter(
           (o) =>
@@ -103,8 +112,7 @@ export default function StaffPortalDashboardPage() {
       hold,
       pack,
       dispatch,
-      myAssigned,
-      unassigned,
+      myBinsOrders,
       handledByMe,
     };
   }, [pipelineOrders, activeWorker]);
@@ -236,36 +244,36 @@ export default function StaffPortalDashboardPage() {
       {/* 2. Compact 3-Column Mobile Workload Strip (Always 3 cols even on phones) */}
       <section className="grid grid-cols-3 gap-2.5 sm:gap-4">
         <Link
-          href="/wms/pick?scope=my"
+          href={assignedBins.length > 0 ? '/wms/pick?scope=my_bins' : '/wms/pick'}
           className="p-3 sm:p-4 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200/90 dark:border-white/10 hover:border-orange-500/50 transition-all shadow-xs active:scale-[0.98] flex flex-col sm:flex-row sm:items-center justify-between gap-2"
         >
           <div className="min-w-0">
             <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block truncate">
-              My Assigned
+              My Bins
             </span>
             <div className="text-xl sm:text-2xl font-black text-orange-600 dark:text-orange-400 mt-0.5 tabular-nums">
-              {metrics.myAssigned}
+              {metrics.myBinsOrders}
             </div>
           </div>
           <div className="h-8 w-8 sm:h-10 sm:w-10 rounded-xl bg-orange-500/10 text-orange-600 dark:text-orange-400 flex items-center justify-center shrink-0">
-            <UserCheck className="h-4 w-4 sm:h-5 sm:w-5" />
+            <MapPin className="h-4 w-4 sm:h-5 sm:w-5" />
           </div>
         </Link>
 
         <Link
-          href="/wms/pick?scope=unassigned"
+          href="/wms/pick"
           className="p-3 sm:p-4 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200/90 dark:border-white/10 hover:border-amber-500/50 transition-all shadow-xs active:scale-[0.98] flex flex-col sm:flex-row sm:items-center justify-between gap-2"
         >
           <div className="min-w-0">
             <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block truncate">
-              Unassigned
+              All Active
             </span>
             <div className="text-xl sm:text-2xl font-black text-amber-600 dark:text-amber-400 mt-0.5 tabular-nums">
-              {metrics.unassigned}
+              {metrics.totalActive}
             </div>
           </div>
           <div className="h-8 w-8 sm:h-10 sm:w-10 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-            <Inbox className="h-4 w-4 sm:h-5 sm:w-5" />
+            <Layers className="h-4 w-4 sm:h-5 sm:w-5" />
           </div>
         </Link>
 

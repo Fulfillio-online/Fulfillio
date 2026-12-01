@@ -1239,50 +1239,6 @@ export function OrdersPipelineManager({
 
           <button
             type="button"
-            onClick={() => setWorkerScope('MY_ASSIGNED')}
-            className={`px-3 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 border ${
-              workerScope === 'MY_ASSIGNED'
-                ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
-                : 'bg-white dark:bg-navy-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-orange-500/40'
-            }`}
-          >
-            <UserCheck className="w-3 h-3 shrink-0" />
-            <span>Mine</span>
-            <span
-              className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${
-                workerScope === 'MY_ASSIGNED'
-                  ? 'bg-black/20 text-white'
-                  : 'bg-slate-100 dark:bg-navy-800 text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              {workerScopeCounts.myAssigned}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setWorkerScope('UNASSIGNED')}
-            className={`px-3 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 border ${
-              workerScope === 'UNASSIGNED'
-                ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
-                : 'bg-white dark:bg-navy-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-orange-500/40'
-            }`}
-          >
-            <Inbox className="w-3 h-3 shrink-0" />
-            <span>Unassigned</span>
-            <span
-              className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${
-                workerScope === 'UNASSIGNED'
-                  ? 'bg-black/20 text-white'
-                  : 'bg-slate-100 dark:bg-navy-800 text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              {workerScopeCounts.unassigned}
-            </span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => setWorkerScope('HANDLED_BY_ME')}
             className={`px-3 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 border ${
               workerScope === 'HANDLED_BY_ME'

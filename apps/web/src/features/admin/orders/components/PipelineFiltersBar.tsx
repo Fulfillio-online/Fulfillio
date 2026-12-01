@@ -122,29 +122,16 @@ export function PipelineFiltersBar({
   );
 
   const stageBulkOptions = useMemo(() => {
-    const staffBulkItems =
-      portalMode === 'worker'
-        ? [
-            { value: 'CLAIM_TO_ME', label: 'Claim / Assign to Me' },
-            { value: 'UNASSIGN_STAFF', label: 'Release Assignment' },
-          ]
-        : [
-            { value: 'ASSIGN_STAFF', label: 'Assign to Staff...' },
-            { value: 'UNASSIGN_STAFF', label: 'Unassign Staff' },
-          ];
-
     if (activeTab === 'pick') {
       if (pickSubFilter === 'WAITING') {
         return [
           { value: 'RESUME_PICK', label: 'Resume to Pick List' },
-          ...staffBulkItems,
           { value: 'CANCEL', label: 'Cancel Orders' },
         ];
       }
       return [
         { value: 'MARK_PICKED', label: 'Mark Picked → Move to Pack' },
         { value: 'MARK_WAITING', label: 'Put on Hold / Not in Bin' },
-        ...staffBulkItems,
         { value: 'PRINT_PICK_SHEET', label: 'Print Pick Sheet' },
         { value: 'CANCEL', label: 'Cancel Orders' },
       ];
@@ -154,7 +141,6 @@ export function PipelineFiltersBar({
       return [
         { value: 'PRINT_AND_PACK', label: 'Print 4x6" & Move to Dispatch' },
         { value: 'PRINT_MEMOS', label: 'Print 4x6" Memos Only' },
-        ...staffBulkItems,
         { value: 'MARK_WAITING', label: 'Put on Hold' },
         { value: 'CANCEL', label: 'Cancel Orders' },
       ];
@@ -164,10 +150,9 @@ export function PipelineFiltersBar({
       { value: 'BOOK_COURIER', label: 'Book Courier API' },
       { value: 'PRINT_MANIFEST', label: 'Print Handover Sheet' },
       { value: 'CONFIRM_HANDOVER', label: 'Confirm Handover to Driver' },
-      ...staffBulkItems,
       { value: 'CANCEL', label: 'Cancel Orders' },
     ];
-  }, [activeTab, pickSubFilter, portalMode]);
+  }, [activeTab, pickSubFilter]);
 
   const handleApplyBulkAction = () => {
     if (!bulkAction || selectedOrders.length === 0) return;
@@ -530,23 +515,6 @@ export function PipelineFiltersBar({
             {binOptions.map((bin) => (
               <option key={bin} value={bin}>
                 Bin: {bin}
-              </option>
-            ))}
-          </select>
-        )}
-
-        {portalMode === 'admin' && onStaffFilterChange && (
-          <select
-            value={staffFilter}
-            onChange={(e) => onStaffFilterChange(e.target.value)}
-            aria-label="Filter by Assigned Staff"
-            className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-800 dark:text-slate-100 focus:outline-none focus:border-orange-500 cursor-pointer shadow-2xs"
-          >
-            <option value="ALL">All Staff</option>
-            <option value="UNASSIGNED">Unassigned Only</option>
-            {staffOptions.map((stf) => (
-              <option key={stf.id} value={stf.id}>
-                {stf.staffCode} — {stf.name}
               </option>
             ))}
           </select>

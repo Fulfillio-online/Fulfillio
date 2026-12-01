@@ -53,14 +53,13 @@ export function StaffDetailModal({
 }: StaffDetailModalProps) {
   const [detail, setDetail] = useState<StaffProfileDetailResponse | null>(null);
   const [loading, setLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<'assigned' | 'handled' | 'activity'>('assigned');
-  const [unassigningId, setUnassigningId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'bins' | 'handled' | 'activity'>('bins');
 
   useEffect(() => {
     if (!isOpen || !staff) return;
     let cancelled = false;
     setLoading(true);
-    setActiveTab('assigned');
+    setActiveTab('bins');
 
     const load = async () => {
       try {
@@ -163,49 +162,8 @@ export function StaffDetailModal({
   if (!staff) return null;
 
   const profile = detail?.profile || staff;
-  const assignedOrders = detail?.assignedOrders || [];
   const handledOrders = detail?.handledOrders || [];
   const activities = detail?.activities || [];
-
-  const handleUnassign = async (orderId: string) => {
-    setUnassigningId(orderId);
-    try {
-      await staffApi.assignOrderStaff(orderId, null, 'Unassigned from Staff Profile view');
-    } catch {
-      // also sync local cache
-    }
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY_ORDERS);
-      if (raw) {
-        const list: WarehousePipelineOrder[] = JSON.parse(raw);
-        const updated = list.map((o) =>
-          o.id === orderId || o.dbId === orderId
-            ? {
-                ...o,
-                assignedStaffId: null,
-                assignedStaffCode: null,
-                assignedStaffName: null,
-                assignedAt: null,
-              }
-            : o
-        );
-        localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(updated));
-        window.dispatchEvent(new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'StaffDetailModal' } }));
-      }
-    } catch {}
-    setDetail((prev) =>
-      prev
-        ? {
-            ...prev,
-            assignedOrders: prev.assignedOrders.filter(
-              (o) => o.id !== orderId && o.externalOrderId !== orderId
-            ),
-          }
-        : prev
-    );
-    setUnassigningId(null);
-    onOrderUnassigned?.();
-  };
 
   return (
     <Modal
@@ -302,11 +260,11 @@ export function StaffDetailModal({
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           <div className="p-3 rounded-xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10">
             <div className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold flex items-center gap-1.5">
-              <Box className="w-3.5 h-3.5 text-orange-500" />
-              <span>Assigned Active</span>
+              <MapPin className="w-3.5 h-3.5 text-orange-500" />
+              <span>Assigned Bins</span>
             </div>
             <div className="text-xl font-black text-navy-900 dark:text-white mt-1 tabular-nums">
-              {profile.stats?.assignedActive ?? assignedOrders.length}
+              {profile.assignedBins?.length ?? 0}
             </div>
           </div>
           <div className="p-3 rounded-xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10">
@@ -342,14 +300,14 @@ export function StaffDetailModal({
         <div className="flex items-center gap-2 border-b border-slate-200 dark:border-white/10 pb-2">
           <button
             type="button"
-            onClick={() => setActiveTab('assigned')}
+            onClick={() => setActiveTab('bins')}
             className={`px-3 py-1.5 rounded-xl font-bold transition-colors cursor-pointer ${
-              activeTab === 'assigned'
+              activeTab === 'bins'
                 ? 'bg-orange-600 text-white'
                 : 'bg-slate-100 dark:bg-navy-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-navy-700'
             }`}
           >
-            Assigned Orders ({assignedOrders.length})
+            Assigned Bins ({profile.assignedBins?.length ?? 0})
           </button>
           <button
             type="button"
@@ -379,51 +337,27 @@ export function StaffDetailModal({
         <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
           {loading ? (
             <div className="p-8 text-center text-slate-400 animate-pulse">
-              Loading staff order records...
+              Loading staff records...
             </div>
-          ) : activeTab === 'assigned' ? (
-            assignedOrders.length === 0 ? (
+          ) : activeTab === 'bins' ? (
+            !profile.assignedBins || profile.assignedBins.length === 0 ? (
               <div className="p-8 text-center rounded-xl border border-dashed border-slate-200 dark:border-white/10 text-slate-500 dark:text-slate-400">
-                No orders are currently assigned to {profile.name}. Assign orders from the Order Pipeline.
+                No bins are currently assigned to {profile.name}. Click &ldquo;Edit Profile&rdquo; to assign warehouse bins.
               </div>
             ) : (
-              assignedOrders.map((ord) => {
-                const displayId = ord.externalOrderId || ord.id;
-                return (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {profile.assignedBins.map((bin) => (
                   <div
-                    key={ord.id}
-                    className="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/60 border border-slate-200 dark:border-white/10 flex items-center justify-between gap-3"
+                    key={bin}
+                    className="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/60 border border-slate-200 dark:border-white/10 flex items-center gap-2"
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <Link
-                          href={`/admin/orders/${encodeURIComponent(displayId)}`}
-                          className="font-mono font-black text-navy-900 dark:text-white hover:text-orange-600 dark:hover:text-orange-400 flex items-center gap-1"
-                        >
-                          <span>{displayId}</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </Link>
-                        <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                          {ord.status}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                        {ord.customerName} · {ord.merchant?.businessName || ord.merchant?.merchantCode || 'Merchant'} · ৳{' '}
-                        {Number(ord.codAmount || 0).toLocaleString()}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={unassigningId === displayId}
-                      onClick={() => handleUnassign(displayId)}
-                      className="px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-500/30 font-semibold flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50"
-                    >
-                      <UserMinus className="w-3.5 h-3.5" />
-                      <span>Unassign</span>
-                    </button>
+                    <MapPin className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+                    <span className="font-mono font-bold text-navy-900 dark:text-white truncate">
+                      {bin}
+                    </span>
                   </div>
-                );
-              })
+                ))}
+              </div>
             )
           ) : activeTab === 'handled' ? (
             handledOrders.length === 0 ? (

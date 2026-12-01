@@ -163,7 +163,7 @@ export function OrdersTableCard({
               <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Order ID &amp; Merchant</th>
               <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Memo / Invoice</th>
               <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Customer</th>
-              <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Staff Assigned</th>
+              <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Bin &amp; Staff</th>
               <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Courier</th>
               <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Total Amount</th>
               <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Stage</th>

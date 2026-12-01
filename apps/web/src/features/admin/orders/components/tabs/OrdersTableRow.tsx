@@ -247,53 +247,20 @@ export function OrdersTableRow({
         </div>
       </td>
 
-      {/* 5. Staff Assigned & Handled */}
+      {/* 5. Bin Location & Staff Handled */}
       <td className="py-3 px-2 sm:px-3 align-top">
         <div className="space-y-1 max-w-[165px]">
-          {portalMode === 'admin' && onInlineStaffAssign ? (
-            <select
-              value={order.assignedStaffId || ''}
-              onChange={(e) => onInlineStaffAssign(order.id, e.target.value || null)}
-              disabled={order.stage === 'CANCELLED'}
-              aria-label={`Assign staff to ${order.id}`}
-              className="w-full max-w-[155px] text-[11px] font-bold px-2 py-1 rounded-lg bg-slate-100 dark:bg-navy-950 text-navy-900 dark:text-slate-100 border border-slate-200 dark:border-white/15 hover:border-orange-500/60 focus:outline-none focus:border-orange-500 cursor-pointer shadow-2xs truncate"
-            >
-              <option value="">Unassigned</option>
-              {activeStaffOptions.map((stf) => (
-                <option key={stf.id} value={stf.id}>
-                  {stf.staffCode} · {stf.name}
-                </option>
-              ))}
-              {order.assignedStaffId &&
-                !activeStaffOptions.some((s) => s.id === order.assignedStaffId) && (
-                  <option value={order.assignedStaffId}>
-                    {order.assignedStaffCode ? `${order.assignedStaffCode} · ` : ''}
-                    {order.assignedStaffName || 'Assigned Staff'}
-                  </option>
-                )}
-            </select>
-          ) : (
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {order.assignedStaffName ? (
-                <span
-                  className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border select-none ${
-                    isAssignedToMe
-                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
-                      : 'bg-slate-100 dark:bg-navy-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-white/10'
-                  }`}
-                >
-                  <UserCheck className="w-3 h-3 shrink-0" />
-                  <span className="truncate max-w-[115px]">
-                    {isAssignedToMe ? 'Assigned to You' : order.assignedStaffName}
-                  </span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25 select-none">
-                  Unassigned
-                </span>
-              )}
-            </div>
-          )}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {order.bin ? (
+              <span className="inline-flex items-center font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25 select-none">
+                {order.bin}
+              </span>
+            ) : (
+              <span className="inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-navy-800 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-white/10 select-none">
+                No Bin
+              </span>
+            )}
+          </div>
 
           {(order.pickedByStaffName || order.packedByStaffName || order.dispatchedByStaffName) ? (
             <div className="space-y-0.5 text-[10px] leading-tight">
@@ -447,37 +414,6 @@ export function OrdersTableRow({
                   <Printer className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
                   <span>Print Memo Invoice</span>
                 </button>
-
-                {/* Staff Assignment / Claim */}
-                {portalMode === 'admin' && onAssignStaffModal && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsMenuOpen(false);
-                      onAssignStaffModal(order);
-                    }}
-                    className="w-full px-3 py-2 text-left text-navy-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-navy-800 flex items-center gap-2 transition-colors cursor-pointer font-semibold"
-                  >
-                    <UserCog className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" />
-                    <span>
-                      {order.assignedStaffName ? 'Reassign Staff...' : 'Assign to Staff...'}
-                    </span>
-                  </button>
-                )}
-
-                {portalMode === 'worker' && onClaimOrder && !isAssignedToMe && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsMenuOpen(false);
-                      onClaimOrder(order);
-                    }}
-                    className="w-full px-3 py-2 text-left text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 flex items-center gap-2 transition-colors cursor-pointer font-semibold"
-                  >
-                    <UserCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span>Claim Order to Me</span>
-                  </button>
-                )}
 
                 <div className="border-t border-slate-100 dark:border-white/10 my-1" />
 
