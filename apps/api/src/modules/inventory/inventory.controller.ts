@@ -187,6 +187,33 @@ export class InventoryController {
   }
 
   /**
+   * Shift / Transfer a product (and all its variants & stock) to a new warehouse bin (Staff / Admin only)
+   */
+  @Patch('products/:id/bin')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
+  async transferProductBin(
+    @Param('id') id: string,
+    @Request() req: any,
+    @Body() body: { binCode: string },
+  ) {
+    const actorId = req.user?.sub || req.user?.id || undefined;
+    return this.inventoryService.transferProductBin(id, body.binCode, actorId);
+  }
+
+  @Post('products/:id/bin')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
+  async postTransferProductBin(
+    @Param('id') id: string,
+    @Request() req: any,
+    @Body() body: { binCode: string },
+  ) {
+    const actorId = req.user?.sub || req.user?.id || undefined;
+    return this.inventoryService.transferProductBin(id, body.binCode, actorId);
+  }
+
+  /**
    * Step 2: Accept physical stock into warehouse bin (Staff / Admin only)
    */
   @Post('products/:id/accept-stock')

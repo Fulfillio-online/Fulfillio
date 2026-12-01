@@ -1195,12 +1195,17 @@ export const merchantApi = {
     }
   },
 
-  async createOrder(order: MerchantOrderItem): Promise<{ ok: boolean; data?: any; error?: string }> {
+  async createOrder(
+    order: MerchantOrderItem & { idempotencyKey?: string }
+  ): Promise<{ ok: boolean; data?: any; error?: string }> {
     const session = typeof window !== 'undefined' ? getActiveMerchantSession() : null;
     const code = session?.merchantCode || 'MC-101';
+    const idempotencyKey =
+      order.idempotencyKey || `${code}:${order.orderNumber || order.id}`;
 
     const payload = {
       merchantCode: code,
+      idempotencyKey,
       externalOrderId: order.orderNumber || order.id,
       customerName: order.customer,
       customerPhone: order.phone,
@@ -1246,15 +1251,20 @@ export const merchantApi = {
     };
 
     try {
-      const res = await fetch(`${API_BASE}/orders`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-merchant-code': code,
-          ...getAuthHeader(),
+      const res = await fetchWithTimeout(
+        `${API_BASE}/orders`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-merchant-code': code,
+            'Idempotency-Key': idempotencyKey,
+            ...getAuthHeader(),
+          },
+          body: JSON.stringify(payload),
         },
-        body: JSON.stringify(payload),
-      });
+        15000
+      );
 
       if (!res.ok) {
         let errMessage = `HTTP ${res.status}`;

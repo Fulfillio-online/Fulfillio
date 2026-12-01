@@ -35,6 +35,7 @@ import {
   UserCheck,
   UserCog,
   Activity,
+  XCircle,
 } from 'lucide-react';
 import { shippingApi } from '@/lib/api/shippingApi';
 import { staffApi, getCachedStaffDirectory } from '@/lib/api/staffApi';
@@ -42,10 +43,13 @@ import type { StaffProfileDto } from '@fulfillio/contracts';
 import {
   CourierPartner,
   OrderStage,
+  OrderStaffActivityEntry,
+  PendingConfirmationAction,
   WarehousePipelineOrder,
   OrderItem,
 } from '../types';
 import { INITIAL_PIPELINE_ORDERS, STORAGE_KEY_ORDERS } from '../mockData';
+import { ActionConfirmModal } from './modals/ActionConfirmModal';
 import { MemoPreviewModal } from './modals/MemoPreviewModal';
 import { IsolatedPrintPortal } from './print/IsolatedPrintPortal';
 import { FraudRatioBadge } from '@/components/ui/FraudRatioBadge';
@@ -58,6 +62,8 @@ import {
   getStoredAdminProducts,
   fetchOrderByIdFromDatabase,
   updateOrderStatusInDatabase,
+  cancelOrderInDatabase,
+  syncAdminOrdersToMerchant,
   getActiveWorkerSession,
 } from '@/lib/warehouseSync';
 
@@ -86,8 +92,9 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
   const [staffList, setStaffList] = useState<StaffProfileDto[]>(() => getCachedStaffDirectory());
   const [isLoaded, setIsLoaded] = useState(false);
   const [previewMemo, setPreviewMemo] = useState<WarehousePipelineOrder | null>(null);
+  const [pendingAction, setPendingAction] = useState<PendingConfirmationAction | null>(null);
   const [isPrinting, setIsPrinting] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [copiedId, setCopiedId] = useState(false);
   const [copiedTracking, setCopiedTracking] = useState(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -107,17 +114,27 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
   useEffect(() => {
     let cancelled = false;
 
-    const enrichItemBinsFromCatalog = (target: WarehousePipelineOrder): WarehousePipelineOrder => {
+    const enrichItemBinsFromCatalog = (
+      target: WarehousePipelineOrder,
+      preferLiveCatalog = false,
+    ): WarehousePipelineOrder => {
       const adminProds = getStoredAdminProducts();
       const mProds = getStoredMerchantProductsForCode(target.merchantCode || 'MC-101');
       const resolveBin = (sku?: string, title?: string, currentBin?: string) => {
         const cleanSku = String(sku || '').trim().toUpperCase();
-        const cleanTitle = String(title || '').trim().toLowerCase();
+        const cleanTitle = String(title || '')
+          .replace(/\s*\(\+\d+\s*more\)/gi, '')
+          .replace(/\s*\+\s*\d+\s*more/gi, '')
+          .trim()
+          .toLowerCase();
         const adminMatch = adminProds.find(
           (ap) =>
             (cleanSku &&
               (String(ap.fullSku || '').trim().toUpperCase() === cleanSku ||
-                String(ap.shortSku || '').trim().toUpperCase() === cleanSku)) ||
+                String(ap.shortSku || '').trim().toUpperCase() === cleanSku ||
+                (ap.variantsList || []).some(
+                  (v) => String(v.variantSku || '').trim().toUpperCase() === cleanSku,
+                ))) ||
             (cleanTitle && String(ap.title || '').trim().toLowerCase() === cleanTitle),
         );
         if (
@@ -145,14 +162,18 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
       const enrichedItems = target.items?.map((it) => ({
         ...it,
         bin:
-          it.bin && it.bin !== 'Unassigned'
+          !preferLiveCatalog && it.bin && it.bin !== 'Unassigned'
             ? it.bin
             : resolveBin(it.sku, it.title, it.bin),
       }));
 
       return {
         ...target,
-        bin: enrichedItems?.[0]?.bin || resolveBin(target.sku, target.productTitle, target.bin),
+        bin:
+          enrichedItems?.[0]?.bin ||
+          (!preferLiveCatalog && target.bin && target.bin !== 'Unassigned'
+            ? target.bin
+            : resolveBin(target.sku, target.productTitle, target.bin)),
         items: enrichedItems,
       };
     };
@@ -238,7 +259,7 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
 
         if (!cancelled) {
           const resolved = found || list[0] || null;
-          setOrder(resolved ? enrichItemBinsFromCatalog(resolved) : null);
+          setOrder(resolved ? enrichItemBinsFromCatalog(resolved, true) : null);
         }
       } catch (e) {
         console.error('Failed to load order details:', e);
@@ -259,9 +280,12 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
     };
   }, [orderId]);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 3000);
+  const showToast = (msg: string, type: 'success' | 'error' = 'success') => {
+    setToast({ message: msg, type });
+    setTimeout(
+      () => setToast((prev) => (prev?.message === msg ? null : prev)),
+      type === 'error' ? 5000 : 3200
+    );
   };
 
   const handleCopyId = () => {
@@ -296,67 +320,237 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
     }
   };
 
-  const handleUpdateStage = (newStage: OrderStage) => {
-    if (!order) return;
-    const stageToDbStatus: Record<OrderStage, string> = {
-      PICK: 'ALLOCATED',
-      WAITING: 'ON_HOLD_STOCK',
-      PACK: 'PACKED',
-      DISPATCH: 'DISPATCHED',
-      HANDED_OVER: 'DELIVERED',
-      CANCELLED: 'CANCELLED',
-    };
-    const dbStatus = stageToDbStatus[newStage];
-    if (dbStatus) {
-      updateOrderStatusInDatabase(
-        order.id,
-        dbStatus,
-        newStage === 'DISPATCH' ? { isMemoPrinted: true } : undefined
-      ).catch(() => {});
-    }
-
-    const activeWorker = portalMode === 'worker' ? getActiveWorkerSession() : null;
-    const actorName = activeWorker?.name || 'Super Admin';
-    const actorId = activeWorker?.id || null;
-    const nowIso = new Date().toISOString();
-
-    const stageActorPatch: Partial<WarehousePipelineOrder> = {};
-    if (newStage === 'PACK' && !order.pickedByStaffName) {
-      stageActorPatch.pickedByStaffId = actorId;
-      stageActorPatch.pickedByStaffName = actorName;
-      stageActorPatch.pickedAt = nowIso;
-    } else if (newStage === 'DISPATCH') {
-      stageActorPatch.packedByStaffId = actorId;
-      stageActorPatch.packedByStaffName = actorName;
-      stageActorPatch.packedAt = nowIso;
-    } else if (newStage === 'HANDED_OVER') {
-      stageActorPatch.dispatchedByStaffId = actorId;
-      stageActorPatch.dispatchedByStaffName = actorName;
-      stageActorPatch.dispatchedAt = nowIso;
-    }
-
-    const updated: WarehousePipelineOrder = {
-      ...order,
-      stage: newStage,
-      isMemoPrinted: newStage === 'DISPATCH' ? true : order.isMemoPrinted,
-      handedOverAt: newStage === 'HANDED_OVER' ? new Date().toLocaleString() : order.handedOverAt,
-      ...stageActorPatch,
-    };
+  const persistUpdatedOrder = (updated: WarehousePipelineOrder) => {
     setOrder(updated);
-
     try {
       const stored = localStorage.getItem(STORAGE_KEY_ORDERS);
       if (stored) {
         const list: WarehousePipelineOrder[] = JSON.parse(stored);
-        const next = list.map((o) => (o.id === order.id ? updated : o));
+        const next = list.map((o) => (o.id === updated.id ? updated : o));
         localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(next));
+        syncAdminOrdersToMerchant(next);
       }
       window.dispatchEvent(
         new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'AdminOrderStage' } })
       );
     } catch {}
+  };
 
-    showToast(`Order ${order.id} stage advanced to ${newStage}.`);
+  const buildActorStamp = (
+    target: WarehousePipelineOrder,
+    action: string,
+    toStage: string,
+    notes?: string
+  ): Partial<WarehousePipelineOrder> => {
+    const activeWorker = portalMode === 'worker' ? getActiveWorkerSession() : null;
+    const actorName = activeWorker?.name || (portalMode === 'worker' ? 'Warehouse Staff' : 'Super Admin');
+    const actorId = activeWorker?.id || null;
+    const actorCode = activeWorker?.staffCode || null;
+    const nowIso = new Date().toISOString();
+
+    const activityEntry: OrderStaffActivityEntry = {
+      id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      orderId: target.id,
+      staffId: actorId,
+      staffCode: actorCode,
+      staffName: actorName,
+      action,
+      fromStage: target.stage,
+      toStage,
+      notes: notes || null,
+      createdAt: nowIso,
+    };
+
+    const stageActorPatch: Partial<WarehousePipelineOrder> = {};
+    if (action === 'PICKED') {
+      stageActorPatch.pickedByStaffId = actorId;
+      stageActorPatch.pickedByStaffName = actorName;
+      stageActorPatch.pickedAt = nowIso;
+    } else if (action === 'PACKED_AND_PRINTED') {
+      stageActorPatch.packedByStaffId = actorId;
+      stageActorPatch.packedByStaffName = actorName;
+      stageActorPatch.packedAt = nowIso;
+    } else if (action === 'COURIER_BOOKED' || action === 'HANDED_OVER') {
+      stageActorPatch.dispatchedByStaffId = actorId;
+      stageActorPatch.dispatchedByStaffName = actorName;
+      stageActorPatch.dispatchedAt = nowIso;
+    }
+
+    return {
+      ...stageActorPatch,
+      lastHandledByStaffId: actorId,
+      lastHandledByStaffCode: actorCode,
+      lastHandledByStaffName: actorName,
+      lastHandledAt: nowIso,
+      staffActivities: [activityEntry, ...(target.staffActivities || [])].slice(0, 25),
+    };
+  };
+
+  const handleConfirmAction = async (
+    action: PendingConfirmationAction,
+    reasonInput?: string,
+    courierOverride?: 'KEEP_ORDER_COURIER' | CourierPartner
+  ) => {
+    if (!order) return;
+
+    switch (action.type) {
+      case 'MARK_PICKED': {
+        const updated: WarehousePipelineOrder = {
+          ...order,
+          stage: 'PACK',
+          dbStatus: 'PACKED',
+          isMemoPrinted: false,
+          holdReason: undefined,
+          ...buildActorStamp(order, 'PICKED', 'PACK', 'Items verified & picked from bin'),
+        };
+        persistUpdatedOrder(updated);
+        const ok = await updateOrderStatusInDatabase(order.dbId || order.id, 'PACKED', {
+          isMemoPrinted: false,
+        }).catch(() => false);
+        if (!ok) {
+          showToast('Could not save status to server. Please check connection and retry.', 'error');
+        } else {
+          showToast(`Order ${order.id} verified from Bin & moved to Pack!`);
+        }
+        break;
+      }
+
+      case 'MARK_WAITING': {
+        const reason = reasonInput?.trim() || 'Awaiting merchant stock delivery';
+        const updated: WarehousePipelineOrder = {
+          ...order,
+          stage: 'WAITING',
+          dbStatus: 'ON_HOLD_STOCK',
+          holdReason: reason,
+          ...buildActorStamp(order, 'PUT_ON_HOLD', 'WAITING', reason),
+        };
+        persistUpdatedOrder(updated);
+        await updateOrderStatusInDatabase(order.dbId || order.id, 'ON_HOLD_STOCK').catch(() => false);
+        showToast(`Order ${order.id} moved to On Hold (${reason}).`);
+        break;
+      }
+
+      case 'RESUME_PICK': {
+        const updated: WarehousePipelineOrder = {
+          ...order,
+          stage: 'PICK',
+          dbStatus: 'ALLOCATED',
+          holdReason: undefined,
+          ...buildActorStamp(order, 'RESUMED_PICK', 'PICK', 'Restored to Ready to Pick'),
+        };
+        persistUpdatedOrder(updated);
+        await updateOrderStatusInDatabase(order.dbId || order.id, 'ALLOCATED').catch(() => false);
+        showToast(`Order ${order.id} restored to Ready to Pick!`);
+        break;
+      }
+
+      case 'PRINT_AND_PACK': {
+        const updated: WarehousePipelineOrder = {
+          ...order,
+          stage: 'DISPATCH',
+          dbStatus: 'PACKED',
+          isMemoPrinted: true,
+          ...buildActorStamp(
+            order,
+            'PACKED_AND_PRINTED',
+            'DISPATCH',
+            '4x6" Thermal Memo printed & parcel sealed'
+          ),
+        };
+        persistUpdatedOrder(updated);
+        updateOrderStatusInDatabase(order.dbId || order.id, 'PACKED', {
+          isMemoPrinted: true,
+        }).catch(() => {});
+        showToast(`Order ${order.id} packed & moved to Ready to Dispatch!`);
+        handlePrint();
+        break;
+      }
+
+      case 'BOOK_COURIER': {
+        const finalCourier: CourierPartner =
+          courierOverride && courierOverride !== 'KEEP_ORDER_COURIER'
+            ? courierOverride
+            : order.courier;
+        if (!finalCourier) {
+          showToast('Please select a Courier Partner before booking dispatch.', 'error');
+          return;
+        }
+        const upper = String(finalCourier).toUpperCase();
+        const providerCode: 'STEADFAST' | 'PATHAO' | 'REDX' = upper.includes('PATHAO')
+          ? 'PATHAO'
+          : upper.includes('REDX')
+          ? 'REDX'
+          : 'STEADFAST';
+        try {
+          const res = await shippingApi.bookConsignment({
+            orderId: order.dbId || order.id,
+            provider: providerCode,
+          });
+          const updated: WarehousePipelineOrder = {
+            ...order,
+            courier: finalCourier,
+            stage: 'DISPATCH',
+            isCourierBooked: true,
+            trackingCode: res.trackingCode,
+            consignmentId: res.consignmentId,
+            ...buildActorStamp(
+              order,
+              'COURIER_BOOKED',
+              'DISPATCH',
+              `Booked with ${finalCourier} (Tracking: ${res.trackingCode})`
+            ),
+          };
+          persistUpdatedOrder(updated);
+          showToast(`Booked ${order.id} with ${finalCourier} (Tracking: ${res.trackingCode})!`);
+        } catch (err: any) {
+          showToast(`Courier booking failed: ${err?.message || 'Check courier settings.'}`, 'error');
+        }
+        break;
+      }
+
+      case 'CONFIRM_HANDOVER': {
+        if (!order.isCourierBooked || !order.trackingCode) {
+          showToast('Book courier first before handover (no Tracking ID yet).', 'error');
+          return;
+        }
+        const ok = await updateOrderStatusInDatabase(order.dbId || order.id, 'DISPATCHED').catch(
+          () => false
+        );
+        if (!ok) {
+          showToast('Failed to update order to DISPATCHED in database. Please retry.', 'error');
+        }
+        const updated: WarehousePipelineOrder = {
+          ...order,
+          stage: 'HANDED_OVER',
+          dbStatus: 'DISPATCHED',
+          isCourierBooked: true,
+          handedOverAt: 'Just now',
+          ...buildActorStamp(
+            order,
+            'HANDED_OVER',
+            'HANDED_OVER',
+            `Handed over to ${order.courier || 'courier'} pickup rider`
+          ),
+        };
+        persistUpdatedOrder(updated);
+        showToast(`Order ${order.id} handed over to courier rider!`);
+        break;
+      }
+
+      case 'CANCEL_ORDER': {
+        const cancelReason = reasonInput?.trim() || 'Cancelled from Order Details';
+        cancelOrderInDatabase(order.id, cancelReason).catch(() => {});
+        const updated: WarehousePipelineOrder = {
+          ...order,
+          stage: 'CANCELLED',
+          holdReason: cancelReason,
+          ...buildActorStamp(order, 'CANCELLED', 'CANCELLED', cancelReason),
+        };
+        persistUpdatedOrder(updated);
+        showToast(`Order ${order.id} cancelled and moved to Returns & Cancellations.`);
+        break;
+      }
+    }
   };
 
   const handlePrint = () => {
@@ -646,16 +840,27 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-16">
       {toast && (
-        <div className="fixed top-6 right-6 z-50 bg-orange-600 text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2 text-xs font-bold animate-in fade-in">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{toast}</span>
+        <div
+          className={`fixed top-6 right-6 z-50 px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2 text-xs font-bold animate-in fade-in max-w-md ${
+            toast.type === 'error' ? 'bg-rose-600 text-white' : 'bg-orange-600 text-white'
+          }`}
+        >
+          {toast.type === 'error' ? (
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          )}
+          <span>{toast.message}</span>
         </div>
       )}
 
       {/* Top Breadcrumb Nav */}
       <nav className="flex items-center gap-2 text-xs text-slate-500">
-        <Link href="/admin" className="hover:text-orange-600 transition-colors">
-          Overview
+        <Link
+          href={portalMode === 'worker' ? '/wms' : '/admin'}
+          className="hover:text-orange-600 transition-colors"
+        >
+          {portalMode === 'worker' ? 'Staff Home' : 'Overview'}
         </Link>
         <span>&gt;</span>
         <Link href={backHref} className="hover:text-orange-600 transition-colors">
@@ -718,37 +923,59 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
 
         {/* Action Buttons */}
         <div className="flex items-center gap-2.5 w-full md:w-auto justify-end flex-wrap">
-          {/* Stage Progression Action */}
+          {/* Stage Progression Action (All require confirmation popup) */}
           {order.stage === 'PICK' && (
             <button
               type="button"
-              onClick={() => handleUpdateStage('PACK')}
+              onClick={() => setPendingAction({ type: 'MARK_PICKED', orders: [order] })}
               className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-indigo-500/20 transition-all cursor-pointer"
             >
               <Boxes className="w-4 h-4" />
-              <span>Advance to Pack</span>
+              <span>Mark Picked → Move to Pack</span>
+            </button>
+          )}
+
+          {order.stage === 'WAITING' && (
+            <button
+              type="button"
+              onClick={() => setPendingAction({ type: 'RESUME_PICK', orders: [order] })}
+              className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-amber-500/20 transition-all cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Resume Pick</span>
             </button>
           )}
 
           {order.stage === 'PACK' && (
             <button
               type="button"
-              onClick={() => handleUpdateStage('DISPATCH')}
+              onClick={() => setPendingAction({ type: 'PRINT_AND_PACK', orders: [order] })}
               className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-sky-500/20 transition-all cursor-pointer"
             >
               <Truck className="w-4 h-4" />
-              <span>Advance to Dispatch</span>
+              <span>Print &amp; Ready to Dispatch</span>
             </button>
           )}
 
-          {order.stage === 'DISPATCH' && (
+          {order.stage === 'DISPATCH' && !order.isCourierBooked && (
             <button
               type="button"
-              onClick={() => handleUpdateStage('HANDED_OVER')}
+              onClick={() => setPendingAction({ type: 'BOOK_COURIER', orders: [order] })}
+              className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-amber-500/20 transition-all cursor-pointer"
+            >
+              <Truck className="w-4 h-4" />
+              <span>Book Courier</span>
+            </button>
+          )}
+
+          {order.stage === 'DISPATCH' && order.isCourierBooked && (
+            <button
+              type="button"
+              onClick={() => setPendingAction({ type: 'CONFIRM_HANDOVER', orders: [order] })}
               className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-emerald-500/20 transition-all cursor-pointer"
             >
               <CheckCheck className="w-4 h-4" />
-              <span>Mark Handed Over</span>
+              <span>Confirm Handover</span>
             </button>
           )}
 
@@ -809,31 +1036,49 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
                     <span>Copy Tracking Code</span>
                   </button>
 
-                  {order.stage !== 'WAITING' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsDropdownOpen(false);
-                        handleUpdateStage('WAITING');
-                      }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/30 rounded-lg transition-colors text-left cursor-pointer"
-                    >
-                      <AlertTriangle className="h-3.5 w-3.5" />
-                      <span>Put On Hold / Waiting</span>
-                    </button>
-                  )}
+                  {order.stage !== 'WAITING' &&
+                    order.stage !== 'CANCELLED' &&
+                    order.stage !== 'HANDED_OVER' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsDropdownOpen(false);
+                          setPendingAction({ type: 'MARK_WAITING', orders: [order] });
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/30 rounded-lg transition-colors text-left cursor-pointer"
+                      >
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                        <span>Put On Hold / Waiting</span>
+                      </button>
+                    )}
 
-                  {order.stage !== 'PICK' && (
+                  {order.stage !== 'PICK' &&
+                    order.stage !== 'CANCELLED' &&
+                    order.stage !== 'HANDED_OVER' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsDropdownOpen(false);
+                          setPendingAction({ type: 'RESUME_PICK', orders: [order] });
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800 rounded-lg transition-colors text-left cursor-pointer"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>Re-route to Picking Bay</span>
+                      </button>
+                    )}
+
+                  {order.stage !== 'CANCELLED' && order.stage !== 'HANDED_OVER' && (
                     <button
                       type="button"
                       onClick={() => {
                         setIsDropdownOpen(false);
-                        handleUpdateStage('PICK');
+                        setPendingAction({ type: 'CANCEL_ORDER', orders: [order] });
                       }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800 rounded-lg transition-colors text-left cursor-pointer"
+                      className="w-full flex items-center gap-2.5 px-3 py-2 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg transition-colors text-left cursor-pointer"
                     >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      <span>Re-route to Picking Bay</span>
+                      <XCircle className="h-3.5 w-3.5" />
+                      <span>Cancel Order</span>
                     </button>
                   )}
                 </div>
@@ -1563,12 +1808,25 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
       </div>
 
       {/* Modals */}
+      <ActionConfirmModal
+        isOpen={Boolean(pendingAction)}
+        onClose={() => setPendingAction(null)}
+        pendingAction={pendingAction}
+        staffOptions={staffList}
+        onConfirm={handleConfirmAction}
+      />
+
       <MemoPreviewModal
         isOpen={!!previewMemo}
         order={previewMemo}
         onClose={() => setPreviewMemo(null)}
         onPrint={() => {
+          const target = previewMemo;
           setPreviewMemo(null);
+          if (target?.stage === 'PACK') {
+            setPendingAction({ type: 'PRINT_AND_PACK', orders: [target] });
+            return;
+          }
           handlePrint();
         }}
       />

@@ -3578,6 +3578,137 @@ export async function deleteProductFromDatabase(
 }
 
 /**
+ * Shift / Transfer a product (all its variants & inventory items) to a new warehouse bin in PostgreSQL.
+ */
+export async function shiftProductBinInDatabase(
+  productId: string,
+  binCode: string,
+): Promise<{ ok: boolean; binCode?: string; error?: string }> {
+  if (!productId || !binCode) {
+    return { ok: false, error: 'Product ID and target bin code are required.' };
+  }
+  const normalizedBin = binCode.trim().toUpperCase();
+  try {
+    const res = await fetch(`${API_BASE}/inventory/products/${encodeURIComponent(productId)}/bin`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders(),
+      },
+      body: JSON.stringify({ binCode: normalizedBin }),
+    });
+    if (!res.ok) {
+      let msg = `Failed to shift bin (HTTP ${res.status})`;
+      try {
+        const body = await res.json();
+        if (body?.message) {
+          msg = Array.isArray(body.message) ? body.message.join(', ') : String(body.message);
+        }
+      } catch {}
+      return { ok: false, error: msg };
+    }
+    return { ok: true, binCode: normalizedBin };
+  } catch (err: any) {
+    console.warn('[Sync] Failed to shift product bin in PostgreSQL:', err);
+    return { ok: false, error: err?.message || 'Network error while shifting bin.' };
+  }
+}
+
+/**
+ * Propagate a product's new bin code into cached Warehouse Pipeline Orders in localStorage
+ * so Orders / Pick / Pack views immediately reflect the shifted bin without waiting for a reload.
+ */
+export function syncProductBinToCachedOrders(
+  product: {
+    id?: string;
+    fullSku?: string;
+    shortSku?: string;
+    title?: string;
+    variantsList?: Array<{ variantSku?: string }>;
+  },
+  nextBinCode: string,
+): void {
+  if (typeof window === 'undefined' || !nextBinCode) return;
+  try {
+    const rawOrders = localStorage.getItem(STORAGE_KEY_ORDERS);
+    if (!rawOrders) return;
+    const parsed: WarehousePipelineOrder[] = JSON.parse(rawOrders);
+    if (!Array.isArray(parsed) || parsed.length === 0) return;
+
+    const skuSet = new Set<string>();
+    if (product.fullSku) skuSet.add(product.fullSku.trim().toUpperCase());
+    if (product.shortSku) skuSet.add(product.shortSku.trim().toUpperCase());
+    for (const v of product.variantsList || []) {
+      if (v.variantSku) skuSet.add(v.variantSku.trim().toUpperCase());
+    }
+    const normTitle = (product.title || '').trim().toLowerCase();
+
+    const matchesItem = (sku?: string, title?: string): boolean => {
+      const cleanSku = String(sku || '').trim().toUpperCase();
+      if (cleanSku && skuSet.has(cleanSku)) return true;
+      if (cleanSku) {
+        for (const knownSku of skuSet) {
+          if (knownSku.length >= 3 && (cleanSku.startsWith(`${knownSku}-`) || cleanSku.endsWith(`-${knownSku}`))) {
+            return true;
+          }
+        }
+      }
+      const cleanTitle = String(title || '')
+        .replace(/\s*\(\+\d+\s*more\)/gi, '')
+        .replace(/\s*\+\s*\d+\s*more/gi, '')
+        .trim()
+        .toLowerCase();
+      if (normTitle && cleanTitle && cleanTitle === normTitle) return true;
+      return false;
+    };
+
+    let changed = false;
+    const updatedOrders = parsed.map((ord) => {
+      let orderChanged = false;
+      const updatedItems = ord.items?.map((it) => {
+        if (matchesItem(it.sku, it.title) && it.bin !== nextBinCode) {
+          orderChanged = true;
+          return { ...it, bin: nextBinCode };
+        }
+        return it;
+      });
+
+      const primaryMatches = matchesItem(ord.sku, ord.productTitle);
+      const nextPrimaryBin =
+        updatedItems && updatedItems.length > 0
+          ? updatedItems[0].bin || ord.bin
+          : primaryMatches
+          ? nextBinCode
+          : ord.bin;
+
+      if (nextPrimaryBin !== ord.bin) {
+        orderChanged = true;
+      }
+
+      if (!orderChanged) return ord;
+      changed = true;
+      return {
+        ...ord,
+        bin: nextPrimaryBin,
+        ...(updatedItems ? { items: updatedItems } : {}),
+      };
+    });
+
+    if (changed) {
+      localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(updatedOrders));
+    }
+
+    window.dispatchEvent(
+      new CustomEvent('fulfillio-warehouse-sync', {
+        detail: { source: 'BinTransfer', productId: product.id, binCode: nextBinCode },
+      }),
+    );
+  } catch (err) {
+    console.warn('[Sync] Failed to sync product bin to cached orders:', err);
+  }
+}
+
+/**
  * Step 1: Sync catalog approval & slotting to PostgreSQL (pgAdmin) database
  */
 export async function approveProductInDatabase(
@@ -3714,40 +3845,149 @@ const DB_STAGE_MAP: Record<string, OrderStage> = {
   PENDING: 'PICK',
 };
 
-function resolveDbOrderItemBin(it: any): string {
-  const invItems = Array.isArray(it?.variant?.inventoryItems) ? it.variant.inventoryItems : [];
-  const activeStockInv = invItems.find(
-    (inv: any) =>
-      !inv?.location?.isDamaged &&
-      inv?.location?.binCode &&
-      (Number(inv.quantityAvailable || 0) + Number(inv.quantityReserved || 0)) > 0,
+function isValidAssignedBin(bin?: string | null): boolean {
+  const clean = String(bin || '').trim();
+  if (!clean) return false;
+  const lower = clean.toLowerCase();
+  return (
+    lower !== 'pending approval' &&
+    lower !== 'assigned on intake' &&
+    lower !== 'unassigned'
   );
-  if (activeStockInv?.location?.binCode) {
-    return String(activeStockInv.location.binCode);
-  }
-  const anyLocInv = invItems.find((inv: any) => inv?.location?.binCode);
-  if (anyLocInv?.location?.binCode) {
-    return String(anyLocInv.location.binCode);
-  }
-  if (it?.variant?.defaultBinCode) {
-    return String(it.variant.defaultBinCode);
-  }
-  // Cross-reference Admin/Merchant local catalog by SKU if variant relation wasn't linked
-  const itemSku = String(it?.sku || '').trim().toUpperCase();
-  if (itemSku) {
-    const adminMatch = getStoredAdminProducts().find(
-      (ap) =>
-        String(ap.fullSku || '').trim().toUpperCase() === itemSku ||
-        String(ap.shortSku || '').trim().toUpperCase() === itemSku,
-    );
-    if (
-      adminMatch?.binCode &&
-      adminMatch.binCode !== 'Pending Approval' &&
-      adminMatch.binCode !== 'Assigned on intake'
-    ) {
-      return adminMatch.binCode;
+}
+
+function findCatalogBinForOrderItem(sku?: string | null, title?: string | null): string | null {
+  const cleanSku = String(sku || '').trim().toUpperCase();
+  const cleanTitle = String(title || '')
+    .replace(/\s*\(\+\d+\s*more\)/gi, '')
+    .replace(/\s*\+\s*\d+\s*more/gi, '')
+    .trim()
+    .toLowerCase();
+
+  if (!cleanSku && !cleanTitle) return null;
+
+  const adminProducts = getStoredAdminProducts();
+  const adminMatch = adminProducts.find((ap) => {
+    if (cleanSku) {
+      if (
+        String(ap.fullSku || '').trim().toUpperCase() === cleanSku ||
+        String(ap.shortSku || '').trim().toUpperCase() === cleanSku ||
+        (ap.variantsList || []).some(
+          (v) => String(v.variantSku || '').trim().toUpperCase() === cleanSku,
+        )
+      ) {
+        return true;
+      }
     }
+    if (cleanTitle && String(ap.title || '').trim().toLowerCase() === cleanTitle) {
+      return true;
+    }
+    return false;
+  });
+
+  if (adminMatch && isValidAssignedBin(adminMatch.binCode)) {
+    return adminMatch.binCode.trim().toUpperCase();
   }
+  return null;
+}
+
+/**
+ * Refresh bins on local/cached orders using the current live Admin Product catalog
+ * so locally-cached orders never display an outdated bin alongside DB orders.
+ */
+export function refreshLocalOrderBinsFromCatalog(
+  order: WarehousePipelineOrder,
+): WarehousePipelineOrder {
+  const updatedItems = order.items?.map((it) => {
+    const liveBin = findCatalogBinForOrderItem(it.sku, it.title);
+    return liveBin ? { ...it, bin: liveBin } : it;
+  });
+  const livePrimaryBin =
+    updatedItems?.[0]?.bin ||
+    findCatalogBinForOrderItem(order.sku, order.productTitle) ||
+    order.bin;
+
+  return {
+    ...order,
+    bin: livePrimaryBin,
+    ...(updatedItems ? { items: updatedItems } : {}),
+  };
+}
+
+function doesVariantMatchOrderItem(it: any): boolean {
+  const variant = it?.variant;
+  if (!variant) return false;
+
+  const itemSku = String(it?.sku || '').trim().toUpperCase();
+  const varSku = String(variant?.sku || '').trim().toUpperCase();
+  const baseSku = String(variant?.product?.baseSku || '').trim().toUpperCase();
+
+  const itemTitle = String(it?.productTitle || '')
+    .replace(/\s*\(\+\d+\s*more\)/gi, '')
+    .replace(/\s*\+\s*\d+\s*more/gi, '')
+    .trim()
+    .toLowerCase();
+  const prodTitle = String(variant?.product?.title || '').trim().toLowerCase();
+  const varTitle = String(variant?.title || '').trim().toLowerCase();
+
+  // If neither sku nor title was recorded on the OrderItem, trust the linked variant
+  if (!itemSku && !itemTitle) return true;
+
+  if (itemSku && (itemSku === varSku || (baseSku && (itemSku === baseSku || itemSku.includes(baseSku))))) {
+    return true;
+  }
+  if (itemTitle && (itemTitle === prodTitle || itemTitle === varTitle)) {
+    return true;
+  }
+  return false;
+}
+
+function resolveDbOrderItemBin(it: any): string {
+  const variantMatches = doesVariantMatchOrderItem(it);
+
+  // If OrderItem was linked to a fallback variant belonging to a different product,
+  // resolve the true bin from the catalog by SKU/title first.
+  if (!variantMatches) {
+    const catalogBin = findCatalogBinForOrderItem(it?.sku, it?.productTitle);
+    if (catalogBin) return catalogBin;
+  }
+
+  // 1. Authoritative bin: ProductVariant.defaultBinCode (always updated by bin shift, approval, intake, restock)
+  const defaultBin = it?.variant?.defaultBinCode;
+  if (isValidAssignedBin(defaultBin)) {
+    return String(defaultBin).trim().toUpperCase();
+  }
+
+  // 2. Deterministic InventoryItem fallback (highest stock -> most recently updated -> binCode asc)
+  const invItems = Array.isArray(it?.variant?.inventoryItems) ? [...it.variant.inventoryItems] : [];
+  const nonDamagedWithBin = invItems
+    .filter((inv: any) => !inv?.location?.isDamaged && isValidAssignedBin(inv?.location?.binCode))
+    .sort((a: any, b: any) => {
+      const stockDiff =
+        (Number(b.quantityAvailable || 0) + Number(b.quantityReserved || 0)) -
+        (Number(a.quantityAvailable || 0) + Number(a.quantityReserved || 0));
+      if (stockDiff !== 0) return stockDiff;
+      const timeA = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
+      const timeB = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
+      if (timeB !== timeA) return timeB - timeA;
+      return String(a.location.binCode).localeCompare(String(b.location.binCode));
+    });
+
+  if (nonDamagedWithBin[0]?.location?.binCode) {
+    return String(nonDamagedWithBin[0].location.binCode).trim().toUpperCase();
+  }
+
+  const anyLocInv = invItems.find((inv: any) => isValidAssignedBin(inv?.location?.binCode));
+  if (anyLocInv?.location?.binCode) {
+    return String(anyLocInv.location.binCode).trim().toUpperCase();
+  }
+
+  // 3. Cross-reference Admin local catalog by SKU/title if variant relation wasn't linked
+  const catalogBin = findCatalogBinForOrderItem(it?.sku, it?.productTitle);
+  if (catalogBin) {
+    return catalogBin;
+  }
+
   return 'Unassigned';
 }
 

@@ -348,4 +348,85 @@ describe('OrderService Custom Order Selling Price Calculation', () => {
     assert.equal(cancelRes.restockedBin, 'N/A (No Stock Reserved)');
     assert.deepEqual(billingReversals, ['ORD-RES-1']);
   });
+
+  it('deduplicates concurrent and repeated double-click order creations with the same idempotencyKey', async () => {
+    let createCalls = 0;
+    let reserveCalls = 0;
+
+    const merchant = {
+      id: 'm-uuid-101',
+      merchantCode: 'MC-101',
+      businessName: "Sabbir's Store",
+      baseHandlingFee: 45,
+    };
+
+    const variant = {
+      id: 'var-uuid-1',
+      productId: 'prod-uuid-1',
+      sku: 'MC-101-HOOD-BLK-XL',
+      title: 'Obsidian Black / XL',
+      price: 800,
+      product: {
+        id: 'prod-uuid-1',
+        title: 'Heavyweight Fleece Hoodie',
+      },
+    };
+
+    const mockPrisma: any = {
+      merchant: {
+        findFirst: async () => merchant,
+      },
+      productVariant: {
+        findFirst: async () => variant,
+      },
+    };
+
+    const mockOrderRepo: any = {
+      countCustomerOrders: async () => 0,
+      createOrderWithItems: async (data: any) => {
+        createCalls += 1;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        return { id: `ORD-IDEM-${createCalls}`, ...data };
+      },
+    };
+
+    const mockInventoryService: any = {
+      reserveStockForOrder: async () => {
+        reserveCalls += 1;
+        return true;
+      },
+    };
+
+    const service = new OrderService(
+      mockOrderRepo,
+      mockInventoryService,
+      {} as any,
+      mockPrisma,
+    );
+
+    const payload = {
+      idempotencyKey: 'manual-click-12345',
+      externalOrderId: 'ORD-5555',
+      customerName: 'Double Click User',
+      customerPhone: '01715882211',
+      customerAddress: 'Mirpur, Dhaka',
+      memoCode: 'MEMO-DEFAULT',
+      items: [{ variantId: 'var-uuid-1', quantity: 1, unitPrice: 950 }],
+    };
+
+    // Simulate rapid concurrent double-click
+    const [first, second] = await Promise.all([
+      service.createOrder('MC-101', payload),
+      service.createOrder('MC-101', payload),
+    ]);
+
+    // Simulate a late retry with the same idempotencyKey
+    const third = await service.createOrder('MC-101', payload);
+
+    assert.equal(createCalls, 1);
+    assert.equal(reserveCalls, 1);
+    assert.equal(first.id, 'ORD-IDEM-1');
+    assert.equal(second.id, 'ORD-IDEM-1');
+    assert.equal(third.id, 'ORD-IDEM-1');
+  });
 });

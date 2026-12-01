@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { CheckCircle2, ShieldAlert, UserCog } from 'lucide-react';
+import { CheckCircle2, Loader2, ShieldAlert, UserCog } from 'lucide-react';
 import { Modal } from '@/components/admin/AdminModal';
 import { CourierPartner, PendingConfirmationAction } from '../../types';
 import { HOLD_REASON_PRESETS } from '../../mockData';
@@ -17,7 +17,7 @@ interface ActionConfirmModalProps {
     holdReason?: string,
     courierOverride?: 'KEEP_ORDER_COURIER' | CourierPartner,
     selectedStaffId?: string | null
-  ) => void;
+  ) => void | Promise<void>;
 }
 
 const CANCEL_REASON_PRESETS = [
@@ -42,8 +42,10 @@ export function ActionConfirmModal({
   const [courierOverride, setCourierOverride] = useState<'KEEP_ORDER_COURIER' | CourierPartner>(
     'KEEP_ORDER_COURIER'
   );
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
+    setIsSubmitting(false);
     if (pendingAction?.type === 'MARK_WAITING') {
       setHoldReasonInput(HOLD_REASON_PRESETS[0]);
     }
@@ -52,7 +54,9 @@ export function ActionConfirmModal({
     }
     if (pendingAction?.type === 'BOOK_COURIER') {
       setCourierOverride(
-        pendingAction.orders.length === 1 ? pendingAction.orders[0].courier : 'KEEP_ORDER_COURIER'
+        pendingAction.orders.length === 1
+          ? pendingAction.orders[0].courier || 'Steadfast'
+          : 'KEEP_ORDER_COURIER'
       );
     }
     if (pendingAction?.type === 'ASSIGN_STAFF') {
@@ -72,17 +76,17 @@ export function ActionConfirmModal({
   const getTitle = () => {
     switch (pendingAction.type) {
       case 'MARK_PICKED':
-        return 'Confirm Bin Pick Verification';
+        return 'Confirm Pick & Move to Pack';
       case 'MARK_WAITING':
-        return 'Confirm Waiting / Hold (Item Not Found in Bin)';
+        return 'Confirm Put On Hold (Not Found in Bin)';
       case 'RESUME_PICK':
-        return 'Confirm Item Found — Resume Pick List';
+        return 'Confirm Resume to Pick List';
       case 'PRINT_AND_PACK':
-        return 'Confirm 4x6" Thermal Print & Pack Completion';
+        return 'Confirm Pack & Ready to Dispatch';
       case 'BOOK_COURIER':
-        return 'Confirm Courier API Booking & Courier Selection';
+        return 'Confirm Courier Order Booking';
       case 'CONFIRM_HANDOVER':
-        return 'Confirm Physical Courier Handover & Dispatch';
+        return 'Confirm Courier Rider Handover';
       case 'CANCEL_ORDER':
         return 'Confirm Order Cancellation & Stock Return';
       case 'ASSIGN_STAFF':
@@ -90,20 +94,47 @@ export function ActionConfirmModal({
     }
   };
 
-  const handleProceed = () => {
+  const getConfirmLabel = () => {
+    switch (pendingAction.type) {
+      case 'MARK_PICKED':
+        return 'Confirm & Move to Pack';
+      case 'MARK_WAITING':
+        return 'Confirm Put On Hold';
+      case 'RESUME_PICK':
+        return 'Confirm Resume Pick';
+      case 'PRINT_AND_PACK':
+        return 'Confirm & Move to Dispatch';
+      case 'BOOK_COURIER':
+        return 'Confirm & Book Courier';
+      case 'CONFIRM_HANDOVER':
+        return 'Confirm Handover';
+      case 'CANCEL_ORDER':
+        return 'Confirm Cancellation';
+      case 'ASSIGN_STAFF':
+        return 'Confirm Assignment';
+    }
+  };
+
+  const handleProceed = async () => {
+    if (isSubmitting) return;
     const reasonToPass =
       pendingAction.type === 'CANCEL_ORDER'
         ? cancelReasonInput
         : pendingAction.type === 'ASSIGN_STAFF'
         ? assignNoteInput
         : holdReasonInput;
-    onConfirm(
-      pendingAction,
-      reasonToPass,
-      courierOverride,
-      pendingAction.type === 'ASSIGN_STAFF' ? selectedStaffId || null : undefined
-    );
-    onClose();
+    try {
+      setIsSubmitting(true);
+      await onConfirm(
+        pendingAction,
+        reasonToPass,
+        courierOverride,
+        pendingAction.type === 'ASSIGN_STAFF' ? selectedStaffId || null : undefined
+      );
+      onClose();
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const activeStaffOptions = staffOptions.filter((s) => s.isActive !== false);
@@ -163,7 +194,10 @@ export function ActionConfirmModal({
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <img
-                  src={ord.productImage}
+                  src={
+                    ord.productImage ||
+                    'https://images.unsplash.com/photo-1556905055-8f358a7a47b2?auto=format&fit=crop&w=150&q=80'
+                  }
                   alt={ord.productTitle}
                   className="h-9 w-9 rounded-lg object-cover border border-slate-200 dark:border-white/10 shrink-0"
                 />
@@ -325,14 +359,16 @@ export function ActionConfirmModal({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-navy-800 hover:bg-slate-200 dark:hover:bg-navy-700 text-slate-700 dark:text-slate-200 font-semibold cursor-pointer"
+            disabled={isSubmitting}
+            className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-navy-800 hover:bg-slate-200 dark:hover:bg-navy-700 text-slate-700 dark:text-slate-200 font-semibold cursor-pointer disabled:opacity-50"
           >
             Cancel
           </button>
           <button
             type="button"
             onClick={handleProceed}
-            className={`px-4 py-2 rounded-xl font-bold text-white flex items-center gap-1.5 shadow-lg cursor-pointer ${
+            disabled={isSubmitting}
+            className={`px-4 py-2 rounded-xl font-bold text-white flex items-center gap-1.5 shadow-lg cursor-pointer disabled:opacity-60 ${
               pendingAction.type === 'CANCEL_ORDER'
                 ? 'bg-rose-600 hover:bg-rose-500'
                 : pendingAction.type === 'MARK_WAITING'
@@ -340,8 +376,12 @@ export function ActionConfirmModal({
                 : 'bg-orange-600 hover:bg-orange-700'
             }`}
           >
-            <CheckCircle2 className="w-4 h-4" />
-            <span>Confirm &amp; Proceed</span>
+            {isSubmitting ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4" />
+            )}
+            <span>{isSubmitting ? 'Processing...' : getConfirmLabel()}</span>
           </button>
         </div>
       </div>

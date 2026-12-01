@@ -25,6 +25,8 @@ import {
   reconcileAdminProductsWithMerchant,
   syncAdminProductsToMerchant,
   approveProductInDatabase,
+  shiftProductBinInDatabase,
+  syncProductBinToCachedOrders,
   acceptStockInDatabase,
   deleteProductFromDatabase,
   rejectProductInDatabase,
@@ -422,18 +424,36 @@ export function MerchantProductsTab({
   };
 
   // 2. Change Bin
-  const handleChangeProductBin = (productId: string, nextBinCode: string) => {
+  const handleChangeProductBin = async (productId: string, nextBinCode: string) => {
+    const prod = products.find((p) => p.id === productId);
+    const previousBin = prod?.binCode || 'A-01-02';
+    const normalizedBin = nextBinCode.trim().toUpperCase();
+    if (!normalizedBin || normalizedBin === previousBin) return;
+
     setProducts((prev) => {
-      const next = prev.map((p) => (p.id === productId ? { ...p, binCode: nextBinCode } : p));
+      const next = prev.map((p) => (p.id === productId ? { ...p, binCode: normalizedBin } : p));
       try {
         localStorage.setItem(STORAGE_KEY_PRODUCTS, JSON.stringify(next));
         syncAdminProductsToMerchant(next);
       } catch {}
       return next;
     });
-    const prod = products.find((p) => p.id === productId);
+
+    const result = await shiftProductBinInDatabase(productId, normalizedBin);
+    if (!result.ok) {
+      setProducts((prev) => {
+        const reverted = prev.map((p) => (p.id === productId ? { ...p, binCode: previousBin } : p));
+        try {
+          localStorage.setItem(STORAGE_KEY_PRODUCTS, JSON.stringify(reverted));
+          syncAdminProductsToMerchant(reverted);
+        } catch {}
+        return reverted;
+      });
+      return;
+    }
+
     if (prod) {
-      approveProductInDatabase(productId, nextBinCode, prod.stock || 0, (prod.stock || 0) > 0);
+      syncProductBinToCachedOrders(prod, normalizedBin);
     }
   };
 

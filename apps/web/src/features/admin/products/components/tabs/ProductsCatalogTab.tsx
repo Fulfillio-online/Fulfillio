@@ -940,24 +940,38 @@ export function ProductsCatalogTab({
                           </span>
                         ) : (
                           <div className="inline-block">
-                            <select
-                              value={
-                                p.binCode && p.binCode !== "Pending Approval"
+                            {(() => {
+                              const currentBin =
+                                p.binCode &&
+                                p.binCode !== "Pending Approval" &&
+                                p.binCode !== "Assigned on intake"
                                   ? p.binCode
-                                  : bins[0]?.code || "A-01-02"
-                              }
-                              onChange={(e) =>
-                                onChangeProductBin(p.id, e.target.value)
-                              }
-                              aria-label={`Assigned bin for ${p.title}`}
-                              className="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/15 text-xs font-mono font-bold text-orange-700 dark:text-orange-300 focus:outline-none focus:border-orange-500 cursor-pointer"
-                            >
-                              {bins.map((b) => (
-                                <option key={b.code} value={b.code}>
-                                  {b.code} ({b.zone})
-                                </option>
-                              ))}
-                            </select>
+                                  : bins[0]?.code || "A-01-02";
+                              const hasCurrentInBins = bins.some(
+                                (b) => b.code.toUpperCase() === currentBin.toUpperCase(),
+                              );
+                              return (
+                                <select
+                                  value={currentBin}
+                                  onChange={(e) =>
+                                    onChangeProductBin(p.id, e.target.value)
+                                  }
+                                  aria-label={`Assigned bin for ${p.title}`}
+                                  className="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/15 text-xs font-mono font-bold text-orange-700 dark:text-orange-300 focus:outline-none focus:border-orange-500 cursor-pointer"
+                                >
+                                  {!hasCurrentInBins && (
+                                    <option key={currentBin} value={currentBin}>
+                                      {currentBin}
+                                    </option>
+                                  )}
+                                  {bins.map((b) => (
+                                    <option key={b.code} value={b.code}>
+                                      {b.code} ({b.zone})
+                                    </option>
+                                  ))}
+                                </select>
+                              );
+                            })()}
                           </div>
                         )}
                       </td>

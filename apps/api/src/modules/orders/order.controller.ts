@@ -258,7 +258,15 @@ export class OrderController {
         req,
         body?.merchantId || body?.merchantCode,
       );
-      return await this.orderService.createOrder(effectiveMerchant, body);
+      const rawIdemHeader = req?.headers?.['idempotency-key'];
+      const headerIdempotencyKey = Array.isArray(rawIdemHeader)
+        ? rawIdemHeader[0]
+        : rawIdemHeader;
+      const enrichedBody =
+        headerIdempotencyKey && !body?.idempotencyKey
+          ? { ...body, idempotencyKey: String(headerIdempotencyKey) }
+          : body;
+      return await this.orderService.createOrder(effectiveMerchant, enrichedBody);
     } catch (err: any) {
       if (err instanceof ForbiddenException) throw err;
       console.error('[OrderController] Failed to ingest order:', err);

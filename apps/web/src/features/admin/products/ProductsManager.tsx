@@ -45,6 +45,8 @@ import {
   reconcileAdminProductsWithMerchant,
   syncAdminProductsToMerchant,
   approveProductInDatabase,
+  shiftProductBinInDatabase,
+  syncProductBinToCachedOrders,
   acceptStockInDatabase,
   syncProductStatusToDatabase,
   deleteProductFromDatabase,
@@ -831,9 +833,14 @@ export function ProductsManager({
     setStockAdjustProduct(null);
   };
 
-  const handleChangeProductBin = (productId: string, nextBinCode: string) => {
+  const handleChangeProductBin = async (productId: string, nextBinCode: string) => {
+    const prod = products.find((p) => p.id === productId);
+    const previousBin = prod?.binCode || 'A-01-02';
+    const normalizedBin = nextBinCode.trim().toUpperCase();
+    if (!normalizedBin || normalizedBin === previousBin) return;
+
     setProducts((prev) => {
-      const next = prev.map((p) => (p.id === productId ? { ...p, binCode: nextBinCode } : p));
+      const next = prev.map((p) => (p.id === productId ? { ...p, binCode: normalizedBin } : p));
       try {
         localStorage.setItem(STORAGE_KEY_PRODUCTS, JSON.stringify(next));
         syncAdminProductsToMerchant(next);
@@ -842,10 +849,27 @@ export function ProductsManager({
       }
       return next;
     });
-    const prod = products.find((p) => p.id === productId);
+
+    const result = await shiftProductBinInDatabase(productId, normalizedBin);
+    if (!result.ok) {
+      // Revert optimistic UI update if backend persistence failed
+      setProducts((prev) => {
+        const reverted = prev.map((p) => (p.id === productId ? { ...p, binCode: previousBin } : p));
+        try {
+          localStorage.setItem(STORAGE_KEY_PRODUCTS, JSON.stringify(reverted));
+          syncAdminProductsToMerchant(reverted);
+        } catch {
+          // ignore
+        }
+        return reverted;
+      });
+      triggerToast(result.error || `Failed to shift bin for ${prod?.fullSku || productId} to ${normalizedBin}.`);
+      return;
+    }
+
     if (prod) {
-      triggerToast(`Updated bin location for ${prod.fullSku} to ${nextBinCode}`);
-      approveProductInDatabase(productId, nextBinCode, prod.stock || 0, (prod.stock || 0) > 0);
+      syncProductBinToCachedOrders(prod, normalizedBin);
+      triggerToast(`Shifted bin location for ${prod.fullSku} from ${previousBin} to ${normalizedBin}`);
     }
   };
 

@@ -187,6 +187,9 @@ export class OrderRepository {
                   include: {
                     location: true,
                   },
+                  orderBy: {
+                    updatedAt: 'desc',
+                  },
                 },
               },
             },
@@ -240,6 +243,9 @@ export class OrderRepository {
                 inventoryItems: {
                   include: {
                     location: true,
+                  },
+                  orderBy: {
+                    updatedAt: 'desc',
                   },
                 },
               },
@@ -475,6 +481,9 @@ export class OrderRepository {
                 inventoryItems: {
                   include: {
                     location: true,
+                  },
+                  orderBy: {
+                    updatedAt: 'desc',
                   },
                 },
               },

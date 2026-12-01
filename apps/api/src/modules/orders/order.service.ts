@@ -14,12 +14,25 @@ import {
 
 @Injectable()
 export class OrderService {
+  private readonly inFlightOrderCreations = new Map<string, Promise<any>>();
+  private readonly completedIdempotentOrders = new Map<string, { order: any; expiresAt: number }>();
+  private static readonly IDEMPOTENCY_TTL_MS = 2 * 60 * 1000;
+
   constructor(
     private readonly orderRepository: OrderRepository,
     private readonly inventoryService: InventoryService,
     private readonly billingService: BillingService,
     private readonly prisma: PrismaService,
   ) {}
+
+  private pruneExpiredIdempotencyCache(now: number) {
+    if (this.completedIdempotentOrders.size <= 200) return;
+    for (const [key, entry] of this.completedIdempotentOrders.entries()) {
+      if (entry.expiresAt <= now) {
+        this.completedIdempotentOrders.delete(key);
+      }
+    }
+  }
 
   /**
    * BD Courier Customer Fraud & Delivery Ratio Shield
@@ -488,6 +501,7 @@ export class OrderService {
     payload: {
       merchantId?: string;
       merchantCode?: string;
+      idempotencyKey?: string;
       externalOrderId?: string;
       customerName: string;
       customerPhone: string;
@@ -528,15 +542,133 @@ export class OrderService {
       throw new BadRequestException('Order must have a valid custom memo template (memoCode is required).');
     }
 
-    // 1. Resolve merchant entity (guaranteeing valid PostgreSQL UUID foreign key)
-    const merchant = await this.resolveMerchant(
-      rawMerchant || payload.merchantId || payload.merchantCode,
-    );
+    const merchantScopeKey = String(
+      rawMerchant || payload.merchantId || payload.merchantCode || 'DEFAULT',
+    )
+      .trim()
+      .toUpperCase();
+    const rawIdemKey = payload.idempotencyKey?.trim();
+    const rawExtOrderId = payload.externalOrderId?.trim();
+    const dedupeKey = rawIdemKey
+      ? `idem:${merchantScopeKey}:${rawIdemKey}`
+      : rawExtOrderId
+        ? `ext:${merchantScopeKey}:${rawExtOrderId}`
+        : null;
+
+    if (dedupeKey) {
+      const now = Date.now();
+      const cached = this.completedIdempotentOrders.get(dedupeKey);
+      if (cached) {
+        if (cached.expiresAt > now) {
+          return cached.order;
+        }
+        this.completedIdempotentOrders.delete(dedupeKey);
+      }
+
+      const inFlight = this.inFlightOrderCreations.get(dedupeKey);
+      if (inFlight) {
+        return inFlight;
+      }
+    }
+
+    const execution = this.executeCreateOrder(rawMerchant, payload);
+
+    if (!dedupeKey) {
+      return execution;
+    }
+
+    this.inFlightOrderCreations.set(dedupeKey, execution);
+    try {
+      const created = await execution;
+      const now = Date.now();
+      this.pruneExpiredIdempotencyCache(now);
+      this.completedIdempotentOrders.set(dedupeKey, {
+        order: created,
+        expiresAt: now + OrderService.IDEMPOTENCY_TTL_MS,
+      });
+      return created;
+    } finally {
+      this.inFlightOrderCreations.delete(dedupeKey);
+    }
+  }
+
+  private async executeCreateOrder(
+    rawMerchant: string,
+    payload: {
+      merchantId?: string;
+      merchantCode?: string;
+      idempotencyKey?: string;
+      externalOrderId?: string;
+      customerName: string;
+      customerPhone: string;
+      customerAddress: string;
+      city?: string;
+      memoCode?: string;
+      courierProvider?: string;
+      totalAmount?: number;
+      codAmount?: number;
+      subtotal?: number;
+      deliveryFee?: number;
+      discount?: number;
+      advancePayment?: number;
+      paymentMethod?: string;
+      paymentStatus?: string;
+      advancePaymentMethod?: string;
+      advanceTrxId?: string;
+      timeline?: any;
+      allowBackorder?: boolean;
+      items: Array<{
+        variantId?: string | null;
+        productId?: string | null;
+        sku?: string | null;
+        title?: string | null;
+        productTitle?: string | null;
+        variantLabel?: string | null;
+        variant?: string | null;
+        quantity: number;
+        unitPrice?: number;
+      }>;
+    },
+  ) {
+    // 1 & 2. Resolve merchant entity and evaluate customer fraud ratio in parallel
+    const cleanPhone = (payload.customerPhone || '01700000000').trim();
+    const [merchant, fraudReport] = await Promise.all([
+      this.resolveMerchant(rawMerchant || payload.merchantId || payload.merchantCode),
+      this.evaluateCustomerFraudRatio(cleanPhone),
+    ]);
     const merchantId = merchant.id;
 
-    // 2. Evaluate Customer Fraud Ratio
-    const cleanPhone = (payload.customerPhone || '01700000000').trim();
-    const fraudReport = await this.evaluateCustomerFraudRatio(cleanPhone);
+    // Duplicate protection across retries / restarts for identical recent externalOrderId
+    const trimmedExtId = payload.externalOrderId?.trim();
+    if (trimmedExtId && typeof this.prisma.order?.findFirst === 'function') {
+      const recentCutoff = new Date(Date.now() - OrderService.IDEMPOTENCY_TTL_MS);
+      const existingRecentOrder = await this.prisma.order
+        .findFirst({
+          where: {
+            merchantId,
+            externalOrderId: trimmedExtId,
+            createdAt: { gte: recentCutoff },
+          },
+          include: {
+            items: {
+              include: {
+                variant: {
+                  include: {
+                    product: true,
+                  },
+                },
+              },
+            },
+          },
+        })
+        .catch(() => null);
+      if (existingRecentOrder) {
+        return {
+          ...existingRecentOrder,
+          fraudReport,
+        };
+      }
+    }
 
     // 3. Resolve items & attempt stock reservation
     let targetStatus: OrderStatus =

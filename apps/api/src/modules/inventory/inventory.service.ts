@@ -223,6 +223,17 @@ export class InventoryService {
   }
 
   /**
+   * Shift / Transfer a product (all variants & stock) from its current bin(s) to a new target bin
+   */
+  async transferProductBin(
+    productId: string,
+    binCode: string,
+    performedByUserId?: string,
+  ) {
+    return this.inventoryRepo.transferProductBin(productId, binCode, performedByUserId);
+  }
+
+  /**
    * Accept physical stock intake (Step 2 - Store Done):
    * Adds received quantity into warehouse bin and updates product stock
    */

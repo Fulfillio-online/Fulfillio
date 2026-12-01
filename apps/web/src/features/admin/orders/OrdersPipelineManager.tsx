@@ -28,6 +28,7 @@ import {
   WarehousePipelineOrder,
 } from './types';
 import { INITIAL_PIPELINE_ORDERS, STORAGE_KEY_ORDERS } from './mockData';
+import { STORAGE_KEY_BINS, cleanBinCode } from '@/features/admin/products/mockData';
 import { PipelineStageCards } from './components/PipelineStageCards';
 import { PipelineFiltersBar } from './components/PipelineFiltersBar';
 import { OrdersPickTab } from './components/tabs/OrdersPickTab';
@@ -38,6 +39,7 @@ import { MemoPreviewModal } from './components/modals/MemoPreviewModal';
 import { IsolatedPrintPortal } from './components/print/IsolatedPrintPortal';
 import {
   reconcileAdminOrdersWithMerchant,
+  refreshLocalOrderBinsFromCatalog,
   syncAdminOrdersToMerchant,
   fetchOrdersFromDatabase,
   updateOrderStatusInDatabase,
@@ -110,6 +112,31 @@ export function OrdersPipelineManager({
   const [courierFilter, setCourierFilter] = useState<string>('ALL');
   const [binFilter, setBinFilter] = useState<string>('ALL');
   const [staffFilter, setStaffFilter] = useState<string>('ALL');
+  const [warehouseBins, setWarehouseBins] = useState<string[] | null>(null);
+
+  const loadWarehouseBins = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const rawBins = localStorage.getItem(STORAGE_KEY_BINS);
+      if (rawBins === null) {
+        setWarehouseBins(null);
+        return;
+      }
+      const parsed = JSON.parse(rawBins);
+      if (Array.isArray(parsed)) {
+        const codes = Array.from(
+          new Set(
+            parsed
+              .map((b: any) => cleanBinCode(typeof b === 'string' ? b : b?.code))
+              .filter(Boolean)
+          )
+        ).sort();
+        setWarehouseBins(codes);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   // Pagination & Rows limit
   const [pageSize, setPageSize] = useState<number>(10);
@@ -175,7 +202,7 @@ export function OrdersPipelineManager({
             for (const r of reconciled) {
               const rClean = (r.id || '').replace(/^#/, '');
               if (!merged.some((m) => m.id === r.id || m.id === rClean)) {
-                merged.push(r);
+                merged.push(refreshLocalOrderBinsFromCatalog(r));
               }
             }
             reconciled = merged;
@@ -192,6 +219,7 @@ export function OrdersPipelineManager({
     };
 
     loadOrders();
+    loadWarehouseBins();
 
     const handleSync = (e: Event) => {
       const customEvent = e as CustomEvent<{ source?: string }>;
@@ -200,6 +228,7 @@ export function OrdersPipelineManager({
         setActiveWorker(getActiveWorkerSession());
       }
       loadOrders();
+      loadWarehouseBins();
     };
 
     window.addEventListener('fulfillio-warehouse-sync', handleSync);
@@ -208,7 +237,7 @@ export function OrdersPipelineManager({
       window.removeEventListener('fulfillio-warehouse-sync', handleSync);
       window.removeEventListener('storage', handleSync);
     };
-  }, [portalMode]);
+  }, [portalMode, loadWarehouseBins]);
 
   // Helper to update orders state and persist to localStorage
   const updateOrdersAndPersist = (
@@ -358,12 +387,12 @@ export function OrdersPipelineManager({
   const orderMatchesBinSet = useCallback(
     (order: WarehousePipelineOrder, targets: string[]) => {
       if (targets.length === 0) return false;
-      const targetSet = new Set(targets.map((t) => t.trim().toUpperCase()));
-      const primaryBin = String(order.bin || '').trim().toUpperCase();
+      const targetSet = new Set(targets.map((t) => cleanBinCode(t)).filter(Boolean));
+      const primaryBin = cleanBinCode(order.bin);
       if (primaryBin && targetSet.has(primaryBin)) return true;
       if (order.items && order.items.length > 0) {
         return order.items.some((it) => {
-          const itemBin = String(it.bin || '').trim().toUpperCase();
+          const itemBin = cleanBinCode(it.bin);
           return Boolean(itemBin && targetSet.has(itemBin));
         });
       }
@@ -418,21 +447,32 @@ export function OrdersPipelineManager({
     isOrderHandledByWorker,
   ]);
 
-  // Dynamic bin options from active orders + assigned bins
+  // Bin filter options: strictly sourced from actual Warehouse Bins registry when available
   const binOptions = useMemo<string[]>(() => {
-    const set = new Set<string>(myAssignedBins);
+    if (warehouseBins !== null) {
+      return warehouseBins;
+    }
+    // Fallback only if Warehouse Bins registry has not been initialized on this device
+    const ignored = new Set(['UNASSIGNED', 'PENDING APPROVAL', 'ASSIGNED ON INTAKE', 'N/A']);
+    const set = new Set<string>(myAssignedBins.map((b) => cleanBinCode(b)).filter(Boolean));
     for (const o of activePipelineOrders) {
-      const b = String(o.bin || '').trim().toUpperCase();
-      if (b && b !== 'UNASSIGNED') set.add(b);
+      const b = cleanBinCode(o.bin);
+      if (b && !ignored.has(b)) set.add(b);
       if (o.items) {
         for (const it of o.items) {
-          const ib = String(it.bin || '').trim().toUpperCase();
-          if (ib && ib !== 'UNASSIGNED') set.add(ib);
+          const ib = cleanBinCode(it.bin);
+          if (ib && !ignored.has(ib)) set.add(ib);
         }
       }
     }
     return Array.from(set).sort();
-  }, [activePipelineOrders, myAssignedBins]);
+  }, [warehouseBins, activePipelineOrders, myAssignedBins]);
+
+  useEffect(() => {
+    if (binFilter !== 'ALL' && binFilter !== 'MY_BINS' && !binOptions.includes(binFilter)) {
+      setBinFilter('ALL');
+    }
+  }, [binFilter, binOptions]);
 
   // Dynamic merchant options
   const merchants = useMemo(() => {
@@ -1506,30 +1546,8 @@ export function OrdersPipelineManager({
           const targetOrder = previewMemoOrder;
           setPreviewMemoOrder(null);
           if (targetOrder.stage === 'PACK') {
-            updateOrderStatusInDatabase(targetOrder.id, 'PACKED', {
-              isMemoPrinted: true,
-            }).catch(() => {});
-            updateOrdersAndPersist((prev) =>
-              prev.map((o) =>
-                o.id === targetOrder.id
-                  ? {
-                      ...o,
-                      stage: 'DISPATCH',
-                      dbStatus: 'PACKED',
-                      isMemoPrinted: true,
-                      ...stampOrderWithActor(
-                        o,
-                        'PACKED_AND_PRINTED',
-                        'DISPATCH',
-                        '4x6" Thermal Memo printed from preview'
-                      ),
-                    }
-                  : o
-              )
-            );
-            showToast(
-              `Printed 4x6" Thermal Invoice for ${targetOrder.id} & moved to 3. Courier Dispatch!`
-            );
+            setPendingAction({ type: 'PRINT_AND_PACK', orders: [targetOrder] });
+            return;
           }
           triggerIsolatedPrint('MEMOS', [targetOrder]);
         }}

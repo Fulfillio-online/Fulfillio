@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   X,
@@ -15,6 +15,7 @@ import {
   AlertCircle,
   CheckCircle,
   ChevronDown,
+  Loader2,
 } from 'lucide-react';
 import { MerchantOrderItem, OrderLineItem, ResellerMemo } from '../../types';
 import { OrderCartItem } from '../lib/orderCartStorage';
@@ -78,6 +79,8 @@ export function QuickOrderCheckoutModal({
   const [advanceTrxId, setAdvanceTrxId] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const idempotencyKeyRef = useRef<string>('');
 
   useEffect(() => {
     setMounted(true);
@@ -86,6 +89,7 @@ export function QuickOrderCheckoutModal({
   useEffect(() => {
     if (isOpen) {
       setPriceOverrides({});
+      idempotencyKeyRef.current = `quick-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     }
   }, [isOpen]);
 
@@ -138,6 +142,7 @@ export function QuickOrderCheckoutModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     const newErrors: Record<string, string> = {};
 
     if (!customerName.trim()) {
@@ -206,9 +211,15 @@ export function QuickOrderCheckoutModal({
       }
     }
 
+    submittingRef.current = true;
     setIsSubmitting(true);
 
     try {
+      const idempotencyKey =
+        idempotencyKeyRef.current ||
+        `quick-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      idempotencyKeyRef.current = idempotencyKey;
+
       const generatedId = `ORD-${Math.floor(1000 + Math.random() * 9000)}`;
       const isFullPaid = advancePayment >= orderTotal && orderTotal > 0;
       const isPartialPaid = advancePayment > 0 && advancePayment < orderTotal;
@@ -240,9 +251,10 @@ export function QuickOrderCheckoutModal({
         imageUrl: it.imageUrl,
       }));
 
-      const newOrder: MerchantOrderItem = {
+      const newOrder: MerchantOrderItem & { idempotencyKey?: string } = {
         id: generatedId,
         orderNumber: generatedId,
+        idempotencyKey,
         date: 'Today, Just now',
         customer: customerName.trim(),
         phone: customerPhone.trim(),
@@ -292,11 +304,13 @@ export function QuickOrderCheckoutModal({
         return;
       }
       onTriggerToast(`Order #${generatedId} successfully created with ${totalItemCount} item(s)!`);
+      idempotencyKeyRef.current = '';
       onClose();
     } catch (err) {
       console.error(err);
       onTriggerToast('Failed to create order. Please check inputs.');
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -304,7 +318,9 @@ export function QuickOrderCheckoutModal({
   return createPortal(
     <div
       className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-150"
-      onClick={onClose}
+      onClick={() => {
+        if (!submittingRef.current) onClose();
+      }}
     >
       <div
         className="bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 rounded-2xl w-full max-w-3xl max-h-[92vh] overflow-y-auto p-4 sm:p-6 space-y-5 shadow-2xl animate-in zoom-in-95 duration-150 text-slate-800 dark:text-slate-100 my-auto"
@@ -674,7 +690,11 @@ export function QuickOrderCheckoutModal({
               disabled={isSubmitting || !memos || memos.length === 0}
               className="px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold shadow-md shadow-orange-500/20 transition-all cursor-pointer flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <Package className="h-4 w-4" />
+              {isSubmitting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Package className="h-4 w-4" />
+              )}
               <span>
                 {isSubmitting
                   ? 'Placing Order...'

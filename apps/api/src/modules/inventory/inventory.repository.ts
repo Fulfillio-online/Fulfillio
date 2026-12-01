@@ -756,13 +756,41 @@ export class InventoryRepository {
       }
       const effectiveVariantQty = isStockAccepted ? Math.max(0, vStock) : 0;
 
-      const defaultItem = v.inventoryItems[0];
-      if (defaultItem) {
+      const existingAtTarget = v.inventoryItems.find((ii) => ii.locationId === defaultLocation.id);
+      const otherItems = v.inventoryItems.filter((ii) => ii.locationId !== defaultLocation.id);
+
+      if (existingAtTarget) {
+        const extraReserved = otherItems.reduce((sum, ii) => sum + (Number(ii.quantityReserved) || 0), 0);
+        const extraDamaged = otherItems.reduce((sum, ii) => sum + (Number(ii.quantityDamaged) || 0), 0);
+        if (otherItems.length > 0) {
+          await this.prisma.inventoryItem.deleteMany({
+            where: { id: { in: otherItems.map((ii) => ii.id) } },
+          });
+        }
         await this.prisma.inventoryItem.update({
-          where: { id: defaultItem.id },
+          where: { id: existingAtTarget.id },
+          data: {
+            quantityAvailable: effectiveVariantQty,
+            ...(extraReserved > 0 ? { quantityReserved: { increment: extraReserved } } : {}),
+            ...(extraDamaged > 0 ? { quantityDamaged: { increment: extraDamaged } } : {}),
+          },
+        });
+      } else if (v.inventoryItems.length > 0) {
+        const [primaryItem, ...extraItems] = v.inventoryItems;
+        const extraReserved = extraItems.reduce((sum, ii) => sum + (Number(ii.quantityReserved) || 0), 0);
+        const extraDamaged = extraItems.reduce((sum, ii) => sum + (Number(ii.quantityDamaged) || 0), 0);
+        if (extraItems.length > 0) {
+          await this.prisma.inventoryItem.deleteMany({
+            where: { id: { in: extraItems.map((ii) => ii.id) } },
+          });
+        }
+        await this.prisma.inventoryItem.update({
+          where: { id: primaryItem.id },
           data: {
             quantityAvailable: effectiveVariantQty,
             locationId: defaultLocation.id,
+            ...(extraReserved > 0 ? { quantityReserved: { increment: extraReserved } } : {}),
+            ...(extraDamaged > 0 ? { quantityDamaged: { increment: extraDamaged } } : {}),
           },
         });
       } else {
@@ -793,6 +821,201 @@ export class InventoryRepository {
         } catch {}
       }
     }
+
+    return this.findProductById(existing.id);
+  }
+
+  /**
+   * Shift / Transfer a product (all its variants & inventory items) from its current bin(s) to a new target bin.
+   * Consolidates all non-damaged InventoryItem rows for each variant into the target location without
+   * mutating stock quantities or hitting (variantId, locationId) unique constraint conflicts.
+   */
+  async transferProductBin(
+    productId: string,
+    rawBinCode: string,
+    performedByUserId?: string,
+  ) {
+    const binCode = String(rawBinCode || '').trim().toUpperCase();
+    if (!binCode || binCode === 'PENDING APPROVAL' || binCode === 'ASSIGNED ON INTAKE' || binCode === 'UNASSIGNED') {
+      throw new BadRequestException('A valid target bin code is required.');
+    }
+
+    await this.ensureProductImagesColumn();
+
+    const searchConditions: any[] = [
+      { id: productId },
+      { baseSku: productId },
+    ];
+
+    let existing = await this.prisma.product.findFirst({
+      where: { OR: searchConditions },
+      include: {
+        variants: {
+          include: {
+            inventoryItems: {
+              include: { location: true },
+            },
+          },
+        },
+      },
+    });
+
+    if (!existing) {
+      const variant = await this.prisma.productVariant.findFirst({
+        where: { OR: [{ id: productId }, { sku: productId }] },
+        include: {
+          product: {
+            include: {
+              variants: {
+                include: {
+                  inventoryItems: {
+                    include: { location: true },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+      if (variant?.product) {
+        existing = variant.product;
+      }
+    }
+
+    if (!existing) {
+      throw new BadRequestException(`Product with ID '${productId}' not found.`);
+    }
+
+    const binParts = binCode.split('-');
+    const targetLocation = await this.upsertLocation({
+      zone: binParts[0] || 'A',
+      aisle: binParts[1] || '01',
+      rack: binParts[2] || '01',
+      shelf: binParts[3] || '01',
+      binCode,
+    });
+
+    await this.prisma.$transaction(async (tx) => {
+      for (const v of existing!.variants) {
+        const previousBins = Array.from(
+          new Set(
+            [
+              v.defaultBinCode,
+              ...(v.inventoryItems || [])
+                .filter((ii) => !ii.location?.isDamaged)
+                .map((ii) => ii.location?.binCode),
+            ]
+              .map((b) => String(b || '').trim().toUpperCase())
+              .filter((b) => Boolean(b) && b !== binCode),
+          ),
+        );
+
+        await tx.productVariant.update({
+          where: { id: v.id },
+          data: { defaultBinCode: binCode },
+        });
+
+        const movableItems = (v.inventoryItems || []).filter((ii) => !ii.location?.isDamaged);
+        const existingAtTarget = movableItems.find((ii) => ii.locationId === targetLocation.id);
+        const otherItems = movableItems.filter((ii) => ii.locationId !== targetLocation.id);
+
+        if (existingAtTarget) {
+          const totalAvailable = movableItems.reduce(
+            (sum, ii) => sum + (Number(ii.quantityAvailable) || 0),
+            0,
+          );
+          const totalReserved = movableItems.reduce(
+            (sum, ii) => sum + (Number(ii.quantityReserved) || 0),
+            0,
+          );
+          const totalDamaged = movableItems.reduce(
+            (sum, ii) => sum + (Number(ii.quantityDamaged) || 0),
+            0,
+          );
+          const maxReorder = movableItems.reduce(
+            (max, ii) => Math.max(max, Number(ii.reorderPoint) || 10),
+            10,
+          );
+
+          if (otherItems.length > 0) {
+            await tx.inventoryItem.deleteMany({
+              where: { id: { in: otherItems.map((ii) => ii.id) } },
+            });
+          }
+
+          await tx.inventoryItem.update({
+            where: { id: existingAtTarget.id },
+            data: {
+              quantityAvailable: totalAvailable,
+              quantityReserved: totalReserved,
+              quantityDamaged: totalDamaged,
+              reorderPoint: maxReorder,
+            },
+          });
+        } else if (movableItems.length > 0) {
+          const [primaryItem, ...extraItems] = movableItems;
+          const totalAvailable = movableItems.reduce(
+            (sum, ii) => sum + (Number(ii.quantityAvailable) || 0),
+            0,
+          );
+          const totalReserved = movableItems.reduce(
+            (sum, ii) => sum + (Number(ii.quantityReserved) || 0),
+            0,
+          );
+          const totalDamaged = movableItems.reduce(
+            (sum, ii) => sum + (Number(ii.quantityDamaged) || 0),
+            0,
+          );
+          const maxReorder = movableItems.reduce(
+            (max, ii) => Math.max(max, Number(ii.reorderPoint) || 10),
+            10,
+          );
+
+          if (extraItems.length > 0) {
+            await tx.inventoryItem.deleteMany({
+              where: { id: { in: extraItems.map((ii) => ii.id) } },
+            });
+          }
+
+          await tx.inventoryItem.update({
+            where: { id: primaryItem.id },
+            data: {
+              locationId: targetLocation.id,
+              quantityAvailable: totalAvailable,
+              quantityReserved: totalReserved,
+              quantityDamaged: totalDamaged,
+              reorderPoint: maxReorder,
+            },
+          });
+        } else {
+          await tx.inventoryItem.create({
+            data: {
+              variantId: v.id,
+              locationId: targetLocation.id,
+              quantityAvailable: 0,
+              quantityReserved: 0,
+              quantityDamaged: 0,
+            },
+          });
+        }
+
+        try {
+          await tx.inventoryAuditLog.create({
+            data: {
+              merchantId: existing!.merchantId,
+              variantId: v.id,
+              quantityDelta: 0,
+              reason: StockMovementReason.MANUAL_ADJUSTMENT,
+              performedByUserId: performedByUserId || null,
+              notes:
+                previousBins.length > 0
+                  ? `Shifted warehouse bin from ${previousBins.join(', ')} to ${binCode}`
+                  : `Assigned warehouse bin ${binCode}`,
+            },
+          });
+        } catch {}
+      }
+    });
 
     return this.findProductById(existing.id);
   }
@@ -878,13 +1101,42 @@ export class InventoryRepository {
         data: { defaultBinCode: binCode },
       });
 
-      const defaultItem = v.inventoryItems[0];
-      if (defaultItem) {
+      const existingAtTarget = v.inventoryItems.find((ii) => ii.locationId === targetLocation.id);
+      const otherItems = v.inventoryItems.filter((ii) => ii.locationId !== targetLocation.id);
+      if (existingAtTarget) {
+        const extraAvailable = otherItems.reduce((sum, ii) => sum + (Number(ii.quantityAvailable) || 0), 0);
+        const extraReserved = otherItems.reduce((sum, ii) => sum + (Number(ii.quantityReserved) || 0), 0);
+        const extraDamaged = otherItems.reduce((sum, ii) => sum + (Number(ii.quantityDamaged) || 0), 0);
+        if (otherItems.length > 0) {
+          await this.prisma.inventoryItem.deleteMany({
+            where: { id: { in: otherItems.map((ii) => ii.id) } },
+          });
+        }
         await this.prisma.inventoryItem.update({
-          where: { id: defaultItem.id },
+          where: { id: existingAtTarget.id },
           data: {
-            quantityAvailable: { increment: intakeQty },
+            quantityAvailable: { increment: intakeQty + extraAvailable },
+            ...(extraReserved > 0 ? { quantityReserved: { increment: extraReserved } } : {}),
+            ...(extraDamaged > 0 ? { quantityDamaged: { increment: extraDamaged } } : {}),
+          },
+        });
+      } else if (v.inventoryItems.length > 0) {
+        const [primaryItem, ...extraItems] = v.inventoryItems;
+        const extraAvailable = extraItems.reduce((sum, ii) => sum + (Number(ii.quantityAvailable) || 0), 0);
+        const extraReserved = extraItems.reduce((sum, ii) => sum + (Number(ii.quantityReserved) || 0), 0);
+        const extraDamaged = extraItems.reduce((sum, ii) => sum + (Number(ii.quantityDamaged) || 0), 0);
+        if (extraItems.length > 0) {
+          await this.prisma.inventoryItem.deleteMany({
+            where: { id: { in: extraItems.map((ii) => ii.id) } },
+          });
+        }
+        await this.prisma.inventoryItem.update({
+          where: { id: primaryItem.id },
+          data: {
+            quantityAvailable: { increment: intakeQty + extraAvailable },
             locationId: targetLocation.id,
+            ...(extraReserved > 0 ? { quantityReserved: { increment: extraReserved } } : {}),
+            ...(extraDamaged > 0 ? { quantityDamaged: { increment: extraDamaged } } : {}),
           },
         });
       } else {
@@ -1613,6 +1865,10 @@ export class InventoryRepository {
           });
 
           for (const v of product.variants) {
+            await tx.productVariant.update({
+              where: { id: v.id },
+              data: { defaultBinCode: assignedBin },
+            });
             await tx.inventoryItem.upsert({
               where: {
                 variantId_locationId: {
@@ -2608,6 +2864,10 @@ export class InventoryRepository {
         });
 
         for (const v of p.variants) {
+          await tx.productVariant.update({
+            where: { id: v.id },
+            data: { defaultBinCode: assignedBin },
+          });
           await tx.inventoryItem.upsert({
             where: {
               variantId_locationId: {

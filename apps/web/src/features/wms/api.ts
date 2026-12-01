@@ -85,6 +85,14 @@ interface BackendOrderListResponse {
 export function mapBackendOrderToWms(order: BackendOrder): WmsOrder {
   const firstItem = order.items && order.items.length > 0 ? order.items[0] : null;
   const variant = firstItem?.variant;
+  const rawDefaultBin = variant?.defaultBinCode?.trim();
+  const validDefaultBin =
+    rawDefaultBin &&
+    rawDefaultBin !== 'Pending Approval' &&
+    rawDefaultBin !== 'Assigned on intake' &&
+    rawDefaultBin !== 'Unassigned'
+      ? rawDefaultBin.toUpperCase()
+      : null;
   const locationBin =
     variant?.inventoryItems && variant.inventoryItems.length > 0
       ? variant.inventoryItems[0]?.location?.binCode
@@ -130,7 +138,7 @@ export function mapBackendOrderToWms(order: BackendOrder): WmsOrder {
     itemTitle: variant?.product?.title || variant?.title || 'Retail Product',
     variant: variant?.title || 'Standard',
     sku: variant?.sku || 'SKU-UNKNOWN',
-    bin: locationBin || variant?.defaultBinCode || 'A-01-02-03',
+    bin: validDefaultBin || locationBin || 'A-01-02',
     qty: firstItem?.quantity || 1,
     memoCode: order.memoCode || 'MEMO-DEFAULT',
     reseller: order.merchant?.businessName || 'Urban Threads BD',

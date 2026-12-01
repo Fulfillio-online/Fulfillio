@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import {
   MerchantAsnRecord,
   MerchantOrderItem,
@@ -206,6 +206,7 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
   const [categories, setCategories] = useState<MerchantCategoryItem[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const isCreatingOrderRef = useRef(false);
 
   // Load active merchant session & scoped data
   useEffect(() => {
@@ -1500,13 +1501,16 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
   };
 
   const createOrder = async (
-    rawOrder: MerchantOrderItem,
+    rawOrder: MerchantOrderItem & { idempotencyKey?: string },
     productIdOrItems?: string | OrderStockItemOp[],
     qty?: number
   ): Promise<{ ok: boolean; error?: string }> => {
+    if (isCreatingOrderRef.current) {
+      return { ok: false, error: 'Order submission is already in progress. Please wait...' };
+    }
     const cleanId = (rawOrder.id || rawOrder.orderNumber || `ORD-${Date.now()}`).replace(/^#/, '').trim();
     const cleanOrderNumber = (rawOrder.orderNumber || cleanId).replace(/^#/, '').trim();
-    const order: MerchantOrderItem = {
+    const order: MerchantOrderItem & { idempotencyKey?: string } = {
       ...rawOrder,
       id: cleanId,
       orderNumber: cleanOrderNumber,
@@ -1619,7 +1623,13 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
     }
 
     // 1. Upload order directly to PostgreSQL backend FIRST before mutating local stock
-    const res = await merchantApi.createOrder(order);
+    isCreatingOrderRef.current = true;
+    let res: { ok: boolean; data?: any; error?: string };
+    try {
+      res = await merchantApi.createOrder(order);
+    } finally {
+      isCreatingOrderRef.current = false;
+    }
 
     if (!res.ok) {
       console.warn('Backend order upload failed:', res.error);
@@ -1628,50 +1638,63 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
       return { ok: false, error: err };
     }
 
-    // 2. Apply accurate multi-variant local deduction immediately, then sync with Admin & DB
+    const createdServerOrder = res.data;
+    const confirmedOrder: MerchantOrderItem = {
+      ...order,
+      id: String(createdServerOrder?.id || order.id).replace(/^#/, '').trim(),
+      orderNumber: String(
+        createdServerOrder?.externalOrderId ||
+          createdServerOrder?.orderNumber ||
+          order.orderNumber ||
+          createdServerOrder?.id ||
+          order.id
+      )
+        .replace(/^#/, '')
+        .trim(),
+      status: createdServerOrder?.status || order.status || 'ALLOCATED',
+    };
+
+    // 2. Apply accurate multi-variant local deduction and insert the confirmed order immediately
     const latestProducts = applyOrderStockOpsToProducts(products, itemsToDeduct, -1);
     setProducts(latestProducts);
+    setOrders((prev) => {
+      const deduped = prev.filter(
+        (existing) =>
+          existing.id !== confirmedOrder.id &&
+          existing.orderNumber !== confirmedOrder.orderNumber
+      );
+      const next = [confirmedOrder, ...deduped];
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(getMerchantOrdersKey(profile.merchantCode), JSON.stringify(next));
+      }
+      return next;
+    });
     if (typeof window !== 'undefined') {
       localStorage.setItem(getMerchantProductsKey(profile.merchantCode), JSON.stringify(latestProducts));
     }
 
-    // 3. Refresh orders & products from PostgreSQL so UI always mirrors true DB balances
-    try {
-      const [serverOrds, serverProds] = await Promise.all([
-        merchantApi.getOrders(),
-        merchantApi.getProducts(),
-      ]);
-      if (serverOrds && serverOrds.length > 0) {
-        setOrders(serverOrds);
-        if (typeof window !== 'undefined') {
-          localStorage.setItem(getMerchantOrdersKey(profile.merchantCode), JSON.stringify(serverOrds));
-        }
-      } else {
-        setOrders((prev) => {
-          const next = [order, ...prev];
-          if (typeof window !== 'undefined') {
-            localStorage.setItem(getMerchantOrdersKey(profile.merchantCode), JSON.stringify(next));
-          }
-          return next;
-        });
-      }
-      if (serverProds && serverProds.length > 0) {
-        setProducts(serverProds);
-        if (typeof window !== 'undefined') {
-          localStorage.setItem(getMerchantProductsKey(profile.merchantCode), JSON.stringify(serverProds));
-        }
-      }
-    } catch {
-      setOrders((prev) => {
-        const next = [order, ...prev];
-        if (typeof window !== 'undefined') {
-          localStorage.setItem(getMerchantOrdersKey(profile.merchantCode), JSON.stringify(next));
-        }
-        return next;
-      });
-    }
+    syncMerchantOrderCreatedToAdmin(confirmedOrder, itemsToDeduct, latestProducts, memoList, profile);
 
-    syncMerchantOrderCreatedToAdmin(order, itemsToDeduct, latestProducts, memoList, profile);
+    // 3. Reconcile orders & products from PostgreSQL in the background (non-blocking for instant modal close)
+    const activeMerchantCode = profile.merchantCode;
+    void Promise.all([merchantApi.getOrders(), merchantApi.getProducts()])
+      .then(([serverOrds, serverProds]) => {
+        if (serverOrds && serverOrds.length > 0) {
+          setOrders(serverOrds);
+          if (typeof window !== 'undefined') {
+            localStorage.setItem(getMerchantOrdersKey(activeMerchantCode), JSON.stringify(serverOrds));
+          }
+        }
+        if (serverProds && serverProds.length > 0) {
+          setProducts(serverProds);
+          if (typeof window !== 'undefined') {
+            localStorage.setItem(getMerchantProductsKey(activeMerchantCode), JSON.stringify(serverProds));
+          }
+        }
+      })
+      .catch(() => {
+        // Optimistic confirmed state is already applied
+      });
     showToast(
       `অর্ডার ${order.orderNumber || order.id} সফলভাবে PostgreSQL ডাটাবেজে সেভ হয়েছে!`
     );

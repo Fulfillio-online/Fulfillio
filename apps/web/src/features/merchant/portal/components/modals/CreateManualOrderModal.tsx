@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import Image from 'next/image';
 import {
@@ -22,6 +22,7 @@ import {
   Layers,
   Palette,
   Check,
+  Loader2,
 } from 'lucide-react';
 import { MerchantOrderItem, MerchantProductItem, ResellerMemo, OrderLineItem } from '../../types';
 import { ProductThumbnail } from '../../products/components/ProductThumbnail';
@@ -317,10 +318,19 @@ export function CreateManualOrderModal({
   onTriggerToast,
 }: CreateManualOrderModalProps) {
   const [mounted, setMounted] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const idempotencyKeyRef = useRef<string>('');
 
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  useEffect(() => {
+    if (isOpen) {
+      idempotencyKeyRef.current = `manual-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    }
+  }, [isOpen]);
 
   // Lock body scroll and handle Escape key
   useEffect(() => {
@@ -329,7 +339,7 @@ export function CreateManualOrderModal({
     document.body.style.overflow = 'hidden';
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !submittingRef.current) onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
 
@@ -630,6 +640,7 @@ export function CreateManualOrderModal({
   // Form Submit Handler
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
 
     if (!orderCustomer.trim()) {
       onTriggerToast('Please enter customer name.');
@@ -722,136 +733,153 @@ export function CreateManualOrderModal({
       return;
     }
 
-    const newOrderId = `ORD-${Math.floor(1000 + Math.random() * 9000)}`;
+    submittingRef.current = true;
+    setIsSubmitting(true);
 
-    const isFullPaid = advancePayment >= orderTotal;
-    const isPartialPaid = advancePayment > 0 && advancePayment < orderTotal;
-    const paymentStatus: 'Paid' | 'Unpaid' | 'Partial' = isFullPaid
-      ? 'Paid'
-      : isPartialPaid
-      ? 'Partial'
-      : 'Unpaid';
+    try {
+      const idempotencyKey =
+        idempotencyKeyRef.current ||
+        `manual-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      idempotencyKeyRef.current = idempotencyKey;
 
-    const paymentMethodLabel = isFullPaid
-      ? `${advanceMethod} (100% Advance)`
-      : isPartialPaid
-      ? `Partial (${advanceMethod} Adv + COD)`
-      : 'Cash on Delivery';
+      const newOrderId = `ORD-${Math.floor(1000 + Math.random() * 9000)}`;
 
-    const lineItems: OrderLineItem[] = items.map((it) => ({
-      id: it.selectedVariantId || it.productId,
-      productId: it.productId,
-      variantId: it.selectedVariantId,
-      title: it.title,
-      variant: it.variantLabel,
-      color: it.selectedColor,
-      size: it.selectedSize,
-      sku: it.sku,
-      price: it.unitPrice,
-      basePrice: it.declaredPrice,
-      quantity: it.qty,
-      total: it.unitPrice * it.qty,
-      imageUrl: it.imageUrl,
-    }));
+      const isFullPaid = advancePayment >= orderTotal;
+      const isPartialPaid = advancePayment > 0 && advancePayment < orderTotal;
+      const paymentStatus: 'Paid' | 'Unpaid' | 'Partial' = isFullPaid
+        ? 'Paid'
+        : isPartialPaid
+        ? 'Partial'
+        : 'Unpaid';
 
-    const newOrder: MerchantOrderItem = {
-      id: newOrderId,
-      orderNumber: newOrderId,
-      date: 'Today, Just now',
-      customer: orderCustomer.trim(),
-      phone: orderPhone.trim(),
-      address: orderAddress.trim(),
-      city: orderCity.trim() || 'Dhaka',
-      productId: items[0].productId,
-      items: items.map((it) => `${it.title} (${it.variantLabel}) x ${it.qty}`).join(', '),
-      qty: totalQty,
-      amount: orderTotal,
-      subtotal,
-      deliveryFee,
-      discount,
-      advancePayment,
-      codAmount,
-      memoCode: orderMemoCode,
-      status: 'PENDING',
-      courier: orderCourier,
-      paymentMethod: paymentMethodLabel,
-      paymentStatus,
-      advancePaymentMethod: advancePayment > 0 ? advanceMethod : undefined,
-      advanceTrxId: advancePayment > 0 && advanceTrxId ? advanceTrxId.trim() : undefined,
-      lineItems,
-      timeline: [
-        {
-          title: 'Order Created (Manual)',
-          description: `Order created by merchant. ${
-            advancePayment > 0
-              ? `Advance received: ৳${advancePayment.toLocaleString()} (${advanceMethod}). COD: ৳${codAmount.toLocaleString()}`
-              : `Full COD collection: ৳${codAmount.toLocaleString()}`
-          }`,
-          timestamp: 'Just now',
-          isCompleted: true,
-        },
-      ],
-    };
+      const paymentMethodLabel = isFullPaid
+        ? `${advanceMethod} (100% Advance)`
+        : isPartialPaid
+        ? `Partial (${advanceMethod} Adv + COD)`
+        : 'Cash on Delivery';
 
-    // Deduct stock for all items (including variant-level stock)
-    const itemsToDeduct = items.map((it) => ({
-      productId: it.productId,
-      qty: it.qty,
-      variantId: it.selectedVariantId,
-      variantSku: it.sku,
-      color: it.selectedColor,
-      size: it.selectedSize,
-    }));
+      const lineItems: OrderLineItem[] = items.map((it) => ({
+        id: it.selectedVariantId || it.productId,
+        productId: it.productId,
+        variantId: it.selectedVariantId,
+        title: it.title,
+        variant: it.variantLabel,
+        color: it.selectedColor,
+        size: it.selectedSize,
+        sku: it.sku,
+        price: it.unitPrice,
+        basePrice: it.declaredPrice,
+        quantity: it.qty,
+        total: it.unitPrice * it.qty,
+        imageUrl: it.imageUrl,
+      }));
 
-    const result = await onCreateOrder(newOrder, itemsToDeduct);
-    if (result && typeof result === 'object' && 'ok' in result && !result.ok) {
-      return;
+      const newOrder: MerchantOrderItem & { idempotencyKey?: string } = {
+        id: newOrderId,
+        orderNumber: newOrderId,
+        idempotencyKey,
+        date: 'Today, Just now',
+        customer: orderCustomer.trim(),
+        phone: orderPhone.trim(),
+        address: orderAddress.trim(),
+        city: orderCity.trim() || 'Dhaka',
+        productId: items[0].productId,
+        items: items.map((it) => `${it.title} (${it.variantLabel}) x ${it.qty}`).join(', '),
+        qty: totalQty,
+        amount: orderTotal,
+        subtotal,
+        deliveryFee,
+        discount,
+        advancePayment,
+        codAmount,
+        memoCode: orderMemoCode,
+        status: 'PENDING',
+        courier: orderCourier,
+        paymentMethod: paymentMethodLabel,
+        paymentStatus,
+        advancePaymentMethod: advancePayment > 0 ? advanceMethod : undefined,
+        advanceTrxId: advancePayment > 0 && advanceTrxId ? advanceTrxId.trim() : undefined,
+        lineItems,
+        timeline: [
+          {
+            title: 'Order Created (Manual)',
+            description: `Order created by merchant. ${
+              advancePayment > 0
+                ? `Advance received: ৳${advancePayment.toLocaleString()} (${advanceMethod}). COD: ৳${codAmount.toLocaleString()}`
+                : `Full COD collection: ৳${codAmount.toLocaleString()}`
+            }`,
+            timestamp: 'Just now',
+            isCompleted: true,
+          },
+        ],
+      };
+
+      // Deduct stock for all items (including variant-level stock)
+      const itemsToDeduct = items.map((it) => ({
+        productId: it.productId,
+        qty: it.qty,
+        variantId: it.selectedVariantId,
+        variantSku: it.sku,
+        color: it.selectedColor,
+        size: it.selectedSize,
+      }));
+
+      const result = await onCreateOrder(newOrder, itemsToDeduct);
+      if (result && typeof result === 'object' && 'ok' in result && !result.ok) {
+        return;
+      }
+
+      // Reset form fields for next manual order
+      idempotencyKeyRef.current = '';
+      setOrderCustomer('');
+      setOrderPhone('');
+      setOrderAddress('');
+      setDiscount(0);
+      setAdvancePayment(0);
+      setAdvanceTrxId('');
+      const firstProd = products.find(isEligibleProductForOrder) || products[0];
+      if (firstProd) {
+        const cfg = resolveVariantConfig(firstProd);
+        const basePrice = cfg.basePrice || firstProd.price || 0;
+        setItems([
+          {
+            rowId: `row-${Date.now()}-1`,
+            productId: firstProd.id,
+            title: firstProd.title,
+            variantLabel: cfg.variantLabel,
+            sku: cfg.sku,
+            unitPrice: basePrice,
+            declaredPrice: basePrice,
+            qty: cfg.maxStock > 0 ? 1 : 0,
+            maxStock: cfg.maxStock,
+            imageUrl: cfg.imageUrl,
+            selectedColor: cfg.selectedColor,
+            selectedSize: cfg.selectedSize,
+            selectedVariantId: cfg.selectedVariantId,
+          },
+        ]);
+      }
+      onClose();
+
+      onTriggerToast(
+        `Order ${newOrderId} created with ${items.length} product(s)! ${
+          codAmount === 0
+            ? 'Full Paid (৳0 COD)'
+            : `COD to Collect: ৳${codAmount.toLocaleString()}`
+        }`
+      );
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
     }
-
-    // Reset form fields for next manual order
-    setOrderCustomer('');
-    setOrderPhone('');
-    setOrderAddress('');
-    setDiscount(0);
-    setAdvancePayment(0);
-    setAdvanceTrxId('');
-    const firstProd = products.find(isEligibleProductForOrder) || products[0];
-    if (firstProd) {
-      const cfg = resolveVariantConfig(firstProd);
-      const basePrice = cfg.basePrice || firstProd.price || 0;
-      setItems([
-        {
-          rowId: `row-${Date.now()}-1`,
-          productId: firstProd.id,
-          title: firstProd.title,
-          variantLabel: cfg.variantLabel,
-          sku: cfg.sku,
-          unitPrice: basePrice,
-          declaredPrice: basePrice,
-          qty: cfg.maxStock > 0 ? 1 : 0,
-          maxStock: cfg.maxStock,
-          imageUrl: cfg.imageUrl,
-          selectedColor: cfg.selectedColor,
-          selectedSize: cfg.selectedSize,
-          selectedVariantId: cfg.selectedVariantId,
-        },
-      ]);
-    }
-    onClose();
-
-    onTriggerToast(
-      `Order ${newOrderId} created with ${items.length} product(s)! ${
-        codAmount === 0
-          ? 'Full Paid (৳0 COD)'
-          : `COD to Collect: ৳${codAmount.toLocaleString()}`
-      }`
-    );
   };
 
   return createPortal(
     <div
       className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto animate-in fade-in duration-150"
-      onClick={onClose}
+      onClick={() => {
+        if (!submittingRef.current) onClose();
+      }}
     >
       <div
         className="bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 rounded-2xl w-full max-w-4xl max-h-[92vh] overflow-y-auto p-4 sm:p-7 space-y-6 shadow-2xl animate-in zoom-in-95 duration-150 text-slate-800 dark:text-slate-100 my-auto"
@@ -875,7 +903,8 @@ export function CreateManualOrderModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-navy-800 transition-colors cursor-pointer"
+            disabled={isSubmitting}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-navy-800 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             aria-label="Close"
           >
             <X className="h-5 w-5" />
@@ -1630,18 +1659,25 @@ export function CreateManualOrderModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-5 py-2.5 rounded-xl bg-slate-100 dark:bg-navy-800 hover:bg-slate-200 dark:hover:bg-navy-700 text-slate-700 dark:text-slate-300 text-xs font-bold transition-colors cursor-pointer border border-slate-200 dark:border-white/10"
+              disabled={isSubmitting}
+              className="px-5 py-2.5 rounded-xl bg-slate-100 dark:bg-navy-800 hover:bg-slate-200 dark:hover:bg-navy-700 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 dark:text-slate-300 text-xs font-bold transition-colors cursor-pointer border border-slate-200 dark:border-white/10"
             >
               Cancel
             </button>
             <button
               type="submit"
-              disabled={eligibleProducts.length === 0 || !memoList || memoList.length === 0}
+              disabled={isSubmitting || eligibleProducts.length === 0 || !memoList || memoList.length === 0}
               className="px-6 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold transition-all shadow-md shadow-orange-500/20 flex items-center gap-2 cursor-pointer active:scale-95"
             >
-              <Sparkles className="h-4 w-4" />
+              {isSubmitting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Sparkles className="h-4 w-4" />
+              )}
               <span>
-                {eligibleProducts.length === 0
+                {isSubmitting
+                  ? 'Confirming Order...'
+                  : eligibleProducts.length === 0
                   ? 'Awaiting Approved Warehouse Stock'
                   : !memoList || memoList.length === 0
                   ? 'Create Memo Template First'
