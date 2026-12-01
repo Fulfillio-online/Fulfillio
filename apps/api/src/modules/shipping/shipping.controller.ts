@@ -12,49 +12,58 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ShippingService } from './shipping.service';
-import { CourierProvider } from '@fulfillio/contracts';
+import { CourierProvider, UserRole } from '@fulfillio/contracts';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { JwtOrApiKeyGuard } from '../auth/guards/jwt-or-api-key.guard';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import { Roles } from '../../common/decorators/roles.decorator';
+import { RateLimit } from '../../common/decorators/rate-limit.decorator';
+import { resolveOptionalScopedMerchant } from '../../common/utils/tenant-scope.util';
 
 @Controller('shipping')
 export class ShippingController {
   constructor(private readonly shippingService: ShippingService) {}
 
   // =========================================================================
-  // COURIER INTEGRATIONS (DB-BACKED, ENCRYPTED)
+  // COURIER INTEGRATIONS (DB-BACKED, ENCRYPTED — ADMIN / STAFF ONLY)
   // =========================================================================
 
   @Get('integrations')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async listIntegrations() {
     return this.shippingService.listIntegrations();
   }
 
   @Put('integrations/:provider')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN)
   async upsertIntegration(@Param('provider') provider: string, @Body() body: any) {
     return this.shippingService.upsertIntegration(provider, body);
   }
 
   @Post('integrations/:provider/test')
   @HttpCode(200)
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN)
   async testConnection(@Param('provider') provider: string) {
     return this.shippingService.testConnection(provider);
   }
 
   @Get('integrations/:provider/balance')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN)
   async getBalance(@Param('provider') provider: string) {
     return this.shippingService.getCourierBalance(provider);
   }
 
   // =========================================================================
-  // CONSIGNMENT BOOKING (SINGLE & BULK)
+  // CONSIGNMENT BOOKING (SINGLE & BULK — STAFF / ADMIN ONLY)
   // =========================================================================
 
   @Post('book')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async book(@Body() body: any) {
     return this.shippingService.bookConsignment(body.orderId, body.provider, {
       note: body.note,
@@ -67,7 +76,8 @@ export class ShippingController {
   }
 
   @Post('book/bulk')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async bookBulk(@Body() body: any) {
     return this.shippingService.bookBulkConsignments(body.orderIds || [], body.provider);
   }
@@ -78,24 +88,28 @@ export class ShippingController {
 
   @Post('orders/:orderId/sync-status')
   @HttpCode(200)
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async syncOrderStatus(@Param('orderId') orderId: string) {
     return this.shippingService.syncOrderCourierStatus(orderId);
   }
 
   @Get('orders/:orderId/tracking-history')
-  @UseGuards(JwtOrApiKeyGuard)
-  async getOrderTrackingHistory(@Param('orderId') orderId: string) {
-    return this.shippingService.getOrderTrackingHistory(orderId);
+  @UseGuards(JwtOrApiKeyGuard, RolesGuard)
+  async getOrderTrackingHistory(@Req() req: any, @Param('orderId') orderId: string) {
+    const scopedMerchantId = resolveOptionalScopedMerchant(req);
+    return this.shippingService.getOrderTrackingHistory(orderId, scopedMerchantId);
   }
 
   @Post('orders/:orderId/return-request')
-  @UseGuards(JwtOrApiKeyGuard)
+  @UseGuards(JwtOrApiKeyGuard, RolesGuard)
   async createReturnRequest(
+    @Req() req: any,
     @Param('orderId') orderId: string,
     @Body('reason') reason?: string,
   ) {
-    return this.shippingService.createCourierReturnRequest(orderId, reason);
+    const scopedMerchantId = resolveOptionalScopedMerchant(req);
+    return this.shippingService.createCourierReturnRequest(orderId, reason, scopedMerchantId);
   }
 
   // =========================================================================
@@ -103,15 +117,17 @@ export class ShippingController {
   // =========================================================================
 
   @Get('manifest/:provider')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async getManifest(@Param('provider') provider: CourierProvider) {
     return this.shippingService.generateHandoverManifest(provider);
   }
 
   /**
-   * Public tracking lookup (No JWT required)
+   * Public tracking lookup (No JWT required, rate-limited, minimal non-PII response)
    */
   @Get('tracking/:code')
+  @RateLimit({ limit: 60, windowMs: 60_000, scope: 'shipping:public-tracking' })
   async getTracking(@Param('code') code: string) {
     return this.shippingService.getPublicTracking(code);
   }
@@ -121,7 +137,8 @@ export class ShippingController {
   // =========================================================================
 
   @Get('webhooks/logs')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async getWebhookLogs(
     @Query('provider') provider?: string,
     @Query('limit') limit?: string,
@@ -135,6 +152,7 @@ export class ShippingController {
    */
   @Post('webhooks/:provider')
   @HttpCode(200)
+  @RateLimit({ limit: 300, windowMs: 60_000, scope: 'shipping:inward-webhook' })
   async handleWebhook(
     @Param('provider') provider: string,
     @Body() body: any,

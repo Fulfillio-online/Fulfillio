@@ -35,6 +35,7 @@ export class ApiKeyContextMiddleware implements NestMiddleware {
     }
 
     req.merchant = merchant;
+    req.authMethod = 'API_KEY';
     if (!req.user) {
       req.user = {
         merchantId: merchant.id,

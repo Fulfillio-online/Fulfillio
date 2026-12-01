@@ -1,6 +1,7 @@
 import { Injectable, CanActivate, ExecutionContext, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { getJwtAccessSecret } from '../jwt-secret.util';
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
@@ -11,18 +12,29 @@ export class JwtAuthGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest();
-    const authHeader = request.headers.authorization;
+    const authHeader = request.headers?.authorization;
 
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
       throw new UnauthorizedException('Missing or invalid Authorization header');
     }
 
-    const token = authHeader.split(' ')[1];
+    const token = authHeader.slice(7).trim();
+    if (!token) {
+      throw new UnauthorizedException('Missing Bearer token');
+    }
+
     try {
       const payload = await this.jwtService.verifyAsync(token, {
-        secret: this.configService.get<string>('JWT_ACCESS_SECRET', 'fulfillio_super_secret_access_key_change_in_production'),
+        secret: getJwtAccessSecret(this.configService),
       });
       request.user = payload;
+      request.authMethod = 'JWT';
+      if (payload.merchantId) {
+        request.merchant = {
+          id: payload.merchantId,
+          merchantCode: payload.merchantCode,
+        };
+      }
       return true;
     } catch {
       throw new UnauthorizedException('Token is expired or invalid');

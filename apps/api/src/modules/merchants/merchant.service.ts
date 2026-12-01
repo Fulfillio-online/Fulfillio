@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import * as crypto from 'crypto';
 import { MerchantRepository } from './merchant.repository';
 import { MerchantStatus } from '@fulfillio/contracts';
+import { validateOutboundWebhookUrl } from '../../common/utils/webhook-url.util';
 
 @Injectable()
 export class MerchantService {
@@ -372,14 +373,16 @@ export class MerchantService {
    * Configure webhook subscription URL and generate HMAC signing secret
    */
   async configureWebhook(merchantId: string, webhookUrl: string) {
+    const safeWebhookUrl = await validateOutboundWebhookUrl(webhookUrl);
     const webhookSecret = `whsec_${crypto.randomBytes(20).toString('hex')}`;
 
     const merchant = await this.merchantRepository.update(merchantId, {
-      webhookUrl,
+      webhookUrl: safeWebhookUrl,
       webhookSecret,
     });
 
     return {
+      success: true,
       webhookUrl: merchant.webhookUrl,
       webhookSecret,
       note: 'Save this secret to verify X-Fulfillio-Signature headers on incoming webhook notifications.',

@@ -1,10 +1,17 @@
-import { Injectable, UnauthorizedException, ConflictException, ForbiddenException } from '@nestjs/common';
+import {
+  Injectable,
+  UnauthorizedException,
+  ConflictException,
+  ForbiddenException,
+  BadRequestException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
 import { AuthRepository } from './auth.repository';
 import { UserRole } from '@fulfillio/contracts';
+import { getJwtAccessSecret, getJwtRefreshSecret } from './jwt-secret.util';
 
 @Injectable()
 export class AuthService {
@@ -85,7 +92,7 @@ export class AuthService {
     }
 
     const user = await this.authRepo.findOperatorByCodeOrEmail(operatorCode);
-    if (!user || (user.workerPin && user.workerPin !== pin)) {
+    if (!user || !user.workerPin || user.workerPin !== pin) {
       throw new UnauthorizedException('Invalid operator code or PIN.');
     }
 
@@ -96,24 +103,18 @@ export class AuthService {
     const payload = {
       sub: user.id,
       merchantId: user.merchantId,
-      merchantCode: user.merchant?.merchantCode || 'MC-101',
+      merchantCode: user.merchant?.merchantCode || undefined,
       email: user.email,
       role: user.role,
     };
 
     const accessToken = await this.jwtService.signAsync(payload, {
-      secret: this.configService.get<string>(
-        'JWT_ACCESS_SECRET',
-        'fulfillio_super_secret_access_key_change_in_production',
-      ),
+      secret: getJwtAccessSecret(this.configService),
       expiresIn: '7d',
     });
 
     const refreshToken = await this.jwtService.signAsync(payload, {
-      secret: this.configService.get<string>(
-        'JWT_REFRESH_SECRET',
-        'fulfillio_super_secret_refresh_key_change_in_production',
-      ),
+      secret: getJwtRefreshSecret(this.configService),
       expiresIn: '7d',
     });
 
@@ -126,7 +127,7 @@ export class AuthService {
         email: user.email,
         role: user.role,
         merchantId: user.merchantId,
-        merchantCode: user.merchant?.merchantCode || 'MC-101',
+        merchantCode: user.merchant?.merchantCode || undefined,
         businessName: user.merchant?.businessName || user.name,
         phone: user.merchant?.phone || '',
         merchantStatus: user.merchant?.status,
@@ -137,7 +138,10 @@ export class AuthService {
   /**
    * Generate a scoped API key for a merchant store integration
    */
-  async generateApiKey(merchantId: string) {
+  async generateApiKey(merchantId?: string) {
+    if (!merchantId) {
+      throw new BadRequestException('A valid merchant account is required to generate an API key.');
+    }
     const rawKey = `ful_live_${crypto.randomBytes(24).toString('hex')}`;
     const apiKeyHash = crypto.createHash('sha256').update(rawKey).digest('hex');
 
@@ -145,6 +149,8 @@ export class AuthService {
 
     return {
       apiKey: rawKey,
+      prefix: rawKey.slice(0, 13),
+      createdAt: new Date().toISOString(),
       note: 'Store this key safely; it will not be displayed again.',
     };
   }

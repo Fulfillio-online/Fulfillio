@@ -1,7 +1,9 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import configuration from './config/configuration';
 import { ApiKeyContextMiddleware } from './modules/auth/middleware/api-key-context.middleware';
+import { RateLimitGuard } from './common/guards/rate-limit.guard';
 
 // Infrastructure
 import { PrismaModule } from './prisma/prisma.module';
@@ -56,6 +58,12 @@ import { QueueModule } from './modules/queue/queue.module';
 
     // Infrastructure
     QueueModule,
+  ],
+  providers: [
+    {
+      provide: APP_GUARD,
+      useClass: RateLimitGuard,
+    },
   ],
 })
 export class AppModule implements NestModule {

@@ -84,10 +84,10 @@ export class MemoEngineService {
   /**
    * Compile order data with template into printable payload
    */
-  async compileInvoice(orderId: string) {
+  async compileInvoice(orderId: string, merchantId?: string) {
     const order = await this.memoRepo.findOrderWithItemsAndMerchant(orderId);
 
-    if (!order) {
+    if (!order || (merchantId && order.merchantId !== merchantId)) {
       throw new NotFoundException(`Order with id '${orderId}' not found.`);
     }
 

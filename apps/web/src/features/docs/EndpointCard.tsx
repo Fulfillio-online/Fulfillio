@@ -86,6 +86,11 @@ export function EndpointCard({
                 <Globe className="h-3 w-3" />
                 Public
               </span>
+            ) : endpoint.auth === 'JWT' ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 select-none">
+                <Lock className="h-3 w-3" />
+                Bearer JWT Only
+              </span>
             ) : (
               <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-navy-800 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 select-none">
                 <Lock className="h-3 w-3 text-orange-500" />

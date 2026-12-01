@@ -19,7 +19,7 @@ export function AdminLoginPage() {
     changeTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
   };
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setLoading(true);
@@ -33,35 +33,48 @@ export function AdminLoginPage() {
       return;
     }
 
-    const isValidUser =
-      cleanEmail === 'admin@fulfillio.online' ||
-      cleanEmail === 'admin' ||
-      cleanEmail === 'superadmin@fulfillio.com';
-
-    if (!isValidUser || cleanPassword !== 'admin123') {
-      setError('Invalid admin credentials. Please verify your email and password.');
-      setLoading(false);
-      return;
-    }
+    const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
 
     try {
+      const res = await fetch(`${apiBase}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail, password: cleanPassword }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.accessToken) {
+        setError(data?.message || 'Invalid admin credentials. Please verify your email and password.');
+        setLoading(false);
+        return;
+      }
+
+      const role = String(data?.user?.role || '').toUpperCase();
+      if (role !== 'SUPER_ADMIN' && role !== 'WAREHOUSE_OPERATOR') {
+        setError('Access denied. This portal is restricted to Fulfillio Administrators and Warehouse Staff.');
+        setLoading(false);
+        return;
+      }
+
+      localStorage.setItem('fulfillio_admin_token', data.accessToken);
+      localStorage.setItem('fulfillio_token', data.accessToken);
       localStorage.setItem(
         'fulfillio_active_admin_session_v1',
         JSON.stringify({
-          email: cleanEmail,
-          role: 'SUPER_ADMIN',
-          name: 'Super Administrator',
+          id: data.user?.id,
+          email: data.user?.email || cleanEmail,
+          role,
+          name: data.user?.name || 'Administrator',
           authenticatedAt: new Date().toISOString(),
-        })
+        }),
       );
-    } catch {
-      // ignore storage failure
-    }
 
-    setTimeout(() => {
       setLoading(false);
       router.push('/admin');
-    }, 400);
+    } catch {
+      setError('Unable to reach Fulfillio authentication server. Please try again.');
+      setLoading(false);
+    }
   };
 
   return (

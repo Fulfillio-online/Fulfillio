@@ -52,21 +52,15 @@ export function DocsPortal() {
   const { theme, changeTheme } = useTheme();
   const [searchQuery, setSearchQuery] = useState('');
   const [activeLang, setActiveLang] = useState<CodeLang>('curl');
-  const [envMode, setEnvMode] = useState<'prod' | 'preview' | 'local'>('prod');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [copiedBaseUrl, setCopiedBaseUrl] = useState(false);
 
-  // Live Playground state
+  // Live Playground state (in-memory only)
   const [playgroundEndpoint, setPlaygroundEndpoint] = useState<ApiEndpointDoc | null>(null);
   const [apiKey, setApiKey] = useState('');
-  const [merchantCode, setMerchantCode] = useState('MC-101');
+  const [bearerToken, setBearerToken] = useState('');
 
-  const baseUrl =
-    envMode === 'prod'
-      ? DEFAULT_API_BASE_URL
-      : envMode === 'preview'
-      ? 'https://preview-fulfillio-api-xkjbnh-mjlkhz.preview.fulfillio.online/api'
-      : 'http://localhost:4000/api';
+  const baseUrl = DEFAULT_API_BASE_URL;
 
   const handleDownloadPostman = () => {
     const collection = buildPostmanCollection(baseUrl);
@@ -344,45 +338,12 @@ export function DocsPortal() {
                   embed parcel tracking, receive HMAC-signed webhooks, and withdraw COD settlements — all over one clean REST API.
                 </p>
 
-                {/* Base URL & Environment Switcher */}
+                {/* Production Base URL & Postman Export */}
                 <div className="flex flex-wrap items-center gap-3 pt-2">
-                  <div className="flex items-center rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-navy-950 p-1 shadow-sm">
-                    <button
-                      type="button"
-                      onClick={() => setEnvMode('prod')}
-                      className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
-                        envMode === 'prod'
-                          ? 'bg-orange-600 text-white shadow-sm'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-navy-900 dark:hover:text-white'
-                      }`}
-                    >
-                      Production
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEnvMode('preview')}
-                      className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
-                        envMode === 'preview'
-                          ? 'bg-orange-600 text-white shadow-sm'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-navy-900 dark:hover:text-white'
-                      }`}
-                    >
-                      Preview
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEnvMode('local')}
-                      className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
-                        envMode === 'local'
-                          ? 'bg-orange-600 text-white shadow-sm'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-navy-900 dark:hover:text-white'
-                      }`}
-                    >
-                      Local
-                    </button>
-                  </div>
-
                   <div className="flex items-center gap-2 rounded-2xl border border-slate-200 dark:border-white/15 bg-slate-100/80 dark:bg-navy-950 px-4 py-2 max-w-full overflow-x-auto">
+                    <span className="inline-flex items-center rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-600 dark:text-emerald-400 shrink-0">
+                      Production
+                    </span>
                     <Server className="h-4 w-4 text-orange-500 shrink-0" />
                     <code className="text-xs sm:text-sm font-mono font-bold text-navy-900 dark:text-white whitespace-nowrap">
                       {baseUrl}
@@ -491,28 +452,28 @@ export function DocsPortal() {
 
             <div className="grid gap-6 lg:grid-cols-12">
               <div className="lg:col-span-6 rounded-3xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-navy-900/70 p-6 space-y-4">
-                <h3 className="text-sm font-bold text-navy-900 dark:text-white">Required Request Headers</h3>
+                <h3 className="text-sm font-bold text-navy-900 dark:text-white">Authentication Headers</h3>
                 <div className="divide-y divide-slate-200/70 dark:divide-white/10 text-xs">
                   <div className="py-3">
                     <div className="flex items-center gap-2">
                       <code className="font-mono font-bold text-orange-600 dark:text-orange-400">
                         X-Fulfillio-Api-Key
                       </code>
-                      <span className="text-[10px] font-bold uppercase text-rose-500">required</span>
+                      <span className="text-[10px] font-bold uppercase text-rose-500">storefront api</span>
                     </div>
                     <p className="mt-1 text-slate-600 dark:text-slate-400">
-                      Your production merchant key (starts with <code className="font-mono">ful_live_</code>). Alias <code className="font-mono">X-Api-Key</code> is also accepted.
+                      Your production merchant key (starts with <code className="font-mono">ful_live_</code>). Tenant identity is strictly resolved server-side from your hashed key. Alias <code className="font-mono">X-Api-Key</code> is also accepted.
                     </p>
                   </div>
                   <div className="py-3">
                     <div className="flex items-center gap-2">
-                      <code className="font-mono font-bold text-navy-900 dark:text-white">
-                        X-Merchant-Code
+                      <code className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                        Authorization: Bearer &lt;JWT&gt;
                       </code>
-                      <span className="text-[10px] font-medium text-slate-400">recommended</span>
+                      <span className="text-[10px] font-bold uppercase text-indigo-500">sensitive ops</span>
                     </div>
                     <p className="mt-1 text-slate-600 dark:text-slate-400">
-                      Your unique merchant code (e.g. <code className="font-mono">MC-101</code>) for explicit tenant scoping.
+                      Required for API key rotation, outbound webhook URL changes, profile/KYC edits, and payout withdrawals — storefront API keys cannot invoke financial withdrawals.
                     </p>
                   </div>
                   <div className="py-3">
@@ -533,8 +494,7 @@ export function DocsPortal() {
                 <CodeBlock
                   label="Authentication Header Example"
                   code={`curl -X GET "${baseUrl}/orders?limit=10" \\
-  -H "X-Fulfillio-Api-Key: ful_live_948a9f82d1c34a98b29f01e847c210ab" \\
-  -H "X-Merchant-Code: MC-101" \\
+  -H "X-Fulfillio-Api-Key: ful_live_your_api_key_here" \\
   -H "Content-Type: application/json"`}
                 />
               </div>
@@ -665,17 +625,14 @@ export function DocsPortal() {
 
             <div className="grid gap-4 md:grid-cols-3">
               <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-navy-900/70 p-5 space-y-2">
-                <span className="inline-flex rounded-lg bg-rose-500/15 border border-rose-500/30 px-2.5 py-0.5 text-[11px] font-bold text-rose-600 dark:text-rose-400">
-                  Fraud Shield Test Numbers
+                <span className="inline-flex rounded-lg bg-orange-500/15 border border-orange-500/30 px-2.5 py-0.5 text-[11px] font-bold text-orange-600 dark:text-orange-400">
+                  Security &amp; Scoped Access
                 </span>
                 <p className="text-sm font-bold text-navy-900 dark:text-white">
-                  Trigger HIGH_RISK_FRAUD
+                  Storefront Keys vs Bearer JWT
                 </p>
                 <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                  Pass any BD phone number ending in <code className="font-mono font-bold text-rose-500">000</code> or{' '}
-                  <code className="font-mono font-bold text-rose-500">666</code> (e.g.{' '}
-                  <code className="font-mono">01700000000</code>) to simulate a high-risk buyer and test{' '}
-                  <code className="font-mono">ON_HOLD_FRAUD</code> handling.
+                  Storefront API keys (<code className="font-mono">X-Fulfillio-Api-Key</code>) can ingest orders, sync inventory, and query read-only balances, while financial payouts, webhook URL changes, and key rotation strictly require a <code className="font-mono">Bearer JWT</code> session.
                 </p>
               </div>
 
@@ -767,9 +724,9 @@ export function DocsPortal() {
         endpoint={playgroundEndpoint}
         baseUrl={baseUrl}
         apiKey={apiKey}
-        merchantCode={merchantCode}
+        bearerToken={bearerToken}
         onChangeApiKey={setApiKey}
-        onChangeMerchantCode={setMerchantCode}
+        onChangeBearerToken={setBearerToken}
         onClose={() => setPlaygroundEndpoint(null)}
       />
     </div>

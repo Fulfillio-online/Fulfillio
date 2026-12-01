@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
-import { usePathname } from 'next/navigation';
+import React, { useEffect, useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import { AdminSidebar } from '@/components/admin/AdminSidebar';
 import { AdminHeader } from '@/components/admin/AdminHeader';
+import { isAdminLoggedIn } from '@/lib/warehouseSync';
 
 interface AdminLayoutProps {
   children: React.ReactNode;
@@ -11,11 +12,37 @@ interface AdminLayoutProps {
 
 export default function AdminLayout({ children }: AdminLayoutProps) {
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [authChecked, setAuthChecked] = useState(false);
   const pathname = usePathname();
+  const router = useRouter();
+  const isLoginRoute = pathname === '/admin/login' || Boolean(pathname?.startsWith('/admin/login'));
+
+  useEffect(() => {
+    if (isLoginRoute) {
+      setAuthChecked(true);
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      if (!isAdminLoggedIn()) {
+        router.replace('/admin/login');
+        return;
+      }
+      setAuthChecked(true);
+    }
+  }, [isLoginRoute, router]);
 
   // If on admin login page, render full-bleed standalone layout without admin sidebar/header
-  if (pathname === '/admin/login' || pathname?.startsWith('/admin/login')) {
+  if (isLoginRoute) {
     return <>{children}</>;
+  }
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-navy-950 flex flex-col items-center justify-center text-slate-500 dark:text-slate-400 gap-3">
+        <div className="h-6 w-6 border-2 border-orange-500 border-t-transparent rounded-full animate-spin" />
+        <span className="text-xs font-medium">Verifying admin session...</span>
+      </div>
+    );
   }
 
   return (

@@ -3,26 +3,89 @@ import { ValidationPipe } from '@nestjs/common';
 import { json, urlencoded } from 'express';
 import { AppModule } from './app.module';
 
+function buildAllowedCorsOrigins(): Set<string> {
+  const isProd = process.env.NODE_ENV === 'production';
+  const configured = (process.env.CORS_ORIGIN || '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+  const origins = new Set<string>([
+    'https://fulfillio.online',
+    'https://www.fulfillio.online',
+    'https://api.fulfillio.online',
+    ...configured,
+  ]);
+
+  if (!isProd) {
+    origins.add('http://localhost:3000');
+    origins.add('http://127.0.0.1:3000');
+    origins.add('http://localhost:3001');
+  }
+
+  return origins;
+}
+
 async function bootstrap() {
-  // Disable Nest's default bodyParser so our custom 50MB json() middleware runs first
+  // Disable Nest's default bodyParser so our custom json() middleware runs first
   // and reliably populates req.rawBody for HMAC-SHA256 webhook signature verification.
   const app = await NestFactory.create(AppModule, { bodyParser: false });
 
-  // Increase payload limit to 50MB and capture rawBody for HMAC webhook signature verification
+  // Hide Express fingerprint header and set defensive HTTP security headers
+  const expressInstance = app.getHttpAdapter().getInstance();
+  if (typeof expressInstance?.disable === 'function') {
+    expressInstance.disable('x-powered-by');
+  }
+  app.use((_req: any, res: any, next: () => void) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (process.env.NODE_ENV === 'production') {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+  });
+
+  // Cap payload limit at 10MB and capture rawBody for HMAC webhook signature verification
   app.use(
     json({
-      limit: '50mb',
+      limit: '10mb',
       verify: (req: any, _res, buf) => {
         req.rawBody = buf;
       },
     }),
   );
-  app.use(urlencoded({ extended: true, limit: '50mb' }));
+  app.use(urlencoded({ extended: true, limit: '10mb' }));
 
   app.setGlobalPrefix('api');
+
+  const allowedOrigins = buildAllowedCorsOrigins();
+  const fulfillioSubdomainPattern = /^https:\/\/([a-z0-9-]+\.)*fulfillio\.online$/i;
+
   app.enableCors({
-    origin: true,
+    origin: (origin, callback) => {
+      // Allow non-browser server-to-server requests (cURL, WooCommerce, Shopify, mobile)
+      if (!origin) {
+        return callback(null, true);
+      }
+      const cleanOrigin = origin.replace(/\/+$/, '');
+      if (allowedOrigins.has(cleanOrigin) || fulfillioSubdomainPattern.test(cleanOrigin)) {
+        return callback(null, true);
+      }
+      return callback(new Error(`Origin '${origin}' is not allowed by CORS policy`), false);
+    },
     credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-Fulfillio-Api-Key',
+      'X-Api-Key',
+      'X-Merchant-Code',
+      'X-Fulfillio-Signature',
+      'Idempotency-Key',
+    ],
   });
 
   app.useGlobalPipes(

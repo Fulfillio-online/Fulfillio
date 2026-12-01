@@ -1,10 +1,45 @@
-import { Controller, Post, Get, Put, Patch, Delete, Param, Body, Query, Request } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Get,
+  Put,
+  Patch,
+  Delete,
+  Param,
+  Body,
+  Query,
+  Request,
+  UseGuards,
+  ForbiddenException,
+} from '@nestjs/common';
 import { InventoryService } from './inventory.service';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { JwtOrApiKeyGuard } from '../auth/guards/jwt-or-api-key.guard';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import { Roles } from '../../common/decorators/roles.decorator';
+import {
+  isStaffRole,
+  requireScopedMerchant,
+  resolveOptionalScopedMerchant,
+} from '../../common/utils/tenant-scope.util';
 import { UserRole } from '@fulfillio/contracts';
 
 @Controller('inventory')
+@UseGuards(JwtOrApiKeyGuard, RolesGuard)
 export class InventoryController {
   constructor(private readonly inventoryService: InventoryService) {}
+
+  /**
+   * Ensure a non-staff merchant owns the specified product before reading/mutating it
+   */
+  private async assertMerchantOwnsProduct(req: any, productId: string): Promise<string | undefined> {
+    if (isStaffRole(req?.user?.role)) {
+      return undefined;
+    }
+    const merchantId = requireScopedMerchant(req);
+    await this.inventoryService.getProductById(productId, merchantId);
+    return merchantId;
+  }
 
   /**
    * Create a new Product with 2-Part SKU variants ([MerchantCode]-[BaseSKU]-[Variant])
@@ -41,17 +76,15 @@ export class InventoryController {
       }>;
     },
   ) {
-    const effectiveMerchant =
-      req.user?.merchantId ||
-      body.merchantId ||
-      body.merchantCode ||
-      req.headers['x-merchant-code'] ||
-      'MC-101';
+    const effectiveMerchant = requireScopedMerchant(
+      req,
+      body.merchantId || body.merchantCode,
+    );
     return this.inventoryService.createProductWithVariants(effectiveMerchant, body);
   }
 
   /**
-   * Update an existing product by ID or baseSku
+   * Update an existing product by ID or baseSku (owner or staff only)
    */
   @Put('products/:id')
   async updateProduct(
@@ -59,12 +92,10 @@ export class InventoryController {
     @Param('id') id: string,
     @Body() body: any,
   ) {
+    const ownerMerchant = await this.assertMerchantOwnsProduct(req, id);
     const effectiveMerchant =
-      req.user?.merchantId ||
-      body.merchantId ||
-      body.merchantCode ||
-      req.headers['x-merchant-code'] ||
-      'MC-101';
+      ownerMerchant ||
+      requireScopedMerchant(req, body?.merchantId || body?.merchantCode);
     return this.inventoryService.updateProductWithVariants(id, effectiveMerchant, body);
   }
 
@@ -74,38 +105,54 @@ export class InventoryController {
     @Param('id') id: string,
     @Body() body: any,
   ) {
+    const ownerMerchant = await this.assertMerchantOwnsProduct(req, id);
     const effectiveMerchant =
-      req.user?.merchantId ||
-      body.merchantId ||
-      body.merchantCode ||
-      req.headers['x-merchant-code'] ||
-      'MC-101';
+      ownerMerchant ||
+      requireScopedMerchant(req, body?.merchantId || body?.merchantCode);
     return this.inventoryService.updateProductWithVariants(id, effectiveMerchant, body);
   }
 
   /**
-   * Dedicated endpoint to update product status (DRAFT vs PUBLISHED/APPROVED)
+   * Dedicated endpoint to update product status (Merchants limited to DRAFT/PENDING_APPROVAL on own products; Staff/Admin can set any status)
    */
   @Patch('products/:id/status')
   async patchProductStatus(
+    @Request() req: any,
     @Param('id') id: string,
     @Body() body: { status: string },
   ) {
+    await this.assertMerchantOwnsProduct(req, id);
+    if (!isStaffRole(req.user?.role)) {
+      const normalized = String(body?.status || '').trim().toUpperCase();
+      if (!['DRAFT', 'PENDING_APPROVAL'].includes(normalized)) {
+        throw new ForbiddenException('Merchants can only set product status to DRAFT or PENDING_APPROVAL.');
+      }
+    }
     return this.inventoryService.updateProductStatus(id, body.status);
   }
 
   @Put('products/:id/status')
   async putProductStatus(
+    @Request() req: any,
     @Param('id') id: string,
     @Body() body: { status: string },
   ) {
+    await this.assertMerchantOwnsProduct(req, id);
+    if (!isStaffRole(req.user?.role)) {
+      const normalized = String(body?.status || '').trim().toUpperCase();
+      if (!['DRAFT', 'PENDING_APPROVAL'].includes(normalized)) {
+        throw new ForbiddenException('Merchants can only set product status to DRAFT or PENDING_APPROVAL.');
+      }
+    }
     return this.inventoryService.updateProductStatus(id, body.status);
   }
 
   /**
-   * Step 1: Approve product specification / store request
+   * Step 1: Approve product specification / store request (Staff / Admin only)
    */
   @Post('products/:id/approve')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async approveProduct(
     @Param('id') id: string,
     @Body()
@@ -122,6 +169,8 @@ export class InventoryController {
   }
 
   @Patch('products/:id/approve')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async patchApproveProduct(
     @Param('id') id: string,
     @Body()
@@ -138,9 +187,11 @@ export class InventoryController {
   }
 
   /**
-   * Step 2: Accept physical stock into warehouse bin (Store Done)
+   * Step 2: Accept physical stock into warehouse bin (Staff / Admin only)
    */
   @Post('products/:id/accept-stock')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async acceptStock(
     @Param('id') id: string,
     @Body()
@@ -155,6 +206,8 @@ export class InventoryController {
   }
 
   @Patch('products/:id/accept-stock')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async patchAcceptStock(
     @Param('id') id: string,
     @Body()
@@ -169,6 +222,8 @@ export class InventoryController {
   }
 
   @Post('products/:id/intake')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async intakeStock(
     @Param('id') id: string,
     @Body()
@@ -183,15 +238,16 @@ export class InventoryController {
   }
 
   /**
-   * Delete a product from PostgreSQL (only allowed if warehouse stock === 0)
+   * Delete a product from PostgreSQL (owner or admin only; allowed if warehouse stock === 0)
    */
   @Delete('products/:id')
-  async deleteProduct(@Param('id') id: string) {
+  async deleteProduct(@Request() req: any, @Param('id') id: string) {
+    await this.assertMerchantOwnsProduct(req, id);
     return this.inventoryService.deleteProduct(id);
   }
 
   /**
-   * List all products & stock levels for the authenticated merchant (or all if admin)
+   * List all products & stock levels for the authenticated merchant (or all if staff/admin)
    */
   @Get('products')
   async listProducts(
@@ -199,40 +255,37 @@ export class InventoryController {
     @Query('merchantCode') merchantCode?: string,
     @Query('merchantId') merchantIdQuery?: string,
   ) {
-    const isMerchant = req.user?.role === UserRole.MERCHANT;
-    const effectiveMerchantId =
-      req.user?.merchantId ||
-      merchantIdQuery ||
-      merchantCode ||
-      req.headers['x-merchant-code'] ||
-      (isMerchant ? req.user.merchantId : undefined);
+    const effectiveMerchantId = resolveOptionalScopedMerchant(
+      req,
+      merchantIdQuery || merchantCode,
+    );
     return this.inventoryService.listMerchantProducts(effectiveMerchantId);
   }
 
   /**
-   * Get single product detail
+   * Get single product detail (strictly tenant-isolated)
    */
   @Get('products/:id')
   async getProductById(@Request() req: any, @Param('id') id: string) {
-    const isMerchant = req.user?.role === UserRole.MERCHANT;
-    const effectiveMerchantId = isMerchant ? req.user.merchantId : undefined;
+    const effectiveMerchantId = resolveOptionalScopedMerchant(req);
     return this.inventoryService.getProductById(id, effectiveMerchantId);
   }
 
   /**
-   * Get auditable stock movement ledger
+   * Get auditable stock movement ledger (strictly tenant-isolated)
    */
   @Get('audit-logs')
   async listAuditLogs(@Request() req: any) {
-    const isMerchant = req.user?.role === UserRole.MERCHANT;
-    const effectiveMerchantId = isMerchant ? req.user.merchantId : undefined;
+    const effectiveMerchantId = resolveOptionalScopedMerchant(req);
     return this.inventoryService.listAuditLogs(effectiveMerchantId);
   }
 
   /**
-   * Register a physical warehouse bin location
+   * Register a physical warehouse bin location (Staff / Admin only)
    */
   @Post('locations')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async createLocation(
     @Body()
     body: {
@@ -248,17 +301,21 @@ export class InventoryController {
   }
 
   /**
-   * List warehouse bin locations
+   * List warehouse bin locations (Staff / Admin only)
    */
   @Get('locations')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async listLocations() {
     return this.inventoryService.listLocations();
   }
 
   /**
-   * Adjust stock with an auditable reason code & damaged quarantine support
+   * Adjust stock with an auditable reason code & damaged quarantine support (Staff / Admin only)
    */
   @Post('adjust')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async adjustStock(
     @Request() req: any,
     @Body()
@@ -278,7 +335,7 @@ export class InventoryController {
   }
 
   /**
-   * Add new variants and/or adjust variant & size quantities from Merchant Portal Manage Stock
+   * Add new variants and/or adjust variant & size quantities (owner or staff only)
    */
   @Post('products/:id/manage-stock')
   async manageProductStock(
@@ -311,11 +368,11 @@ export class InventoryController {
       }>;
     },
   ) {
-    const effectiveMerchant =
-      req.user?.merchantId ||
-      body.merchantId ||
-      body.merchantCode ||
-      req.headers['x-merchant-code'];
+    await this.assertMerchantOwnsProduct(req, id);
+    const effectiveMerchant = resolveOptionalScopedMerchant(
+      req,
+      body.merchantId || body.merchantCode,
+    );
     return this.inventoryService.manageProductStock(id, effectiveMerchant, body);
   }
 
@@ -324,6 +381,7 @@ export class InventoryController {
   // ============================================================================
   @Post('products/:id/submit-approval')
   async submitApproval(@Param('id') id: string, @Request() req: any) {
+    await this.assertMerchantOwnsProduct(req, id);
     const userId = req.user?.sub || req.user?.id;
     return this.inventoryService.submitApprovalRequest(id, userId);
   }
@@ -333,7 +391,8 @@ export class InventoryController {
   // ============================================================================
   @Post('products/:id/cancel-approval')
   async cancelApproval(@Param('id') id: string, @Request() req: any) {
-    const merchantId = req.user?.merchantId || req.headers['x-merchant-code'];
+    await this.assertMerchantOwnsProduct(req, id);
+    const merchantId = resolveOptionalScopedMerchant(req);
     return this.inventoryService.cancelApprovalRequest(id, merchantId);
   }
 
@@ -341,6 +400,8 @@ export class InventoryController {
   // WORKFLOW 3: ADMIN APPROVE PRODUCT SUBMISSION
   // ============================================================================
   @Post('products/:id/approve-submission')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async approveSubmission(
     @Param('id') id: string,
     @Request() req: any,
@@ -354,6 +415,8 @@ export class InventoryController {
   // WORKFLOW 4: ADMIN REJECT PRODUCT SUBMISSION
   // ============================================================================
   @Post('products/:id/reject-submission')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async rejectSubmission(
     @Param('id') id: string,
     @Request() req: any,
@@ -364,9 +427,11 @@ export class InventoryController {
   }
 
   // ============================================================================
-  // WORKFLOW 5: RECEIVE INITIAL PHYSICAL STOCK (Awaiting Stock -> Active)
+  // WORKFLOW 5: RECEIVE INITIAL PHYSICAL STOCK (Staff / Admin only)
   // ============================================================================
   @Post('products/:id/receive-stock')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async receiveInitialStock(
     @Param('id') id: string,
     @Request() req: any,
@@ -395,11 +460,14 @@ export class InventoryController {
     @Request() req: any,
     @Body() body: { reason?: string },
   ) {
-    const merchantId = req.user?.merchantId || req.headers['x-merchant-code'];
+    await this.assertMerchantOwnsProduct(req, id);
+    const merchantId = resolveOptionalScopedMerchant(req);
     return this.inventoryService.requestEditAccess(id, merchantId, body.reason);
   }
 
   @Post('products/:id/review-edit-permission')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async reviewEditPermission(
     @Param('id') id: string,
     @Request() req: any,
@@ -415,17 +483,21 @@ export class InventoryController {
     @Request() req: any,
     @Body() body: { proposedSnapshot: any; reason?: string },
   ) {
-    const merchantId = req.user?.merchantId || req.headers['x-merchant-code'];
+    await this.assertMerchantOwnsProduct(req, id);
+    const merchantId = resolveOptionalScopedMerchant(req);
     return this.inventoryService.submitRevision(id, merchantId, body.proposedSnapshot, body.reason);
   }
 
   @Post('products/:id/cancel-revision')
   async cancelRevision(@Param('id') id: string, @Request() req: any) {
-    const merchantId = req.user?.merchantId || req.headers['x-merchant-code'];
+    await this.assertMerchantOwnsProduct(req, id);
+    const merchantId = resolveOptionalScopedMerchant(req);
     return this.inventoryService.cancelRevision(id, merchantId);
   }
 
   @Post('products/:id/review-revision')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async reviewRevision(
     @Param('id') id: string,
     @Request() req: any,
@@ -444,11 +516,14 @@ export class InventoryController {
     @Request() req: any,
     @Body() body: { requestedQuantity: number; estimatedDeliveryDate?: string; notes?: string },
   ) {
-    const merchantId = req.user?.merchantId || req.headers['x-merchant-code'];
+    const ownerMerchant = await this.assertMerchantOwnsProduct(req, id);
+    const merchantId = ownerMerchant || requireScopedMerchant(req);
     return this.inventoryService.createRestockRequest(id, merchantId, body);
   }
 
   @Post('restock-requests/:id/review')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async reviewRestock(
     @Param('id') id: string,
     @Request() req: any,
@@ -465,6 +540,8 @@ export class InventoryController {
   }
 
   @Post('restock-requests/:id/receive')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async receiveRestock(
     @Param('id') id: string,
     @Request() req: any,
@@ -491,11 +568,14 @@ export class InventoryController {
     @Request() req: any,
     @Body() body: { requestedQuantity: number; returnReason: string; notes?: string },
   ) {
-    const merchantId = req.user?.merchantId || req.headers['x-merchant-code'];
+    const ownerMerchant = await this.assertMerchantOwnsProduct(req, id);
+    const merchantId = ownerMerchant || requireScopedMerchant(req);
     return this.inventoryService.createReturnRequest(id, merchantId, body);
   }
 
   @Post('return-requests/:id/review')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async reviewReturn(
     @Param('id') id: string,
     @Request() req: any,
@@ -512,6 +592,8 @@ export class InventoryController {
   }
 
   @Post('return-requests/:id/dispatch')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async dispatchReturn(
     @Param('id') id: string,
     @Request() req: any,
@@ -528,9 +610,11 @@ export class InventoryController {
   }
 
   // ============================================================================
-  // WORKFLOW 9: PRODUCT SUSPENSION & REACTIVATION
+  // WORKFLOW 9: PRODUCT SUSPENSION & REACTIVATION (Staff / Admin only)
   // ============================================================================
   @Post('products/:id/suspend')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async suspendProduct(
     @Param('id') id: string,
     @Request() req: any,
@@ -541,6 +625,8 @@ export class InventoryController {
   }
 
   @Post('products/:id/reactivate')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async reactivateProduct(@Param('id') id: string, @Request() req: any) {
     const adminId = req.user?.sub || req.user?.id || 'admin';
     return this.inventoryService.reactivateProduct(id, adminId);
@@ -555,10 +641,7 @@ export class InventoryController {
     @Query('merchantId') merchantIdQuery?: string,
     @Query('status') status?: string,
   ) {
-    const isMerchant = req.user?.role === UserRole.MERCHANT;
-    const effectiveMerchantId = isMerchant
-      ? req.user.merchantId
-      : merchantIdQuery || req.headers['x-merchant-code'];
+    const effectiveMerchantId = resolveOptionalScopedMerchant(req, merchantIdQuery);
     return this.inventoryService.listApprovalRequests(effectiveMerchantId, status);
   }
 
@@ -568,10 +651,7 @@ export class InventoryController {
     @Query('merchantId') merchantIdQuery?: string,
     @Query('status') status?: string,
   ) {
-    const isMerchant = req.user?.role === UserRole.MERCHANT;
-    const effectiveMerchantId = isMerchant
-      ? req.user.merchantId
-      : merchantIdQuery || req.headers['x-merchant-code'];
+    const effectiveMerchantId = resolveOptionalScopedMerchant(req, merchantIdQuery);
     return this.inventoryService.listEditRequests(effectiveMerchantId, status);
   }
 
@@ -581,10 +661,7 @@ export class InventoryController {
     @Query('merchantId') merchantIdQuery?: string,
     @Query('status') status?: string,
   ) {
-    const isMerchant = req.user?.role === UserRole.MERCHANT;
-    const effectiveMerchantId = isMerchant
-      ? req.user.merchantId
-      : merchantIdQuery || req.headers['x-merchant-code'];
+    const effectiveMerchantId = resolveOptionalScopedMerchant(req, merchantIdQuery);
     return this.inventoryService.listRestockRequests(effectiveMerchantId, status);
   }
 
@@ -594,10 +671,7 @@ export class InventoryController {
     @Query('merchantId') merchantIdQuery?: string,
     @Query('status') status?: string,
   ) {
-    const isMerchant = req.user?.role === UserRole.MERCHANT;
-    const effectiveMerchantId = isMerchant
-      ? req.user.merchantId
-      : merchantIdQuery || req.headers['x-merchant-code'];
+    const effectiveMerchantId = resolveOptionalScopedMerchant(req, merchantIdQuery);
     return this.inventoryService.listReturnRequests(effectiveMerchantId, status);
   }
 
@@ -607,14 +681,13 @@ export class InventoryController {
     @Query('productId') productId?: string,
     @Query('merchantId') merchantIdQuery?: string,
   ) {
-    const isMerchant = req.user?.role === UserRole.MERCHANT;
-    const effectiveMerchantId = isMerchant
-      ? req.user.merchantId
-      : merchantIdQuery || req.headers['x-merchant-code'];
+    const effectiveMerchantId = resolveOptionalScopedMerchant(req, merchantIdQuery);
     return this.inventoryService.listInventoryTransactions(productId, effectiveMerchantId);
   }
 
   @Get('activity-logs')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async listActivityLogs(
     @Query('entityType') entityType?: string,
     @Query('entityId') entityId?: string,
@@ -629,8 +702,8 @@ export class InventoryController {
     @Query('merchantId') merchantId?: string,
     @Query('isRead') isRead?: string,
   ) {
-    const effectiveRole = req.user?.role || role;
-    const effectiveMerchant = req.user?.merchantId || merchantId;
+    const effectiveRole = isStaffRole(req.user?.role) ? role || req.user?.role : req.user?.role;
+    const effectiveMerchant = resolveOptionalScopedMerchant(req, merchantId);
     const isReadBool = isRead !== undefined ? isRead === 'true' : undefined;
     return this.inventoryService.listNotifications(effectiveRole, effectiveMerchant, isReadBool);
   }
@@ -641,14 +714,22 @@ export class InventoryController {
   }
 
   @Post('notifications/mark-all-read')
-  async markAllNotificationsRead(@Request() req: any, @Body() body: { role?: string; merchantId?: string }) {
-    const role = req.user?.role || body.role;
-    const merchantId = req.user?.merchantId || body.merchantId;
+  async markAllNotificationsRead(
+    @Request() req: any,
+    @Body() body: { role?: string; merchantId?: string },
+  ) {
+    const role = isStaffRole(req.user?.role) ? body?.role || req.user?.role : req.user?.role;
+    const merchantId = resolveOptionalScopedMerchant(req, body?.merchantId);
     return this.inventoryService.markAllNotificationsRead(role, merchantId);
   }
 
   @Get('products/:id/order-eligibility')
-  async checkOrderEligibility(@Param('id') id: string, @Query('quantity') qty?: string) {
+  async checkOrderEligibility(
+    @Request() req: any,
+    @Param('id') id: string,
+    @Query('quantity') qty?: string,
+  ) {
+    await this.assertMerchantOwnsProduct(req, id);
     const parsedQty = qty ? parseInt(qty, 10) : 1;
     return this.inventoryService.checkOrderEligibility(id, parsedQty);
   }
@@ -656,48 +737,17 @@ export class InventoryController {
   // ============================================================================
   // STOCK & VARIANT MANAGE APPROVAL WORKFLOW
   // ============================================================================
-  private extractMerchantIdFromBearer(req: any): {
-    userId?: string;
-    role?: string;
-    merchantId?: string;
-    merchantCode?: string;
-  } {
-    const authHeader = req?.headers?.authorization;
-    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
-      try {
-        const token = authHeader.slice(7).trim();
-        const parts = token.split('.');
-        if (parts.length === 3) {
-          const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-          return {
-            userId:
-              payload?.sub || payload?.id ? String(payload.sub || payload.id) : undefined,
-            role: payload?.role ? String(payload.role) : undefined,
-            merchantId: payload?.merchantId ? String(payload.merchantId) : undefined,
-            merchantCode: payload?.merchantCode ? String(payload.merchantCode) : undefined,
-          };
-        }
-      } catch {
-        // ignore malformed token
-      }
-    }
-    return {};
-  }
-
   @Post('products/:id/stock-manage-requests')
   async submitStockManageRequest(
     @Param('id') id: string,
     @Request() req: any,
     @Body() body: any,
   ) {
-    const decoded = this.extractMerchantIdFromBearer(req);
-    const effectiveMerchant =
-      req.user?.merchantId ||
-      decoded.merchantId ||
-      body.merchantId ||
-      body.merchantCode ||
-      decoded.merchantCode ||
-      req.headers['x-merchant-code'];
+    await this.assertMerchantOwnsProduct(req, id);
+    const effectiveMerchant = requireScopedMerchant(
+      req,
+      body?.merchantId || body?.merchantCode,
+    );
     return this.inventoryService.submitStockManageRequest(id, effectiveMerchant, body);
   }
 
@@ -708,23 +758,19 @@ export class InventoryController {
     @Query('merchantId') merchantId?: string,
     @Query('status') status?: string,
   ) {
-    const decoded = this.extractMerchantIdFromBearer(req);
-    const role = req.user?.role || decoded.role;
-    const isMerchant = role === UserRole.MERCHANT;
-    const effectiveMerchant = isMerchant
-      ? req.user?.merchantId || decoded.merchantId || merchantId || merchantCode
-      : merchantId || merchantCode;
+    const effectiveMerchant = resolveOptionalScopedMerchant(req, merchantId || merchantCode);
     return this.inventoryService.listStockManageRequests(effectiveMerchant, status);
   }
 
   @Patch('stock-manage-requests/:requestId/review')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async reviewStockManageRequest(
     @Param('requestId') requestId: string,
     @Request() req: any,
     @Body() body: { action: 'APPROVE' | 'REJECT'; rejectionReason?: string },
   ) {
-    const decoded = this.extractMerchantIdFromBearer(req);
-    const adminId = req.user?.sub || req.user?.id || decoded.userId || 'admin';
+    const adminId = req.user?.sub || req.user?.id || 'admin';
     return this.inventoryService.reviewStockManageRequest(
       requestId,
       adminId,
@@ -738,17 +784,7 @@ export class InventoryController {
     @Param('requestId') requestId: string,
     @Request() req: any,
   ) {
-    const decoded = this.extractMerchantIdFromBearer(req);
-    const role = req.user?.role || decoded.role;
-    const isMerchant = role === UserRole.MERCHANT;
-    const headerCode = req?.headers?.['x-merchant-code'];
-    const resolvedHeaderCode = Array.isArray(headerCode) ? headerCode[0] : headerCode;
-    const effectiveMerchant = isMerchant
-      ? req.user?.merchantId ||
-        decoded.merchantId ||
-        decoded.merchantCode ||
-        resolvedHeaderCode
-      : undefined;
+    const effectiveMerchant = resolveOptionalScopedMerchant(req);
     return this.inventoryService.cancelStockManageRequest(requestId, effectiveMerchant);
   }
 }

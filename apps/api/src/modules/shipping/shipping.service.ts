@@ -590,9 +590,11 @@ export class ShippingService {
     };
   }
 
-  async getOrderTrackingHistory(orderId: string) {
+  async getOrderTrackingHistory(orderId: string, merchantId?: string) {
     const order = await this.repository.findOrderForBooking(orderId);
-    if (!order) throw new NotFoundException(`Order ${orderId} not found.`);
+    if (!order || (merchantId && order.merchantId !== merchantId)) {
+      throw new NotFoundException(`Order ${orderId} not found.`);
+    }
     if (!order.courierProvider) {
       return { orderId, provider: null, steps: [] };
     }
@@ -618,9 +620,11 @@ export class ShippingService {
     return { orderId, provider, steps };
   }
 
-  async createCourierReturnRequest(orderId: string, reason?: string) {
+  async createCourierReturnRequest(orderId: string, reason?: string, merchantId?: string) {
     const order = await this.repository.findOrderForBooking(orderId);
-    if (!order) throw new NotFoundException(`Order ${orderId} not found.`);
+    if (!order || (merchantId && order.merchantId !== merchantId)) {
+      throw new NotFoundException(`Order ${orderId} not found.`);
+    }
     if (!order.courierProvider) {
       throw new BadRequestException(`Order ${orderId} has no courier assigned.`);
     }
@@ -685,16 +689,15 @@ export class ShippingService {
       throw new NotFoundException(`Tracking reference ${trackingCode} not found in system.`);
     }
 
+    // Minimal public response: never leak customer name, phone, address, or internal financials
     return {
       trackingCode: order.trackingCode,
-      consignmentId: order.consignmentId,
       trackingLink: order.courierTrackingLink,
       status: order.status,
       courierDeliveryStatus: order.courierDeliveryStatus,
       courier: order.courierProvider,
       merchant: order.merchant.businessName,
       customerCity: order.city,
-      codAmount: order.codAmount,
       updatedAt: order.updatedAt,
     };
   }

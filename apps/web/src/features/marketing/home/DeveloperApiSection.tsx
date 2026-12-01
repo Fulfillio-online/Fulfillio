@@ -32,7 +32,7 @@ const SNIPPETS: Record<PreviewTab, { label: string; endpoint: string; code: stri
     "memoCode": "MEMO-DEFAULT",
     "courierProvider": "STEADFAST",
     "codAmount": 1470,
-    "items": [{ "sku": "MC101-POLO-BLK-L", "quantity": 2 }]
+    "items": [{ "sku": "STORE-POLO-BLK-L", "quantity": 2 }]
   }'`,
   },
   webhook: {

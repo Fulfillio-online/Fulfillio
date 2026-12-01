@@ -9,42 +9,28 @@ import {
   UseGuards,
   Request,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { OrderService } from './order.service';
-import { ApiKeyGuard } from '../auth/guards/api-key.guard';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { JwtOrApiKeyGuard } from '../auth/guards/jwt-or-api-key.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
+import { Roles } from '../../common/decorators/roles.decorator';
+import {
+  isStaffRole,
+  requireScopedMerchant,
+  resolveOptionalScopedMerchant,
+} from '../../common/utils/tenant-scope.util';
 import { PackagingType, OrderStatus, UserRole } from '@fulfillio/contracts';
 
 @Controller('orders')
+@UseGuards(JwtOrApiKeyGuard, RolesGuard)
 export class OrderController {
   constructor(private readonly orderService: OrderService) {}
 
   /**
-   * List orders with pagination, search, status filtering, and multi-tenant security
+   * List orders with pagination, search, status filtering, and strict multi-tenant isolation
    */
-  private extractMerchantFromBearer(req: any): string | undefined {
-    const authHeader = req?.headers?.authorization;
-    if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
-      return undefined;
-    }
-    try {
-      const parts = authHeader.slice(7).trim().split('.');
-      if (parts.length !== 3) return undefined;
-      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-      if (payload?.merchantId) {
-        return String(payload.merchantId);
-      }
-      if (payload?.role === 'MERCHANT' && payload?.merchantCode) {
-        return String(payload.merchantCode);
-      }
-      return undefined;
-    } catch {
-      return undefined;
-    }
-  }
-
   @Get()
   async listOrders(
     @Request() req: any,
@@ -58,13 +44,10 @@ export class OrderController {
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
-    const headerMerchant = req.headers?.['x-merchant-code'];
-    const rawMerchant =
-      req.user?.merchantId ||
-      this.extractMerchantFromBearer(req) ||
-      merchantIdQuery ||
-      merchantCodeQuery ||
-      (Array.isArray(headerMerchant) ? headerMerchant[0] : headerMerchant);
+    const rawMerchant = resolveOptionalScopedMerchant(
+      req,
+      merchantIdQuery || merchantCodeQuery,
+    );
 
     let effectiveMerchantId: string | undefined = undefined;
     if (rawMerchant) {
@@ -87,15 +70,20 @@ export class OrderController {
   }
 
   /**
-   * Get single order by ID with line items and fulfillments
+   * Check customer phone number against BD Courier Fraud & Delivery Ratio Shield
+   * (Declared before :id route to ensure clean route matching)
+   */
+  @Get('fraud-check/:phone')
+  async checkFraudRatio(@Param('phone') phone: string) {
+    return this.orderService.evaluateCustomerFraudRatio(phone);
+  }
+
+  /**
+   * Get single order by ID with line items and fulfillments (tenant-isolated)
    */
   @Get(':id')
   async getOrderById(@Request() req: any, @Param('id') id: string) {
-    const headerMerchant = req.headers?.['x-merchant-code'];
-    const rawMerchant =
-      req.user?.merchantId ||
-      this.extractMerchantFromBearer(req) ||
-      (Array.isArray(headerMerchant) ? headerMerchant[0] : headerMerchant);
+    const rawMerchant = resolveOptionalScopedMerchant(req);
     let effectiveMerchantId: string | undefined = undefined;
     if (rawMerchant) {
       const merchant = await this.orderService.resolveMerchant(rawMerchant);
@@ -105,7 +93,7 @@ export class OrderController {
   }
 
   /**
-   * Update order status
+   * Update order status (Merchants restricted to CANCELLED on own orders; warehouse transitions require Staff/Admin)
    */
   @Patch(':id/status')
   async updateStatus(
@@ -114,11 +102,18 @@ export class OrderController {
     @Body('status') status: OrderStatus,
     @Body('isMemoPrinted') isMemoPrinted?: boolean,
   ) {
-    const headerMerchant = req.headers?.['x-merchant-code'];
-    const rawMerchant =
-      req.user?.merchantId ||
-      this.extractMerchantFromBearer(req) ||
-      (Array.isArray(headerMerchant) ? headerMerchant[0] : headerMerchant);
+    const isStaff = isStaffRole(req.user?.role);
+
+    if (!isStaff) {
+      const merchantAllowedStatuses: OrderStatus[] = [OrderStatus.CANCELLED];
+      if (!merchantAllowedStatuses.includes(status) || isMemoPrinted !== undefined) {
+        throw new ForbiddenException(
+          'Merchants cannot directly set warehouse or delivery statuses. Use POST /api/orders/:id/cancel to cancel pre-dispatch orders.',
+        );
+      }
+    }
+
+    const rawMerchant = resolveOptionalScopedMerchant(req);
     let effectiveMerchantId: string | undefined = undefined;
     if (rawMerchant) {
       const merchant = await this.orderService.resolveMerchant(rawMerchant);
@@ -128,14 +123,16 @@ export class OrderController {
       id,
       status,
       effectiveMerchantId,
-      isMemoPrinted !== undefined ? { isMemoPrinted: Boolean(isMemoPrinted) } : undefined,
+      isStaff && isMemoPrinted !== undefined ? { isMemoPrinted: Boolean(isMemoPrinted) } : undefined,
     );
   }
 
   /**
-   * Update order courier provider (Admin Order Pipeline)
+   * Update order courier provider (Admin / Warehouse Staff only)
    */
   @Patch(':id/courier')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async updateCourier(
     @Param('id') id: string,
     @Body('courierProvider') courierProvider?: string | null,
@@ -144,9 +141,11 @@ export class OrderController {
   }
 
   /**
-   * Packing station line item barcode scan verification
+   * Packing station line item barcode scan verification (Staff / Admin only)
    */
   @Post(':id/items/:itemId/verify')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async verifyItem(
     @Param('id') orderId: string,
     @Param('itemId') itemId: string,
@@ -156,75 +155,78 @@ export class OrderController {
   }
 
   /**
-   * Check customer phone number against BD Courier Fraud & Delivery Ratio Shield
-   */
-  @Get('fraud-check/:phone')
-  async checkFraudRatio(@Param('phone') phone: string) {
-    return this.orderService.evaluateCustomerFraudRatio(phone);
-  }
-
-  /**
    * External store ingestion endpoint (WooCommerce / Shopify / Custom REST API / Merchant Portal)
    */
   @Post()
   async ingestOrder(@Request() req: any, @Body() body: any) {
     try {
-      const headerMerchant = req.headers?.['x-merchant-code'];
-      const effectiveMerchant =
-        req.merchant?.id ||
-        req.user?.merchantId ||
-        this.extractMerchantFromBearer(req) ||
-        body?.merchantId ||
-        body?.merchantCode ||
-        (Array.isArray(headerMerchant) ? headerMerchant[0] : headerMerchant) ||
-        'MC-101';
+      const effectiveMerchant = requireScopedMerchant(
+        req,
+        body?.merchantId || body?.merchantCode,
+      );
       return await this.orderService.createOrder(effectiveMerchant, body);
     } catch (err: any) {
+      if (err instanceof ForbiddenException) throw err;
       console.error('[OrderController] Failed to ingest order:', err);
       throw new BadRequestException(err?.message || 'Database error occurred while saving order');
     }
   }
 
   /**
-   * Bulk CSV / Excel Order Import endpoint
+   * Bulk CSV / Excel Order Import endpoint (max 500 orders per request)
    */
   @Post('bulk')
   async bulkCreateOrders(@Request() req: any, @Body() body: any) {
-    const headerMerchant = req.headers?.['x-merchant-code'];
-    const effectiveMerchant =
-      req.merchant?.id ||
-      req.user?.merchantId ||
-      this.extractMerchantFromBearer(req) ||
-      body.merchantId ||
-      body.merchantCode ||
-      (Array.isArray(headerMerchant) ? headerMerchant[0] : headerMerchant) ||
-      'MC-101';
-    const ordersList = Array.isArray(body) ? body : body.orders || [];
+    const effectiveMerchant = requireScopedMerchant(
+      req,
+      body?.merchantId || body?.merchantCode,
+    );
+    const ordersList = Array.isArray(body) ? body : body?.orders || [];
+    if (!Array.isArray(ordersList) || ordersList.length === 0) {
+      throw new BadRequestException('Provide a non-empty orders array.');
+    }
+    if (ordersList.length > 500) {
+      throw new BadRequestException('Bulk order import is limited to a maximum of 500 orders per request.');
+    }
     return this.orderService.bulkCreateOrders(effectiveMerchant, ordersList);
   }
 
   /**
-   * Lock 4x6 Thermal Memo Print & assign Packaging Material cost
+   * Lock 4x6 Thermal Memo Print & assign Packaging Material cost (Staff / Admin only)
    */
   @Post('batch-print-lock')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async batchPrintLock(
     @Body() body: { orderIds: string[]; packagingType?: PackagingType },
   ) {
     return this.orderService.lockBatchMemoPrintAndPack(body.orderIds, body.packagingType);
   }
 
+  /**
+   * Cancel order pre-dispatch (strictly scoped to requesting merchant unless Staff/Admin)
+   */
   @Post(':id/cancel')
   async cancelOrder(
+    @Request() req: any,
     @Param('id') id: string,
     @Body('reason') reason?: string,
   ) {
-    return this.orderService.cancelOrder(id, reason);
+    const rawMerchant = resolveOptionalScopedMerchant(req);
+    let effectiveMerchantId: string | undefined = undefined;
+    if (rawMerchant) {
+      const merchant = await this.orderService.resolveMerchant(rawMerchant);
+      if (merchant) effectiveMerchantId = merchant.id;
+    }
+    return this.orderService.cancelOrder(id, reason, effectiveMerchantId);
   }
 
   /**
-   * Warehouse wave pick list generation
+   * Warehouse wave pick list generation (Staff / Admin only)
    */
   @Post('wave-pick')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async generateWavePick(@Body('orderIds') orderIds?: string[]) {
     return this.orderService.generateWavePickList(orderIds);
   }

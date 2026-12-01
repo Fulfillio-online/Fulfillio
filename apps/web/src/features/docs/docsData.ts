@@ -92,24 +92,24 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         path: '/auth/login',
         title: 'Merchant Login (Get Bearer JWT)',
         summary:
-          'Authenticate with your merchant email and password to receive a Bearer JWT access token (useful for generating/rotating API keys or building custom dashboards).',
+          'Authenticate with your merchant email and password to receive a Bearer JWT access token (required for rotating API keys, configuring webhooks, or managing payouts). Rate limited to 10 attempts/minute per IP.',
         auth: 'PUBLIC',
         params: [
-          { name: 'email', in: 'body', type: 'string', required: true, description: 'Registered merchant email address.', example: 'sabbir@sabbirstore.com' },
+          { name: 'email', in: 'body', type: 'string', required: true, description: 'Registered merchant email address.', example: 'merchant@example.com' },
           { name: 'password', in: 'body', type: 'string', required: true, description: 'Account password.', example: '••••••••' },
         ],
         requestBody: {
-          email: 'sabbir@sabbirstore.com',
-          password: 'your_password',
+          email: 'merchant@example.com',
+          password: 'your_account_password',
         },
         responseExample: {
           accessToken: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
           user: {
-            id: 'usr_101',
-            email: 'sabbir@sabbirstore.com',
+            id: 'usr_example_001',
+            email: 'merchant@example.com',
             role: 'MERCHANT',
-            merchantId: 'mrc_101',
-            merchantCode: 'MC-101',
+            merchantId: 'mrc_example_001',
+            merchantCode: 'MC-XXXX',
           },
         },
       },
@@ -120,14 +120,14 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         path: '/auth/api-keys',
         title: 'Generate or Rotate Production API Key',
         summary:
-          'Issue a new live X-Fulfillio-Api-Key for your store. The raw key is returned once and stored as a SHA-256 hash on Fulfillio servers.',
-        auth: 'JWT_OR_API_KEY',
-        badge: 'Security',
+          'Issue a new live X-Fulfillio-Api-Key for your store. Requires a Bearer JWT session (cannot be rotated using an existing storefront API key). The raw key is returned once and stored as a SHA-256 hash.',
+        auth: 'JWT',
+        badge: 'JWT Only',
         responseExample: {
-          apiKey: 'ful_live_948a9f82d1c34a98b29f01e847c210ab',
-          prefix: 'ful_live_948a',
+          apiKey: 'ful_live_your_generated_api_key_here',
+          prefix: 'ful_live_xxxx',
           createdAt: '2026-11-30T18:00:00.000Z',
-          warning: 'Store this key securely. It will not be displayed again.',
+          note: 'Store this key safely; it will not be displayed again.',
         },
       },
       {
@@ -137,15 +137,16 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         path: '/merchants/profile',
         title: 'Get Merchant Store Profile',
         summary:
-          'Fetch your business profile, merchantCode, approval/KYC status, webhook configuration, and payout account metadata.',
+          'Fetch your business profile, merchantCode, approval/KYC status, and webhook configuration. When called with a storefront API key, raw KYC documents and bank/bKash account numbers are automatically redacted.',
         auth: 'JWT_OR_API_KEY',
         responseExample: {
-          id: 'mrc_101',
-          merchantCode: 'MC-101',
-          businessName: "Sabbir's Store",
+          id: 'mrc_example_001',
+          merchantCode: 'MC-XXXX',
+          businessName: 'Example Store',
           status: 'APPROVED',
           kycStatus: 'VERIFIED',
-          webhookUrl: 'https://myshop.com/webhooks/fulfillio',
+          payoutStatus: 'VERIFIED',
+          webhookUrl: 'https://myshop.example.com/webhooks/fulfillio',
           baseHandlingFee: 25,
         },
       },
@@ -176,18 +177,19 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         path: '/merchants/webhooks',
         title: 'Configure Outbound Webhook URL',
         summary:
-          'Register or update the HTTPS endpoint where Fulfillio dispatches HMAC-SHA256 signed real-time order, inventory, and payout events.',
-        auth: 'JWT_OR_API_KEY',
+          'Register or update the public HTTPS endpoint where Fulfillio dispatches HMAC-SHA256 signed events. Requires a Bearer JWT session; localhost, HTTP, and private/internal IPs are rejected for SSRF security.',
+        auth: 'JWT',
+        badge: 'JWT Only',
         params: [
-          { name: 'webhookUrl', in: 'body', type: 'string (HTTPS URL)', required: true, description: 'Publicly reachable HTTPS endpoint on your website.', example: 'https://myshop.com/webhooks/fulfillio' },
+          { name: 'webhookUrl', in: 'body', type: 'string (Public HTTPS URL)', required: true, description: 'Publicly reachable HTTPS endpoint on your website.', example: 'https://myshop.example.com/webhooks/fulfillio' },
         ],
         requestBody: {
-          webhookUrl: 'https://myshop.com/webhooks/fulfillio',
+          webhookUrl: 'https://myshop.example.com/webhooks/fulfillio',
         },
         responseExample: {
           success: true,
-          webhookUrl: 'https://myshop.com/webhooks/fulfillio',
-          webhookSecret: 'whsec_98af7c201a4e9871bc294a008e1',
+          webhookUrl: 'https://myshop.example.com/webhooks/fulfillio',
+          webhookSecret: 'whsec_your_generated_signing_secret',
         },
       },
     ],
@@ -221,7 +223,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
           { name: 'discount', in: 'body', type: 'number', required: false, description: 'Order discount in BDT.', example: '100' },
           { name: 'advancePayment', in: 'body', type: 'number', required: false, description: 'Prepaid / partial advance paid by customer via bKash/SSLCommerz.', example: '200' },
           { name: 'paymentMethod', in: 'body', type: 'string', required: false, description: 'Payment method label (COD, BKASH, SSLCOMMERZ, CARD).', example: 'COD' },
-          { name: 'items', in: 'body', type: 'array', required: true, description: 'Line items array. Each item requires sku (or variantId), quantity, and optional unitPrice.', example: '[{ "sku": "MC101-POLO-BLK-L", "quantity": 2, "unitPrice": 750 }]' },
+          { name: 'items', in: 'body', type: 'array', required: true, description: 'Line items array. Each item requires sku (or variantId), quantity, and optional unitPrice.', example: '[{ "sku": "STORE-POLO-BLK-L", "quantity": 2, "unitPrice": 750 }]' },
         ],
         requestBody: {
           externalOrderId: 'WEB-2026-1042',
@@ -238,7 +240,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
           codAmount: 1470,
           items: [
             {
-              sku: 'MC101-POLO-BLK-L',
+              sku: 'STORE-POLO-BLK-L',
               title: 'Premium Cotton Polo - Black (L)',
               quantity: 2,
               unitPrice: 750,
@@ -295,7 +297,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
               memoCode: 'MEMO-DEFAULT',
               courierProvider: 'PATHAO',
               codAmount: 980,
-              items: [{ sku: 'MC101-BAG-BRN', quantity: 1, unitPrice: 920 }],
+              items: [{ sku: 'STORE-BAG-BRN', quantity: 1, unitPrice: 920 }],
             },
             {
               externalOrderId: 'WEB-1044',
@@ -306,7 +308,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
               memoCode: 'MEMO-DEFAULT',
               courierProvider: 'STEADFAST',
               codAmount: 1620,
-              items: [{ sku: 'MC101-SHOE-42', quantity: 1, unitPrice: 1500 }],
+              items: [{ sku: 'STORE-SHOE-42', quantity: 1, unitPrice: 1500 }],
             },
           ],
         },
@@ -387,7 +389,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
           items: [
             {
               id: 'oi_112',
-              sku: 'MC101-POLO-BLK-L',
+              sku: 'STORE-POLO-BLK-L',
               title: 'Premium Cotton Polo - Black (L)',
               quantity: 2,
               unitPrice: 750,
@@ -465,11 +467,8 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         path: '/inventory/products',
         title: 'List Products & Real-Time Stock',
         summary:
-          'Returns all products, SKU variants, available warehouse quantities, reserved counts, and assigned bin codes.',
+          'Returns all products, SKU variants, available warehouse quantities, reserved counts, and assigned bin codes scoped to your authenticated store.',
         auth: 'JWT_OR_API_KEY',
-        params: [
-          { name: 'merchantCode', in: 'query', type: 'string', required: false, description: 'Optional merchant code override when using multi-store credentials.', example: 'MC-101' },
-        ],
         responseExample: {
           products: [
             {
@@ -481,7 +480,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
               variants: [
                 {
                   id: 'var_991',
-                  sku: 'MC101-POLO-BLK-L',
+                  sku: 'STORE-POLO-BLK-L',
                   title: 'Black / L',
                   price: 750,
                   availableStock: 48,
@@ -525,8 +524,8 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
           baseSku: 'POLO-01',
           status: 'PENDING_APPROVAL',
           variants: [
-            { id: 'var_991', sku: 'MC101-POLO-01-BLK-L', title: 'Black - Large', price: 750 },
-            { id: 'var_992', sku: 'MC101-POLO-01-NVY-M', title: 'Navy - Medium', price: 750 },
+            { id: 'var_991', sku: 'STORE-POLO-01-BLK-L', title: 'Black - Large', price: 750 },
+            { id: 'var_992', sku: 'STORE-POLO-01-NVY-M', title: 'Navy - Medium', price: 750 },
           ],
         },
       },
@@ -598,7 +597,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
           status: 'ACTIVE',
           sellingPrice: 750,
           variants: [
-            { id: 'var_991', sku: 'MC101-POLO-BLK-L', title: 'Black / L', availableStock: 48, reservedStock: 4, defaultBinCode: 'A-02-04' },
+            { id: 'var_991', sku: 'STORE-POLO-BLK-L', title: 'Black / L', availableStock: 48, reservedStock: 4, defaultBinCode: 'A-02-04' },
           ],
         },
       },
@@ -713,7 +712,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
               carrierName: 'Sundarban Courier',
               receivedAt: '2026-12-04T11:30:00.000Z',
               items: [
-                { variantId: 'var_991', sku: 'MC101-POLO-BLK-L', expectedQuantity: 100, receivedGoodQuantity: 99, receivedDamagedQuantity: 1, assignedBinCode: 'A-02-04' },
+                { variantId: 'var_991', sku: 'STORE-POLO-BLK-L', expectedQuantity: 100, receivedGoodQuantity: 99, receivedDamagedQuantity: 1, assignedBinCode: 'A-02-04' },
               ],
             },
           ],
@@ -742,19 +741,17 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         ],
         responseExample: {
           trackingCode: 'SF-98451230',
-          orderNumber: 'ORD-2026-8841',
-          courierProvider: 'STEADFAST',
+          trackingLink: 'https://steadfast.com.bd/t/SF-98451230',
           status: 'DISPATCHED',
-          courierStatus: 'in_transit',
-          customerName: 'Tanvir Ahmed',
-          city: 'Dhaka',
+          courierDeliveryStatus: 'in_transit',
+          courier: 'STEADFAST',
+          merchant: 'Example Store',
+          customerCity: 'Dhaka',
           updatedAt: '2026-11-30T17:12:00.000Z',
-          timeline: [
-            { step: 'Order Received & Allocated', at: '2026-11-30T10:15:00.000Z' },
-            { step: 'Packed & Barcode Verified', at: '2026-11-30T12:40:00.000Z' },
-            { step: 'Handed Over to Steadfast', at: '2026-11-30T15:00:00.000Z' },
-          ],
         },
+        notes: [
+          'Rate limited to 60 requests/minute per IP. Customer phone, street address, and COD financials are intentionally omitted from public responses.',
+        ],
       },
       {
         id: 'tracking-history',
@@ -763,17 +760,15 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         path: '/shipping/orders/:orderId/tracking-history',
         title: 'Detailed Order Tracking Timeline',
         summary:
-          'Fetch complete courier webhook events and warehouse scan timestamps for a specific order.',
+          'Fetch complete courier webhook events and warehouse scan timestamps for your store order.',
         auth: 'JWT_OR_API_KEY',
         params: [
-          { name: 'orderId', in: 'path', type: 'string', required: true, description: 'Fulfillio Order ID.', example: 'ord_91f8c2a0' },
+          { name: 'orderId', in: 'path', type: 'string', required: true, description: 'Fulfillio Order ID.', example: 'ord_example_001' },
         ],
         responseExample: {
-          orderId: 'ord_91f8c2a0',
-          courierProvider: 'STEADFAST',
-          consignmentId: '1424107',
-          trackingCode: 'SF-98451230',
-          events: [
+          orderId: 'ord_example_001',
+          provider: 'STEADFAST',
+          steps: [
             { status: 'picked_up', message: 'Parcel picked up from Dhaka Fulfillio Hub', timestamp: '2026-11-30T15:05:00.000Z' },
             { status: 'in_transit', message: 'Arrived at Dhanmondi Delivery Hub', timestamp: '2026-11-30T17:12:00.000Z' },
           ],
@@ -786,10 +781,10 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         path: '/shipping/orders/:orderId/return-request',
         title: 'Create Courier Return Request',
         summary:
-          'Instruct the courier (Steadfast / Pathao / RedX) to recall an in-transit parcel back to Fulfillio warehouse (equivalent to Steadfast create_return_request).',
+          'Instruct the courier (Steadfast / Pathao / RedX) to recall an in-transit parcel belonging to your store back to Fulfillio warehouse.',
         auth: 'JWT_OR_API_KEY',
         params: [
-          { name: 'orderId', in: 'path', type: 'string', required: true, description: 'Fulfillio Order ID.', example: 'ord_91f8c2a0' },
+          { name: 'orderId', in: 'path', type: 'string', required: true, description: 'Fulfillio Order ID.', example: 'ord_example_001' },
           { name: 'reason', in: 'body', type: 'string', required: false, description: 'Reason for courier recall/return.', example: 'Customer rescheduled and cancelled delivery' },
         ],
         requestBody: {
@@ -797,7 +792,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         },
         responseExample: {
           success: true,
-          orderId: 'ord_91f8c2a0',
+          orderId: 'ord_example_001',
           courierProvider: 'STEADFAST',
           returnRequestStatus: 'PENDING',
           requestedAt: '2026-11-30T19:00:00.000Z',
@@ -833,15 +828,16 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         method: 'GET',
         path: '/memos/preview/:orderId',
         title: 'Preview Compiled Order Invoice',
-        summary: 'Compile and return the structured invoice data rendered for a specific order.',
-        auth: 'PUBLIC',
+        summary:
+          'Compile and return the structured invoice data rendered for one of your store orders. Strictly authenticated and tenant-isolated to protect customer PII.',
+        auth: 'JWT_OR_API_KEY',
         params: [
-          { name: 'orderId', in: 'path', type: 'string', required: true, description: 'Fulfillio Order ID.', example: 'ord_91f8c2a0' },
+          { name: 'orderId', in: 'path', type: 'string', required: true, description: 'Fulfillio Order ID belonging to your store.', example: 'ord_example_001' },
         ],
         responseExample: {
-          orderId: 'ord_91f8c2a0',
+          orderId: 'ord_example_001',
           memoCode: 'MEMO-DEFAULT',
-          storeName: "Sabbir's Store",
+          merchant: { name: 'Example Store' },
           paperSize: 'THERMAL_4X6',
           codAmount: 1470,
           barcode: 'ORD-2026-8841',
@@ -924,8 +920,9 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         path: '/billing/earnings/claim',
         title: 'Claim Ready Earnings to Wallet',
         summary:
-          'Move matured (post-return-window) order earnings from READY_TO_CLAIM into your withdrawable wallet balance.',
-        auth: 'JWT_OR_API_KEY',
+          'Move matured (post-return-window) order earnings from READY_TO_CLAIM into your withdrawable wallet balance. Requires a Bearer JWT session (not permitted via storefront API keys).',
+        auth: 'JWT',
+        badge: 'JWT Only',
         requestBody: {
           claimAll: true,
         },
@@ -942,21 +939,22 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         path: '/billing/payout-requests',
         title: 'Request Payout Withdrawal',
         summary:
-          'Submit a withdrawal request to your bKash, Nagad, Rocket, or Bank account directly via API.',
-        auth: 'JWT_OR_API_KEY',
+          'Submit a withdrawal request to your verified bKash, Nagad, Rocket, or Bank account. Strictly requires a Bearer JWT session — storefront API keys cannot initiate withdrawals.',
+        auth: 'JWT',
+        badge: 'JWT Only',
         params: [
           { name: 'amount', in: 'body', type: 'number', required: true, description: 'Withdrawal amount in BDT (must be <= availableBalance).', example: '25000' },
           { name: 'method', in: 'body', type: 'enum', required: true, description: 'BKASH, NAGAD, ROCKET, or BANK_TRANSFER.', example: 'BKASH' },
           { name: 'provider', in: 'body', type: 'string', required: true, description: 'Provider or bank name.', example: 'bKash Merchant' },
-          { name: 'accountNumber', in: 'body', type: 'string', required: true, description: 'Wallet number or bank account number.', example: '01711223344' },
-          { name: 'accountHolder', in: 'body', type: 'string', required: false, description: 'Account holder name.', example: 'Sabbir Ahmed' },
+          { name: 'accountNumber', in: 'body', type: 'string', required: true, description: 'Wallet number or bank account number.', example: '017XXXXXXXX' },
+          { name: 'accountHolder', in: 'body', type: 'string', required: false, description: 'Account holder name.', example: 'Store Owner' },
         ],
         requestBody: {
           amount: 25000,
           method: 'BKASH',
-          provider: 'bKash Personal',
-          accountNumber: '01711223344',
-          accountHolder: 'Sabbir Ahmed',
+          provider: 'bKash Merchant',
+          accountNumber: '017XXXXXXXX',
+          accountHolder: 'Store Owner',
           remarks: 'Weekly COD withdrawal',
         },
         responseExample: {
@@ -1003,8 +1001,9 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         path: '/billing/payout-requests/:id/cancel',
         title: 'Cancel Pending Payout Request',
         summary:
-          'Cancel a PENDING payout request before admin approval and immediately restore the amount to your withdrawable wallet balance.',
-        auth: 'JWT_OR_API_KEY',
+          'Cancel a PENDING payout request before admin approval and immediately restore the amount to your withdrawable wallet balance. Requires a Bearer JWT session.',
+        auth: 'JWT',
+        badge: 'JWT Only',
         params: [
           { name: 'id', in: 'path', type: 'string', required: true, description: 'Payout Request ID.', example: 'pay_7721' },
         ],
@@ -1088,7 +1087,7 @@ export const WEBHOOK_EVENTS: WebhookEventDoc[] = [
       event: 'order.dispatched',
       timestamp: 1796045400000,
       payload: {
-        orderId: 'ord_91f8c2a0',
+        orderId: 'ord_example_001',
         orderNumber: 'ORD-2026-8841',
         externalOrderId: 'WEB-2026-1042',
         status: 'DISPATCHED',
@@ -1110,7 +1109,7 @@ export const WEBHOOK_EVENTS: WebhookEventDoc[] = [
       event: 'order.delivered',
       timestamp: 1796131800000,
       payload: {
-        orderId: 'ord_91f8c2a0',
+        orderId: 'ord_example_001',
         orderNumber: 'ORD-2026-8841',
         externalOrderId: 'WEB-2026-1042',
         status: 'DELIVERED',
@@ -1133,7 +1132,7 @@ export const WEBHOOK_EVENTS: WebhookEventDoc[] = [
       event: 'order.partial_delivered',
       timestamp: 1796132400000,
       payload: {
-        orderId: 'ord_91f8c2a0',
+        orderId: 'ord_example_001',
         orderNumber: 'ORD-2026-8841',
         externalOrderId: 'WEB-2026-1042',
         status: 'PARTIAL_DELIVERED',
@@ -1153,7 +1152,7 @@ export const WEBHOOK_EVENTS: WebhookEventDoc[] = [
       event: 'order.returned',
       timestamp: 1796218200000,
       payload: {
-        orderId: 'ord_91f8c2a0',
+        orderId: 'ord_example_001',
         orderNumber: 'ORD-2026-8841',
         externalOrderId: 'WEB-2026-1042',
         status: 'RETURNED',
@@ -1172,7 +1171,7 @@ export const WEBHOOK_EVENTS: WebhookEventDoc[] = [
       event: 'order.packed',
       timestamp: 1796038200000,
       payload: {
-        orderId: 'ord_91f8c2a0',
+        orderId: 'ord_example_001',
         orderNumber: 'ORD-2026-8841',
         externalOrderId: 'WEB-2026-1042',
         status: 'PACKED',
@@ -1193,7 +1192,7 @@ export const WEBHOOK_EVENTS: WebhookEventDoc[] = [
       payload: {
         productId: 'prod_881a',
         variantId: 'var_991',
-        sku: 'MC101-POLO-BLK-L',
+        sku: 'STORE-POLO-BLK-L',
         availableStock: 4,
         threshold: 5,
         binCode: 'A-02-04',
@@ -1228,7 +1227,7 @@ export const WEBHOOK_EVENTS: WebhookEventDoc[] = [
       timestamp: 1796040000000,
       payload: {
         message: 'Test ping handshake verified by Fulfillio dispatcher',
-        merchantCode: 'MC-101',
+        merchantCode: 'MC-XXXX',
       },
     },
   },
@@ -1250,7 +1249,7 @@ export const ERROR_CODES: ErrorCodeDoc[] = [
   {
     code: 400,
     name: 'Bad Request',
-    description: 'Missing required fields (e.g. memoCode or items), invalid enum value, or invalid state transition.',
+    description: 'Missing required fields (e.g. memoCode or items), invalid webhook URL, or invalid state transition.',
     resolution: 'Inspect the message field in the JSON error response and verify payload types.',
   },
   {
@@ -1262,20 +1261,20 @@ export const ERROR_CODES: ErrorCodeDoc[] = [
   {
     code: 403,
     name: 'Forbidden',
-    description: 'Your API key or role does not have permission to access another merchant resource.',
-    resolution: 'Ensure you are only querying order/product IDs belonging to your own merchant account.',
+    description: 'Your API key or role does not have permission to access this endpoint or another merchant resource.',
+    resolution: 'Use a Bearer JWT for sensitive payout/webhook endpoints and only access your own resources.',
   },
   {
     code: 404,
     name: 'Not Found',
-    description: 'The specified orderId, productId, or tracking code does not exist.',
+    description: 'The specified orderId, productId, or tracking code does not exist in your tenant scope.',
     resolution: 'Double-check the ID or tracking code format.',
   },
   {
     code: 429,
     name: 'Too Many Requests',
-    description: 'API rate limit exceeded (default: 120 requests/minute per API key).',
-    resolution: 'Use POST /api/orders/bulk for batch order imports and implement exponential backoff.',
+    description: 'API rate limit exceeded (120 req/min default; 10 req/min on auth login; 60 req/min on public tracking).',
+    resolution: 'Respect the Retry-After header, use POST /api/orders/bulk for batches, and implement exponential backoff.',
   },
   {
     code: 500,
@@ -1294,8 +1293,8 @@ export function generateEndpointSnippet(
   baseUrl: string = DEFAULT_API_BASE_URL,
 ): string {
   const resolvedPath = endpoint.path
-    .replace(':id', 'ord_91f8c2a0')
-    .replace(':orderId', 'ord_91f8c2a0')
+    .replace(':id', 'ord_example_001')
+    .replace(':orderId', 'ord_example_001')
     .replace(':phone', '01711223344')
     .replace(':code', 'SF-98451230');
 
@@ -1308,13 +1307,15 @@ export function generateEndpointSnippet(
   const fullUrl = `${baseUrl}${resolvedPath}${queryParams ? `?${queryParams}` : ''}`;
   const hasBody = Boolean(endpoint.requestBody) && ['POST', 'PUT', 'PATCH'].includes(endpoint.method);
   const bodyJson = hasBody ? JSON.stringify(endpoint.requestBody, null, 2) : '';
-  const needsAuth = endpoint.auth !== 'PUBLIC';
+  const isJwtOnly = endpoint.auth === 'JWT';
+  const isApiKeyAuth = endpoint.auth === 'API_KEY' || endpoint.auth === 'JWT_OR_API_KEY';
 
   if (lang === 'curl') {
     const lines = [`curl -X ${endpoint.method} "${fullUrl}" \\`];
-    if (needsAuth) {
+    if (isJwtOnly) {
+      lines.push(`  -H "Authorization: Bearer your_jwt_access_token" \\`);
+    } else if (isApiKeyAuth) {
       lines.push(`  -H "X-Fulfillio-Api-Key: ful_live_your_api_key_here" \\`);
-      lines.push(`  -H "X-Merchant-Code: MC-101" \\`);
     }
     lines.push(`  -H "Content-Type: application/json"${hasBody ? ' \\' : ''}`);
     if (hasBody) {
@@ -1325,8 +1326,8 @@ export function generateEndpointSnippet(
 
   if (lang === 'javascript') {
     const headerLines = [
-      needsAuth ? `    'X-Fulfillio-Api-Key': process.env.FULFILLIO_API_KEY,` : null,
-      needsAuth ? `    'X-Merchant-Code': 'MC-101',` : null,
+      isJwtOnly ? `    Authorization: \`Bearer \${process.env.FULFILLIO_JWT_TOKEN}\`,` : null,
+      isApiKeyAuth ? `    'X-Fulfillio-Api-Key': process.env.FULFILLIO_API_KEY,` : null,
       `    'Content-Type': 'application/json',`,
     ]
       .filter(Boolean)
@@ -1354,8 +1355,8 @@ console.log(data);`;
 
   if (lang === 'php') {
     const headerArr = [
-      needsAuth ? `    'X-Fulfillio-Api-Key: ' . getenv('FULFILLIO_API_KEY'),` : null,
-      needsAuth ? `    'X-Merchant-Code: MC-101',` : null,
+      isJwtOnly ? `    'Authorization: Bearer ' . getenv('FULFILLIO_JWT_TOKEN'),` : null,
+      isApiKeyAuth ? `    'X-Fulfillio-Api-Key: ' . getenv('FULFILLIO_API_KEY'),` : null,
       `    'Content-Type: application/json',`,
     ]
       .filter(Boolean)
@@ -1389,8 +1390,8 @@ print_r($data);`;
 
   // Python (requests)
   const pyHeaders = [
-    needsAuth ? `    "X-Fulfillio-Api-Key": os.environ["FULFILLIO_API_KEY"],` : null,
-    needsAuth ? `    "X-Merchant-Code": "MC-101",` : null,
+    isJwtOnly ? `    "Authorization": f"Bearer {os.environ['FULFILLIO_JWT_TOKEN']}",` : null,
+    isApiKeyAuth ? `    "X-Fulfillio-Api-Key": os.environ["FULFILLIO_API_KEY"],` : null,
     `    "Content-Type": "application/json",`,
   ]
     .filter(Boolean)
@@ -1423,29 +1424,30 @@ export function buildPostmanCollection(baseUrl: string = DEFAULT_API_BASE_URL) {
     info: {
       name: 'Fulfillio 3PL WMS & Fulfillment API v1',
       description:
-        'Official Fulfillio Merchant REST API & Webhooks Collection. Set baseUrl, apiKey, and merchantCode in Collection Variables.',
+        'Official Fulfillio Merchant REST API & Webhooks Collection. Set baseUrl, apiKey, and jwtToken in Collection Variables.',
       schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json',
     },
     variable: [
       { key: 'baseUrl', value: baseUrl, type: 'string' },
       { key: 'apiKey', value: 'ful_live_your_api_key_here', type: 'string' },
-      { key: 'merchantCode', value: 'MC-101', type: 'string' },
+      { key: 'jwtToken', value: 'your_bearer_jwt_here', type: 'string' },
     ],
     item: API_CATEGORIES.map((category) => ({
       name: category.title,
       description: category.description,
       item: category.endpoints.map((ep) => {
         const resolvedPath = ep.path
-          .replace(':id', 'ord_91f8c2a0')
-          .replace(':orderId', 'ord_91f8c2a0')
+          .replace(':id', 'ord_example_001')
+          .replace(':orderId', 'ord_example_001')
           .replace(':phone', '01711223344')
           .replace(':code', 'SF-98451230');
         const hasBody = Boolean(ep.requestBody) && ['POST', 'PUT', 'PATCH'].includes(ep.method);
         const headers: Array<{ key: string; value: string }> = [
           { key: 'Content-Type', value: 'application/json' },
         ];
-        if (ep.auth !== 'PUBLIC') {
-          headers.unshift({ key: 'X-Merchant-Code', value: '{{merchantCode}}' });
+        if (ep.auth === 'JWT') {
+          headers.unshift({ key: 'Authorization', value: 'Bearer {{jwtToken}}' });
+        } else if (ep.auth === 'API_KEY' || ep.auth === 'JWT_OR_API_KEY') {
           headers.unshift({ key: 'X-Fulfillio-Api-Key', value: '{{apiKey}}' });
         }
         return {

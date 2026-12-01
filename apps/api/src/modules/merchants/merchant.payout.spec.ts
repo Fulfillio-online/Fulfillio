@@ -97,11 +97,11 @@ describe('Merchant payout details submission & admin approval flow', () => {
     assert.equal(profile.payoutAccount.accountNumber, '');
   });
 
-  it('locks payoutAccount as PENDING_REVIEW on updateProfile and resolves by merchantCode', async () => {
+  it('locks payoutAccount as PENDING_REVIEW on updateProfile for verified merchant session', async () => {
     const { controller, service } = createMockMerchantHarness();
 
     const result = await controller.updateProfile(
-      { headers: { 'x-merchant-code': 'MC-102' } },
+      { user: { merchantId: 'uuid-mc-102', role: 'MERCHANT' }, authMethod: 'JWT' },
       undefined,
       {
         storeName: 'Azad Couture',
@@ -156,18 +156,19 @@ describe('Merchant payout details submission & admin approval flow', () => {
     assert.ok((approved.payoutAccount as any).verifiedAt);
   });
 
-  it('extracts merchantId from expired/raw Bearer JWT payload cleanly when req.user is absent', async () => {
+  it('rejects unsigned/unverified Bearer JWT payloads and spoofed x-merchant-code headers when req.user is absent', async () => {
     const { controller } = createMockMerchantHarness();
     const fakePayload = Buffer.from(
       JSON.stringify({ merchantId: 'uuid-mc-102', merchantCode: 'MC-102' }),
     ).toString('base64url');
     const fakeJwt = `hdr.${fakePayload}.sig`;
 
-    const profile = await controller.getProfile({
-      headers: { authorization: `Bearer ${fakeJwt}` },
-    });
-
-    assert.equal(profile.id, 'uuid-mc-102');
-    assert.equal(profile.merchantCode, 'MC-102');
+    await assert.rejects(
+      () =>
+        controller.getProfile({
+          headers: { authorization: `Bearer ${fakeJwt}`, 'x-merchant-code': 'MC-102' },
+        }),
+      /Authenticated merchant context is required/i,
+    );
   });
 });

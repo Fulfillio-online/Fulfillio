@@ -2,7 +2,9 @@ import { Injectable, CanActivate, ExecutionContext, UnauthorizedException } from
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
+import { UserRole } from '@fulfillio/contracts';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { getJwtAccessSecret } from '../jwt-secret.util';
 
 @Injectable()
 export class JwtOrApiKeyGuard implements CanActivate {
@@ -14,32 +16,39 @@ export class JwtOrApiKeyGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest();
-    const authHeader = request.headers.authorization;
-    const apiKey = request.headers['x-fulfillio-api-key'] || request.headers['x-api-key'];
+    const authHeader = request.headers?.authorization;
+    const rawApiKey = request.headers?.['x-fulfillio-api-key'] || request.headers?.['x-api-key'];
+    const apiKey = Array.isArray(rawApiKey) ? rawApiKey[0] : rawApiKey;
 
-    // 1. Try JWT Bearer token
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.split(' ')[1];
-      try {
-        const payload = await this.jwtService.verifyAsync(token, {
-          secret: this.configService.get<string>(
-            'JWT_ACCESS_SECRET',
-            'fulfillio_super_secret_access_key_change_in_production',
-          ),
-        });
-        request.user = payload;
-        if (payload.merchantId) {
-          request.merchant = { id: payload.merchantId };
+    // 1. Try cryptographically verified JWT Bearer token
+    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice(7).trim();
+      if (token) {
+        try {
+          const payload = await this.jwtService.verifyAsync(token, {
+            secret: getJwtAccessSecret(this.configService),
+          });
+          request.user = payload;
+          request.authMethod = 'JWT';
+          if (payload.merchantId) {
+            request.merchant = {
+              id: payload.merchantId,
+              merchantCode: payload.merchantCode,
+            };
+          }
+          return true;
+        } catch {
+          // If no API key was supplied alongside an invalid JWT, reject immediately
+          if (!apiKey || typeof apiKey !== 'string' || !apiKey.trim()) {
+            throw new UnauthorizedException('Bearer token is expired or invalid.');
+          }
         }
-        return true;
-      } catch {
-        // Fall through to API key check
       }
     }
 
-    // 2. Try API Key header
-    if (apiKey && typeof apiKey === 'string') {
-      const hashedKey = crypto.createHash('sha256').update(apiKey).digest('hex');
+    // 2. Try SHA-256 verified Merchant API Key
+    if (typeof apiKey === 'string' && apiKey.trim()) {
+      const hashedKey = crypto.createHash('sha256').update(apiKey.trim()).digest('hex');
       const merchant = await this.prisma.merchant.findFirst({
         where: {
           apiKeyHash: hashedKey,
@@ -47,47 +56,22 @@ export class JwtOrApiKeyGuard implements CanActivate {
         },
       });
 
-      if (merchant) {
-        request.merchant = merchant;
-        request.user = { merchantId: merchant.id, role: 'MERCHANT' };
-        return true;
-      }
-    }
-
-    // 3. Try x-merchant-code or body merchantCode/merchantId (Merchant Portal session)
-    const rawMerchant =
-      request.headers['x-merchant-code'] ||
-      request.body?.merchantCode ||
-      request.body?.merchantId ||
-      request.query?.merchantCode ||
-      request.query?.merchantId ||
-      'MC-101';
-
-    if (rawMerchant && typeof rawMerchant === 'string') {
-      const clean = rawMerchant.trim();
-      let merchant = await this.prisma.merchant.findFirst({
-        where: {
-          OR: [
-            { id: clean },
-            { merchantCode: clean.toUpperCase() },
-            { email: clean.toLowerCase() },
-          ],
-        },
-      });
-
       if (!merchant) {
-        merchant = await this.prisma.merchant.findFirst({
-          where: { merchantCode: 'MC-101' },
-        });
+        throw new UnauthorizedException('Invalid or inactive X-Fulfillio-Api-Key.');
       }
 
-      if (merchant) {
-        request.merchant = merchant;
-        request.user = { merchantId: merchant.id, role: 'MERCHANT' };
-        return true;
-      }
+      request.merchant = merchant;
+      request.user = {
+        merchantId: merchant.id,
+        merchantCode: merchant.merchantCode,
+        role: UserRole.MERCHANT,
+      };
+      request.authMethod = 'API_KEY';
+      return true;
     }
 
-    throw new UnauthorizedException('Authentication required (Bearer token, API key, or x-merchant-code)');
+    throw new UnauthorizedException(
+      'Authentication required. Provide a valid Bearer JWT token or X-Fulfillio-Api-Key header.',
+    );
   }
 }

@@ -14,6 +14,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { JwtOrApiKeyGuard } from '../auth/guards/jwt-or-api-key.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { requireScopedMerchant } from '../../common/utils/tenant-scope.util';
 import { UserRole, MerchantStatus } from '@fulfillio/contracts';
 
 @Controller('merchants')
@@ -21,17 +22,21 @@ export class MerchantController {
   constructor(private readonly merchantService: MerchantService) {}
 
   /**
-   * Public directory of merchants (so admin and app can rehydrate after cache clear)
+   * Staff/Admin directory of merchants (Protected: Admin & Warehouse Operator only)
    */
   @Get('public-directory')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async getPublicDirectory() {
     return this.merchantService.listMerchants({ limit: 100 });
   }
 
   /**
-   * Update merchant status (Approve / Suspend) for Admin console
+   * Update merchant status (Approve / Suspend) — Super Admin only
    */
   @Patch(':id/status')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN)
   async updateStatus(
     @Param('id') merchantId: string,
     @Body('status') status: 'PENDING' | 'APPROVED' | 'SUSPENDED',
@@ -40,9 +45,11 @@ export class MerchantController {
   }
 
   /**
-   * Approve or Reject merchant payout account details from Admin console
+   * Approve or Reject merchant payout account details — Super Admin only
    */
   @Patch(':id/payout-status')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN)
   async updatePayoutStatus(
     @Param('id') merchantId: string,
     @Body()
@@ -55,9 +62,11 @@ export class MerchantController {
   }
 
   /**
-   * Approve or Reject merchant KYC identity documents (NID + Owner Photo) from Admin console
+   * Approve or Reject merchant KYC identity documents — Super Admin only
    */
   @Patch(':id/kyc-status')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN)
   async updateKycStatus(
     @Param('id') merchantId: string,
     @Body()
@@ -70,7 +79,7 @@ export class MerchantController {
   }
 
   /**
-   * Super Admin: List all registered merchants with stats
+   * Super Admin / Warehouse Staff: List all registered merchants with stats
    */
   @Get()
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -90,7 +99,7 @@ export class MerchantController {
   }
 
   /**
-   * Super Admin: Get single merchant full details
+   * Super Admin / Warehouse Staff: Get single merchant full details
    */
   @Get('detail/:id')
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -99,62 +108,63 @@ export class MerchantController {
     return this.merchantService.getMerchantDetail(id);
   }
 
-  private resolveMerchantIdentifier(req: any, body?: any, queryCode?: string): string {
-    if (req.user?.merchantId) {
-      return req.user.merchantId;
-    }
-
-    let decodedMerchantId: string | undefined;
-    let decodedMerchantCode: string | undefined;
-    const authHeader = req?.headers?.authorization;
-    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
-      try {
-        const token = authHeader.slice(7).trim();
-        const parts = token.split('.');
-        if (parts.length === 3) {
-          const decodedJson = Buffer.from(parts[1], 'base64url').toString('utf8');
-          const payload = JSON.parse(decodedJson);
-          if (payload?.merchantId) decodedMerchantId = String(payload.merchantId);
-          if (payload?.merchantCode) decodedMerchantCode = String(payload.merchantCode);
-        }
-      } catch {
-        // Ignore invalid/malformed bearer token and fall back to explicit identifier
-      }
-    }
-
-    const headerCode = req?.headers?.['x-merchant-code'];
-    const explicitIdentifier =
-      body?.merchantId ||
-      body?.merchantCode ||
-      queryCode ||
-      (Array.isArray(headerCode) ? headerCode[0] : headerCode);
-
-    return decodedMerchantId || explicitIdentifier || decodedMerchantCode || 'MC-101';
-  }
-
+  /**
+   * Get merchant store profile.
+   * - JWT sessions receive full profile (for Merchant Portal / Admin).
+   * - Storefront API keys receive redacted store metadata (no raw NID, KYC docs, or bank account numbers).
+   */
   @Get('profile')
+  @UseGuards(JwtOrApiKeyGuard, RolesGuard)
   async getProfile(
     @Request() req: any,
     @Query('merchantCode') merchantCode?: string,
   ) {
-    return this.merchantService.getProfile(
-      this.resolveMerchantIdentifier(req, undefined, merchantCode),
-    );
+    const scopedMerchant = requireScopedMerchant(req, merchantCode);
+    const fullProfile = await this.merchantService.getProfile(scopedMerchant);
+
+    if (req?.authMethod === 'API_KEY') {
+      return {
+        id: fullProfile.id,
+        merchantCode: fullProfile.merchantCode,
+        businessName: fullProfile.businessName,
+        storeName: fullProfile.storeName,
+        status: fullProfile.status,
+        verified: fullProfile.verified,
+        kycStatus: fullProfile.kycData?.verificationStatus || 'UNVERIFIED',
+        payoutStatus: fullProfile.payoutAccount?.status || 'UNVERIFIED',
+        webhookUrl: fullProfile.webhookUrl,
+        baseHandlingFee: fullProfile.baseHandlingFee,
+        monthlyStorageFee: fullProfile.monthlyStorageFee,
+      };
+    }
+
+    return fullProfile;
   }
 
+  /**
+   * Update merchant profile, KYC & payout info (JWT session only — never storefront API key)
+   */
   @Patch('profile')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.MERCHANT, UserRole.SUPER_ADMIN)
   async updateProfile(
     @Request() req: any,
     @Query('merchantCode') merchantCode: string | undefined,
     @Body() body: any,
   ) {
-    return this.merchantService.updateProfile(
-      this.resolveMerchantIdentifier(req, body, merchantCode),
-      body,
+    const scopedMerchant = requireScopedMerchant(
+      req,
+      body?.merchantId || body?.merchantCode || merchantCode,
     );
+    return this.merchantService.updateProfile(scopedMerchant, body);
   }
 
+  /**
+   * Upload KYC/payout verification documents (JWT session only)
+   */
   @Post('profile/upload')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.MERCHANT, UserRole.SUPER_ADMIN)
   async uploadDocument(
     @Request() req: any,
     @Query('merchantCode') merchantCode: string | undefined,
@@ -167,10 +177,11 @@ export class MerchantController {
       merchantCode?: string;
     },
   ) {
-    return this.merchantService.saveUploadedDocument(
-      this.resolveMerchantIdentifier(req, body, merchantCode),
-      body,
+    const scopedMerchant = requireScopedMerchant(
+      req,
+      body?.merchantId || body?.merchantCode || merchantCode,
     );
+    return this.merchantService.saveUploadedDocument(scopedMerchant, body);
   }
 
   @Patch(':id/status-and-rates')
@@ -188,15 +199,21 @@ export class MerchantController {
     return this.merchantService.updateMerchantStatusAndRates(merchantId, body);
   }
 
+  /**
+   * Configure outbound webhook URL (JWT session only — protected against SSRF)
+   */
   @Post('webhooks')
-  @UseGuards(JwtOrApiKeyGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.MERCHANT, UserRole.SUPER_ADMIN)
   async configureWebhook(@Request() req: any, @Body('webhookUrl') webhookUrl: string) {
-    return this.merchantService.configureWebhook(req.merchant?.id || req.user.merchantId, webhookUrl);
+    const scopedMerchant = requireScopedMerchant(req);
+    return this.merchantService.configureWebhook(scopedMerchant, webhookUrl);
   }
 
   @Get('dashboard')
-  @UseGuards(JwtOrApiKeyGuard)
-  async getDashboard(@Request() req: any) {
-    return this.merchantService.getDashboardStats(req.merchant?.id || req.user.merchantId);
+  @UseGuards(JwtOrApiKeyGuard, RolesGuard)
+  async getDashboard(@Request() req: any, @Query('merchantCode') merchantCode?: string) {
+    const scopedMerchant = requireScopedMerchant(req, merchantCode);
+    return this.merchantService.getDashboardStats(scopedMerchant);
   }
 }

@@ -155,7 +155,7 @@ async function computeHmacSha256Hex(secret: string, message: string): Promise<st
 export function WebhookPlayground() {
   const [selectedEventIdx, setSelectedEventIdx] = useState(0);
   const [verifyLang, setVerifyLang] = useState<VerifyLang>('node');
-  const [secret, setSecret] = useState('whsec_98af7c201a4e9871bc294a008e1');
+  const [secret, setSecret] = useState('whsec_sample_test_secret_replace_me');
   const [rawPayload, setRawPayload] = useState(
     JSON.stringify(WEBHOOK_EVENTS[0].payload, null, 2),
   );

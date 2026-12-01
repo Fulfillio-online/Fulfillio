@@ -791,9 +791,9 @@ export class OrderService {
   /**
    * Cancel order (Manual Restock workflow: moves to Returns & Cancellations as Pending Restock)
    */
-  async cancelOrder(orderId: string, reason?: string) {
+  async cancelOrder(orderId: string, reason?: string, merchantId?: string) {
     const cleanId = orderId.replace(/^#/, '').trim();
-    const order = await this.orderRepository.findById(cleanId);
+    const order = await this.orderRepository.findById(cleanId, merchantId);
 
     if (!order) {
       throw new NotFoundException(`Order '${orderId}' not found.`);

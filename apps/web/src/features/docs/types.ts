@@ -2,7 +2,7 @@ export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export type CodeLang = 'curl' | 'javascript' | 'php' | 'python';
 
-export type AuthType = 'API_KEY' | 'JWT_OR_API_KEY' | 'PUBLIC';
+export type AuthType = 'API_KEY' | 'JWT_OR_API_KEY' | 'JWT' | 'PUBLIC';
 
 export interface EndpointParam {
   name: string;

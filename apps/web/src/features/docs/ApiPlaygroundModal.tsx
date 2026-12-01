@@ -8,9 +8,9 @@ interface ApiPlaygroundModalProps {
   endpoint: ApiEndpointDoc | null;
   baseUrl: string;
   apiKey: string;
-  merchantCode: string;
+  bearerToken: string;
   onChangeApiKey: (val: string) => void;
-  onChangeMerchantCode: (val: string) => void;
+  onChangeBearerToken: (val: string) => void;
   onClose: () => void;
 }
 
@@ -18,9 +18,9 @@ export function ApiPlaygroundModal({
   endpoint,
   baseUrl,
   apiKey,
-  merchantCode,
+  bearerToken,
   onChangeApiKey,
-  onChangeMerchantCode,
+  onChangeBearerToken,
   onClose,
 }: ApiPlaygroundModalProps) {
   const [resolvedPath, setResolvedPath] = useState('');
@@ -34,8 +34,8 @@ export function ApiPlaygroundModal({
   useEffect(() => {
     if (!endpoint) return;
     const path = endpoint.path
-      .replace(':id', 'ord_91f8c2a0')
-      .replace(':orderId', 'ord_91f8c2a0')
+      .replace(':id', 'ord_example_001')
+      .replace(':orderId', 'ord_example_001')
       .replace(':phone', '01711223344')
       .replace(':code', 'SF-98451230');
     setResolvedPath(path);
@@ -62,9 +62,17 @@ export function ApiPlaygroundModal({
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
       };
-      if (endpoint.auth !== 'PUBLIC') {
+      if (endpoint.auth === 'JWT') {
+        if (bearerToken.trim()) {
+          headers['Authorization'] = `Bearer ${bearerToken.trim().replace(/^Bearer\s+/i, '')}`;
+        }
+      } else if (endpoint.auth === 'API_KEY') {
         if (apiKey.trim()) headers['X-Fulfillio-Api-Key'] = apiKey.trim();
-        if (merchantCode.trim()) headers['X-Merchant-Code'] = merchantCode.trim();
+      } else if (endpoint.auth === 'JWT_OR_API_KEY') {
+        if (apiKey.trim()) headers['X-Fulfillio-Api-Key'] = apiKey.trim();
+        else if (bearerToken.trim()) {
+          headers['Authorization'] = `Bearer ${bearerToken.trim().replace(/^Bearer\s+/i, '')}`;
+        }
       }
 
       const res = await fetch(targetUrl, {
@@ -146,32 +154,46 @@ export function ApiPlaygroundModal({
 
           {/* Auth Headers */}
           {endpoint.auth !== 'PUBLIC' && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="flex items-center gap-1.5 text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
-                  <KeyRound className="h-3.5 w-3.5 text-orange-500" />
-                  <span>X-Fulfillio-Api-Key</span>
-                </label>
-                <input
-                  type="password"
-                  value={apiKey}
-                  onChange={(e) => onChangeApiKey(e.target.value)}
-                  placeholder="ful_live_..."
-                  className="w-full rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-navy-950 px-3.5 py-2 text-xs font-mono text-navy-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-orange-500"
-                />
+            <div className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                {endpoint.auth !== 'JWT' && (
+                  <div className={endpoint.auth === 'API_KEY' ? 'sm:col-span-2' : ''}>
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
+                      <KeyRound className="h-3.5 w-3.5 text-orange-500" />
+                      <span>X-Fulfillio-Api-Key</span>
+                    </label>
+                    <input
+                      type="password"
+                      value={apiKey}
+                      onChange={(e) => onChangeApiKey(e.target.value)}
+                      placeholder="ful_live_..."
+                      autoComplete="off"
+                      className="w-full rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-navy-950 px-3.5 py-2 text-xs font-mono text-navy-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-orange-500"
+                    />
+                  </div>
+                )}
+                {endpoint.auth !== 'API_KEY' && (
+                  <div className={endpoint.auth === 'JWT' ? 'sm:col-span-2' : ''}>
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
+                      <KeyRound className="h-3.5 w-3.5 text-indigo-500" />
+                      <span>
+                        Authorization Bearer JWT {endpoint.auth === 'JWT' ? '(Required)' : '(Optional alternative)'}
+                      </span>
+                    </label>
+                    <input
+                      type="password"
+                      value={bearerToken}
+                      onChange={(e) => onChangeBearerToken(e.target.value)}
+                      placeholder="eyJhbGciOi..."
+                      autoComplete="off"
+                      className="w-full rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-navy-950 px-3.5 py-2 text-xs font-mono text-navy-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-orange-500"
+                    />
+                  </div>
+                )}
               </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
-                  X-Merchant-Code
-                </label>
-                <input
-                  type="text"
-                  value={merchantCode}
-                  onChange={(e) => onChangeMerchantCode(e.target.value)}
-                  placeholder="MC-101"
-                  className="w-full rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-navy-950 px-3.5 py-2 text-xs font-mono text-navy-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-orange-500"
-                />
-              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Credentials stay in memory for this tab only and are never saved to storage. Avoid pasting production keys on shared devices.
+              </p>
             </div>
           )}
 

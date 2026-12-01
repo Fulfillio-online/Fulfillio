@@ -92,8 +92,39 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   }
 
   async ensureCoreSeedData() {
+    const isProd = process.env.NODE_ENV === 'production';
+    const allowDemoSeed = process.env.ALLOW_DEMO_SEED === 'true';
+
     try {
-      const passwordHash = await bcrypt.hash('admin123', 10);
+      // Always ensure the default warehouse receiving bin exists
+      await this.inventoryLocation.upsert({
+        where: { binCode: 'A-01-01' },
+        update: {},
+        create: {
+          zone: 'Z1',
+          aisle: 'A01',
+          rack: 'R01',
+          shelf: 'S01',
+          binCode: 'A-01-01',
+          isDamaged: false,
+        },
+      });
+
+      if (isProd && !allowDemoSeed) {
+        console.log('[Prisma] Production mode: skipping demo account auto-seeding.');
+        return;
+      }
+
+      const seedPassword = (process.env.SEED_ADMIN_PASSWORD || '').trim();
+      if (isProd && (!seedPassword || seedPassword === 'admin123' || seedPassword.length < 12)) {
+        console.warn(
+          '[Prisma] Skipping demo seed in production: SEED_ADMIN_PASSWORD must be >= 12 chars and not default.',
+        );
+        return;
+      }
+
+      const effectivePassword = seedPassword || 'admin123';
+      const passwordHash = await bcrypt.hash(effectivePassword, 10);
 
       await this.user.upsert({
         where: { email: 'admin@fulfillio.online' },
@@ -131,20 +162,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
         },
       });
 
-      await this.inventoryLocation.upsert({
-        where: { binCode: 'A-01-01' },
-        update: {},
-        create: {
-          zone: 'Z1',
-          aisle: 'A01',
-          rack: 'R01',
-          shelf: 'S01',
-          binCode: 'A-01-01',
-          isDamaged: false,
-        },
-      });
-
-      console.log('[Prisma] Core demo merchant (MC-101) and Super Admin verified in PostgreSQL.');
+      console.log('[Prisma] Core development demo accounts verified in PostgreSQL.');
     } catch (err: any) {
       console.warn('[Prisma] Core seed check notice:', err?.message || err);
     }

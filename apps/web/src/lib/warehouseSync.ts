@@ -453,7 +453,11 @@ export function isMerchantLoggedIn(): boolean {
     const raw = localStorage.getItem(STORAGE_KEY_ACTIVE_MERCHANT_SESSION);
     if (!raw) return false;
     const parsed = JSON.parse(raw);
-    return Boolean(parsed && parsed.merchantCode && parsed.email);
+    if (!parsed || !parsed.merchantCode || !parsed.email) return false;
+    const token =
+      localStorage.getItem('fulfillio_merchant_token') ||
+      localStorage.getItem('fulfillio_token');
+    return Boolean(token);
   } catch {
     return false;
   }

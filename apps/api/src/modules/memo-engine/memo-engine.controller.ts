@@ -1,9 +1,15 @@
 import { Controller, Post, Get, Param, Body, UseGuards, Request } from '@nestjs/common';
 import { MemoEngineService } from './memo-engine.service';
 import { JwtOrApiKeyGuard } from '../auth/guards/jwt-or-api-key.guard';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import {
+  requireScopedMerchant,
+  resolveOptionalScopedMerchant,
+} from '../../common/utils/tenant-scope.util';
 import { MemoTemplateLayout } from '@fulfillio/contracts';
 
 @Controller('memos')
+@UseGuards(JwtOrApiKeyGuard, RolesGuard)
 export class MemoEngineController {
   constructor(private readonly memoEngineService: MemoEngineService) {}
 
@@ -11,7 +17,6 @@ export class MemoEngineController {
    * Save a custom memo template with unique memo_code
    */
   @Post()
-  @UseGuards(JwtOrApiKeyGuard)
   async createTemplate(
     @Request() req: any,
     @Body()
@@ -22,7 +27,7 @@ export class MemoEngineController {
       layout: MemoTemplateLayout;
     },
   ) {
-    const merchantId = req.merchant?.id || req.user?.merchantId;
+    const merchantId = requireScopedMerchant(req);
     return this.memoEngineService.createTemplate(merchantId, body);
   }
 
@@ -30,17 +35,17 @@ export class MemoEngineController {
    * List all memo designs for merchant
    */
   @Get()
-  @UseGuards(JwtOrApiKeyGuard)
   async listTemplates(@Request() req: any) {
-    const merchantId = req.merchant?.id || req.user?.merchantId;
+    const merchantId = requireScopedMerchant(req);
     return this.memoEngineService.listTemplates(merchantId);
   }
 
   /**
-   * Preview compiled invoice for an order
+   * Preview compiled invoice for an order (Authenticated & tenant-scoped to prevent PII leak)
    */
   @Get('preview/:orderId')
-  async previewInvoice(@Param('orderId') orderId: string) {
-    return this.memoEngineService.compileInvoice(orderId);
+  async previewInvoice(@Request() req: any, @Param('orderId') orderId: string) {
+    const scopedMerchantId = resolveOptionalScopedMerchant(req);
+    return this.memoEngineService.compileInvoice(orderId, scopedMerchantId);
   }
 }

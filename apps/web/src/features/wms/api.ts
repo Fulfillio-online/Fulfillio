@@ -7,6 +7,7 @@ const STORAGE_KEY_ORDERS = 'fulfillio_wms_orders_v1';
 function getAuthHeader(): Record<string, string> {
   if (typeof window === 'undefined') return {};
   const token =
+    localStorage.getItem('fulfillio_admin_token') ||
     localStorage.getItem('fulfillio_token') ||
     localStorage.getItem('token') ||
     localStorage.getItem('auth_token');
