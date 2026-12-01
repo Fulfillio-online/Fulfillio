@@ -5,10 +5,7 @@ import Link from 'next/link';
 import {
   Printer,
   CheckCircle2,
-  Package,
   ArrowRight,
-  ShieldCheck,
-  Check,
   Eye,
   Box,
 } from 'lucide-react';
@@ -17,8 +14,8 @@ import { useWms, BarcodeScannerBar, WmsOrder } from '@/features/wms';
 const PACKAGING_OPTIONS = [
   { id: 'POLY_SMALL', name: 'Polybag Small', cost: '৳ 5' },
   { id: 'POLY_LARGE', name: 'Polybag Large', cost: '৳ 8' },
-  { id: 'BOX_MEDIUM', name: 'Box Medium (Carton)', cost: '৳ 22' },
-  { id: 'BOX_LARGE', name: 'Box Large (Carton)', cost: '৳ 35' },
+  { id: 'BOX_MEDIUM', name: 'Box Medium', cost: '৳ 22' },
+  { id: 'BOX_LARGE', name: 'Box Large', cost: '৳ 35' },
 ];
 
 export default function WmsPackPage() {
@@ -57,33 +54,33 @@ export default function WmsPackPage() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 sm:space-y-5">
       {/* Step Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2">
-            <span className="px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-400 font-mono text-[10px] font-bold border border-indigo-500/30">
-              PIPELINE STEP 2 OF 4
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-600/15 text-indigo-700 dark:text-indigo-300 font-mono text-[10px] font-bold border border-indigo-200 dark:border-indigo-500/30">
+              STEP 2 OF 4 · PACK
             </span>
-            <span className="text-xs text-slate-400 font-mono">
-              Queue: {packList.length} orders awaiting pack &amp; print
+            <span className="text-xs text-slate-500 dark:text-slate-400 font-mono font-semibold">
+              {packList.length} awaiting pack
             </span>
           </div>
-          <h1 className="text-xl font-black text-white tracking-tight mt-1 flex items-center gap-2">
-            <Printer className="h-5 w-5 text-indigo-400" />
-            <span>Packing Desk &amp; Thermal Memo Printing</span>
+          <h1 className="text-lg sm:text-xl font-black text-navy-900 dark:text-white tracking-tight mt-1 flex items-center gap-2">
+            <Printer className="h-5 w-5 text-orange-600 dark:text-orange-400 shrink-0" />
+            <span>Packing Desk &amp; 4x6&quot; Thermal Memo</span>
           </h1>
-          <p className="text-xs text-slate-400">
-            Verify picked items, seal inside polybag/box, and print reseller branded 4x6 thermal slips.
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Verify picked items, select packaging, and print reseller branded 4x6&quot; thermal slips.
           </p>
         </div>
 
         {packList.length === 0 && (
           <Link
             href="/wms/book"
-            className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs flex items-center gap-2 shadow-sm transition-all active:scale-95 self-start sm:self-auto"
+            className="h-10 px-4 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95"
           >
-            <span>Proceed to Step 3: Courier Booking</span>
+            <span>Go to Courier Booking</span>
             <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         )}
@@ -91,22 +88,26 @@ export default function WmsPackPage() {
 
       {/* Barcode Scanner Bar */}
       <BarcodeScannerBar
-        placeholder="Scan picked item SKU or Order ID to auto-pack & print 4x6 Memo..."
+        placeholder="Scan picked SKU or Order ID to pack & print 4x6 Memo..."
         onScan={handleScan}
       />
 
       {/* Packing Queue */}
       {packList.length === 0 ? (
-        <div className="p-12 text-center rounded-2xl bg-slate-900/60 border border-slate-800 space-y-3">
-          <CheckCircle2 className="h-12 w-12 text-indigo-400 mx-auto" />
-          <h2 className="font-extrabold text-base text-white">All Picked Items Packed!</h2>
-          <p className="text-xs text-slate-400 max-w-md mx-auto">
-            Great job! All orders collected from shelves have been verified, packaged, and their thermal invoices printed. They are now waiting for courier API booking.
+        <div className="p-8 sm:p-12 text-center rounded-3xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 space-y-3 shadow-xs">
+          <div className="h-14 w-14 rounded-2xl bg-indigo-50 dark:bg-indigo-600/15 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/30 flex items-center justify-center mx-auto">
+            <CheckCircle2 className="h-7 w-7" />
+          </div>
+          <h2 className="font-extrabold text-base text-navy-900 dark:text-white">
+            All Picked Items Packed!
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+            All orders collected from shelves have been sealed and their thermal slips printed. Proceed to Courier Booking.
           </p>
           <div className="pt-2">
             <Link
               href="/wms/book"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs shadow-lg transition-all active:scale-95"
+              className="inline-flex items-center gap-2 h-11 px-5 rounded-2xl bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs shadow-md transition-all active:scale-95"
             >
               <span>Go to Step 3: Courier Booking</span>
               <ArrowRight className="h-4 w-4" />
@@ -121,58 +122,58 @@ export default function WmsPackPage() {
             return (
               <div
                 key={order.id}
-                className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-4 shadow-md hover:border-slate-700 transition-all"
+                className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 space-y-4 shadow-xs hover:border-orange-500/40 transition-all"
               >
                 {/* Header: Order ID & Dynamic Memo Code */}
-                <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-sm font-black text-slate-100 bg-slate-950 px-2.5 py-1 rounded-lg border border-slate-800">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-white/5 pb-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-mono text-xs sm:text-sm font-black text-navy-900 dark:text-white bg-slate-100 dark:bg-navy-950 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-white/10 shrink-0">
                       {order.id}
                     </span>
-                    <span className="text-xs text-slate-400">
-                      via <span className="text-slate-200 font-semibold">{order.courier} Express</span>
+                    <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                      via <span className="text-navy-900 dark:text-white font-bold">{order.courier}</span>
                     </span>
                   </div>
 
-                  <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-indigo-500/10 text-indigo-400 border border-indigo-500/30">
+                  <span className="font-mono text-[11px] font-bold px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-600/10 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30 shrink-0">
                     {order.memoCode}
                   </span>
                 </div>
 
                 {/* Items & Customer Details */}
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   <div>
-                    <h3 className="font-extrabold text-base text-white leading-tight">
+                    <h3 className="font-extrabold text-sm sm:text-base text-navy-900 dark:text-white leading-snug">
                       {order.itemTitle}
                     </h3>
-                    <div className="flex flex-wrap items-center gap-2 mt-1">
-                      <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-navy-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/10">
                         {order.variant}
                       </span>
-                      <span className="text-xs font-mono text-slate-400">
-                        SKU: <span className="text-slate-200 font-bold">{order.sku}</span>
+                      <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                        SKU: <span className="text-navy-900 dark:text-white font-bold">{order.sku}</span>
                       </span>
-                      <span className="text-xs font-extrabold text-emerald-400">
-                        Qty: {order.qty} pcs
+                      <span className="text-[11px] font-extrabold text-orange-600 dark:text-orange-400">
+                        ×{order.qty} pcs
                       </span>
                     </div>
                   </div>
 
                   {/* Customer Delivery Information */}
-                  <div className="p-3 rounded-xl bg-slate-950 border border-slate-800/80 text-xs space-y-1">
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">Recipient:</span>
-                      <span className="font-bold text-slate-200">{order.customer}</span>
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/70 border border-slate-200/80 dark:border-white/10 text-xs space-y-1.5">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 dark:text-slate-400 shrink-0">Recipient:</span>
+                      <span className="font-bold text-navy-900 dark:text-white text-right truncate">{order.customer}</span>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">Phone &amp; Address:</span>
-                      <span className="font-medium text-slate-300 text-right">
-                        {order.phone} • {order.address}, {order.city}
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 dark:text-slate-400 shrink-0">Address:</span>
+                      <span className="font-medium text-slate-700 dark:text-slate-300 text-right">
+                        {order.phone} · {order.address}, {order.city}
                       </span>
                     </div>
-                    <div className="flex justify-between pt-1 border-t border-slate-800/60 font-semibold">
-                      <span className="text-slate-400">COD Total:</span>
-                      <span className="font-mono text-emerald-400 font-bold">
+                    <div className="flex justify-between pt-1.5 border-t border-slate-200/80 dark:border-white/10 font-semibold">
+                      <span className="text-slate-500 dark:text-slate-400">COD Total:</span>
+                      <span className="font-mono text-emerald-600 dark:text-emerald-400 font-black">
                         ৳ {order.amount.toLocaleString()}
                       </span>
                     </div>
@@ -181,9 +182,9 @@ export default function WmsPackPage() {
 
                 {/* Packaging Type Selector */}
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                    <Box className="h-3.5 w-3.5 text-indigo-400" />
-                    <span>Select Packaging Material:</span>
+                  <label className="text-xs font-bold text-navy-900 dark:text-slate-200 flex items-center gap-1.5">
+                    <Box className="h-3.5 w-3.5 text-orange-500" />
+                    <span>Packaging Material</span>
                   </label>
                   <div className="grid grid-cols-2 gap-2">
                     {PACKAGING_OPTIONS.map((pkg) => (
@@ -191,37 +192,39 @@ export default function WmsPackPage() {
                         key={pkg.id}
                         type="button"
                         onClick={() => handleSelectPackaging(order.id, pkg.id)}
-                        className={`p-2 rounded-xl border text-left text-xs transition-all ${
+                        className={`p-2.5 rounded-xl border text-left text-xs transition-all cursor-pointer ${
                           currentPkg === pkg.id
-                            ? 'bg-indigo-950/40 border-indigo-500/60 text-white shadow-sm'
-                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                            ? 'bg-orange-500/10 border-orange-500 text-navy-900 dark:text-white shadow-2xs'
+                            : 'bg-slate-50 dark:bg-navy-950 border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:border-orange-500/40'
                         }`}
                       >
                         <span className="font-bold block leading-tight text-[11px]">
                           {pkg.name}
                         </span>
-                        <span className="text-[10px] text-slate-500 font-mono">{pkg.cost}</span>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">{pkg.cost}</span>
                       </button>
                     ))}
                   </div>
                 </div>
 
                 {/* Action Buttons: Preview Slip & Pack + Print */}
-                <div className="pt-2 flex items-center justify-between gap-2 border-t border-slate-800/80">
+                <div className="pt-2.5 flex items-center gap-2 border-t border-slate-100 dark:border-white/5">
                   <button
+                    type="button"
                     onClick={() => handlePreviewSlip(order)}
-                    className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 border border-slate-700 transition-colors"
+                    className="h-10 px-3.5 rounded-xl bg-slate-100 dark:bg-navy-800 hover:bg-slate-200 dark:hover:bg-navy-700 text-navy-800 dark:text-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 border border-slate-200 dark:border-white/10 transition-colors cursor-pointer"
                   >
-                    <Eye className="h-3.5 w-3.5 text-slate-400" />
-                    <span>Preview Slip</span>
+                    <Eye className="h-3.5 w-3.5" />
+                    <span>Preview</span>
                   </button>
 
                   <button
+                    type="button"
                     onClick={() => handlePack(order)}
-                    className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center gap-2 shadow-lg active:scale-95 transition-all"
+                    className="flex-1 h-10 px-4 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm active:scale-95 transition-all cursor-pointer"
                   >
                     <Printer className="h-4 w-4" />
-                    <span>Pack &amp; Print 4x6 Slip</span>
+                    <span>Pack &amp; Print 4x6&quot; Slip</span>
                   </button>
                 </div>
               </div>

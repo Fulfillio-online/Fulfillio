@@ -120,22 +120,35 @@ export function OrdersMobileCard({
             </span>
           </div>
 
-          {/* Row 2: Merchant Name + Assigned Staff */}
-          <div className="flex items-center gap-2 flex-wrap text-xs">
-            <span className="font-bold text-slate-700 dark:text-slate-200">
-              {order.merchantName}
-            </span>
-            {order.assignedStaffName && (
-              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
-                {isAssignedToMe ? 'You' : order.assignedStaffName}
+          {/* Row 2: Product Title, SKU, Bin & Qty (Instant scan without expanding) */}
+          <div className="pt-0.5 space-y-1">
+            <div className="text-xs font-bold text-navy-900 dark:text-white truncate">
+              {order.productTitle}
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-navy-950 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/10">
+                {order.sku}
               </span>
-            )}
+              {order.bin && (
+                <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25">
+                  Bin {order.bin}
+                </span>
+              )}
+              <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-orange-500/10 text-orange-600 dark:text-orange-400 border border-orange-500/20 tabular-nums">
+                ×{order.qty}
+              </span>
+              {order.assignedStaffName && (
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
+                  {isAssignedToMe ? 'You' : order.assignedStaffName}
+                </span>
+              )}
+            </div>
           </div>
 
-          {/* Row 3: Customer & Amount */}
+          {/* Row 3: Customer, Merchant & Amount */}
           <div className="flex items-center justify-between text-xs pt-1">
-            <span className="text-slate-600 dark:text-slate-300 font-medium truncate max-w-[170px]">
-              {order.customerName}
+            <span className="text-slate-600 dark:text-slate-300 font-medium truncate max-w-[180px]">
+              {order.customerName} · <span className="text-slate-400">{order.merchantName}</span>
             </span>
             <span className="font-black text-navy-900 dark:text-white tabular-nums">
               ৳ {order.codAmount.toLocaleString()}
@@ -179,6 +192,70 @@ export function OrdersMobileCard({
           />
         </div>
       </div>
+
+      {/* 1-Tap Quick Action Strip (Always accessible without expanding in Staff Portal) */}
+      {portalMode === 'worker' && !isExpanded && order.stage !== 'CANCELLED' && order.stage !== 'HANDED_OVER' && (
+        <div className="px-3.5 pb-3 pt-0 flex items-center gap-2">
+          {order.stage === 'PICK' && (
+            <button
+              type="button"
+              onClick={() => onMarkPicked(order)}
+              className="flex-1 h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition-all cursor-pointer"
+            >
+              <PackageCheck className="w-3.5 h-3.5" />
+              <span>Mark Picked</span>
+            </button>
+          )}
+          {order.stage === 'WAITING' && (
+            <button
+              type="button"
+              onClick={() => onResumePick(order)}
+              className="flex-1 h-9 px-3 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition-all cursor-pointer"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>Resume Pick</span>
+            </button>
+          )}
+          {order.stage === 'PACK' && (
+            <button
+              type="button"
+              onClick={() => onPrintAndPack(order)}
+              className="flex-1 h-9 px-3 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition-all cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>Print 4x6&quot; &amp; Pack</span>
+            </button>
+          )}
+          {order.stage === 'DISPATCH' && !order.isCourierBooked && (
+            <button
+              type="button"
+              onClick={() => onBookCourier(order)}
+              className="flex-1 h-9 px-3 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition-all cursor-pointer"
+            >
+              <Truck className="w-3.5 h-3.5" />
+              <span>Book Courier</span>
+            </button>
+          )}
+          {order.stage === 'DISPATCH' && order.isCourierBooked && (
+            <button
+              type="button"
+              onClick={() => onConfirmHandover(order)}
+              className="flex-1 h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition-all cursor-pointer"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>Confirm Handover</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleView}
+            className="h-9 px-3 rounded-xl bg-slate-100 dark:bg-navy-800 text-navy-900 dark:text-slate-200 border border-slate-200 dark:border-white/10 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer active:scale-[0.98]"
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>Details</span>
+          </button>
+        </div>
+      )}
 
       {/* Expanded Details */}
       {isExpanded && (

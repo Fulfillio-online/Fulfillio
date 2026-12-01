@@ -70,7 +70,7 @@ export function WmsPipelineNav() {
   ];
 
   return (
-    <nav className="bg-white/90 dark:bg-navy-950/90 border-b border-slate-200 dark:border-white/10 sticky top-[64px] z-30 backdrop-blur-md px-4 py-2.5 transition-colors">
+    <nav className="hidden md:block bg-white/90 dark:bg-navy-950/90 border-b border-slate-200/80 dark:border-white/10 sticky top-16 z-30 backdrop-blur-md px-5 py-2.5 transition-colors">
       <div className="max-w-7xl mx-auto flex items-center justify-between overflow-x-auto gap-2 no-scrollbar py-0.5">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-max">
           {navItems.map((item) => {

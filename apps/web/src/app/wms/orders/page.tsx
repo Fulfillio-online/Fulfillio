@@ -67,7 +67,7 @@ export default function WmsOrdersPipelinePage() {
     <Suspense
       fallback={
         <div className="p-8 text-center text-slate-600 dark:text-slate-300 tabular-nums text-sm animate-pulse">
-          Loading Worker Order Pipeline...
+          Loading Staff Order Pipeline...
         </div>
       }
     >

@@ -5,6 +5,7 @@ import {
   WmsProvider,
   WmsHeader,
   WmsPipelineNav,
+  WmsMobileBottomNav,
   ThermalMemoModal,
   useWms,
 } from '@/features/wms';
@@ -14,19 +15,19 @@ function WmsLayoutInner({ children }: { children: React.ReactNode }) {
   const { toastMessage, activePrintOrder, setActivePrintOrder } = useWms();
 
   return (
-    <div className="flex flex-col min-h-screen bg-slate-50 dark:bg-navy-950 text-navy-900 dark:text-slate-100 selection:bg-orange-500 selection:text-white font-sans antialiased transition-colors">
-      {/* Top Floor Header */}
+    <div className="flex flex-col min-h-screen bg-slate-50/80 dark:bg-navy-950 text-navy-900 dark:text-slate-100 selection:bg-orange-500 selection:text-white font-sans antialiased transition-colors">
+      {/* Compact Sticky Top Header */}
       <WmsHeader />
 
-      {/* Pipeline Navigation Bar */}
+      {/* Desktop / Tablet Pipeline Navigation Bar */}
       <WmsPipelineNav />
 
-      {/* Toast Notification */}
+      {/* Toast Notification (Positioned above mobile bottom nav) */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 animate-in slide-in-from-bottom-3 duration-200">
-          <div className="px-4 py-3 rounded-xl bg-emerald-600 text-white font-semibold text-xs shadow-2xl flex items-center gap-2 border border-emerald-400/40">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span>{toastMessage}</span>
+        <div className="fixed bottom-20 md:bottom-6 right-4 left-4 sm:left-auto sm:right-6 z-50 animate-in slide-in-from-bottom-3 duration-200">
+          <div className="px-4 py-3 rounded-2xl bg-navy-900 dark:bg-emerald-600 text-white font-semibold text-xs shadow-2xl flex items-center gap-2.5 border border-white/10">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400 dark:text-white" />
+            <span className="leading-snug">{toastMessage}</span>
           </div>
         </div>
       )}
@@ -39,8 +40,13 @@ function WmsLayoutInner({ children }: { children: React.ReactNode }) {
         />
       )}
 
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6">{children}</main>
+      {/* Main Content Area (Extra bottom padding on mobile for bottom nav) */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 py-4 sm:px-6 sm:py-6 pb-24 md:pb-8">
+        {children}
+      </main>
+
+      {/* Mobile Native-App Bottom Navigation Bar */}
+      <WmsMobileBottomNav />
     </div>
   );
 }

@@ -8,6 +8,7 @@ export * from './mockData';
 export * from './WmsContext';
 export * from './components/WmsHeader';
 export * from './components/WmsPipelineNav';
+export * from './components/WmsMobileBottomNav';
 export * from './components/ThermalMemoModal';
 export * from './components/StationSwitchModal';
 export * from './components/BarcodeScannerBar';

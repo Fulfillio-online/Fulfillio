@@ -78,7 +78,7 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
       : '/admin/orders';
   const backLabel =
     portalMode === 'worker'
-      ? 'Worker Order Pipeline'
+      ? 'Staff Order Pipeline'
       : fromAllOrders
       ? 'All Orders'
       : 'Order Pipeline';
