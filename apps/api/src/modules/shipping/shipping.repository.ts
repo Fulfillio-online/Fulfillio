@@ -180,7 +180,7 @@ export class ShippingRepository {
   ) {
     const existing = await this.prisma.order.findUnique({
       where: { id: orderId },
-      select: { timeline: true, status: true },
+      select: { timeline: true, status: true, dispatchedAt: true },
     });
     const timeline = Array.isArray(existing?.timeline) ? [...(existing.timeline as any[])] : [];
     timeline.push({
@@ -210,6 +210,7 @@ export class ShippingRepository {
               lastHandledAt: now,
               dispatchedByStaffId: actor.staffId || undefined,
               dispatchedByStaffName: actor.staffName,
+              dispatchedAt: existing?.dispatchedAt ?? now,
             }
           : {}),
       },

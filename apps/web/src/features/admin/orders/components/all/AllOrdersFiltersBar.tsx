@@ -5,6 +5,13 @@ import { Calendar, Layers, Package, RotateCcw } from 'lucide-react';
 import { SearchInput } from '@/components/ui';
 import { AllOrdersStatusFilter, DateRangePreset } from '../../types';
 
+export type StaffStageRoleFilter = 'ANY' | 'PICKED' | 'PACKED' | 'DISPATCHED' | 'ASSIGNED';
+
+export interface StaffFilterOption {
+  key: string;
+  label: string;
+}
+
 interface AllOrdersFiltersBarProps {
   viewMode: 'orders' | 'products';
   onViewModeChange: (mode: 'orders' | 'products') => void;
@@ -26,6 +33,11 @@ interface AllOrdersFiltersBarProps {
   merchants: Array<{ code: string; name: string }>;
   courierFilter: string;
   onCourierFilterChange: (courier: string) => void;
+  staffFilter: string;
+  onStaffFilterChange: (staffKey: string) => void;
+  staffStageFilter: StaffStageRoleFilter;
+  onStaffStageFilterChange: (role: StaffStageRoleFilter) => void;
+  staffOptions: StaffFilterOption[];
   onResetFilters: () => void;
 }
 
@@ -59,6 +71,11 @@ export function AllOrdersFiltersBar({
   merchants,
   courierFilter,
   onCourierFilterChange,
+  staffFilter,
+  onStaffFilterChange,
+  staffStageFilter,
+  onStaffStageFilterChange,
+  staffOptions,
   onResetFilters,
 }: AllOrdersFiltersBarProps) {
   const hasActiveFilters = Boolean(
@@ -66,6 +83,8 @@ export function AllOrdersFiltersBar({
       statusFilter !== 'ALL' ||
       merchantFilter !== 'ALL' ||
       courierFilter !== 'ALL' ||
+      staffFilter !== 'ALL' ||
+      staffStageFilter !== 'ANY' ||
       datePreset !== 'ALL_TIME' ||
       fromDate ||
       toDate
@@ -215,6 +234,36 @@ export function AllOrdersFiltersBar({
           <option value="RedX">RedX</option>
           <option value="UNASSIGNED">Unassigned</option>
         </select>
+
+        <select
+          value={staffFilter}
+          onChange={(e) => onStaffFilterChange(e.target.value)}
+          aria-label="Filter by Staff"
+          className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-800 dark:text-slate-100 focus:outline-none focus:border-orange-500 cursor-pointer shadow-2xs"
+        >
+          <option value="ALL">All Staff</option>
+          <option value="UNASSIGNED">No Staff Recorded</option>
+          {staffOptions.map((stf) => (
+            <option key={stf.key} value={stf.key}>
+              {stf.label}
+            </option>
+          ))}
+        </select>
+
+        {staffFilter !== 'ALL' && staffFilter !== 'UNASSIGNED' && (
+          <select
+            value={staffStageFilter}
+            onChange={(e) => onStaffStageFilterChange(e.target.value as StaffStageRoleFilter)}
+            aria-label="Filter by Staff Stage"
+            className="px-3 py-2 rounded-xl bg-orange-500/10 dark:bg-orange-500/15 border border-orange-500/30 text-xs font-semibold text-orange-700 dark:text-orange-300 focus:outline-none focus:border-orange-500 cursor-pointer shadow-2xs"
+          >
+            <option value="ANY">Any Stage</option>
+            <option value="PICKED">Picked By</option>
+            <option value="PACKED">Packed By</option>
+            <option value="DISPATCHED">Handover By</option>
+            <option value="ASSIGNED">Assigned To</option>
+          </select>
+        )}
 
         {hasActiveFilters && (
           <button

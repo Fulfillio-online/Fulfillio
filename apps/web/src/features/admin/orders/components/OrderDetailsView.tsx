@@ -529,38 +529,117 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
     }
   };
 
-  // Timeline events
-  const timelineEvents = [
+  const formatTimelineDate = (isoOrStr?: string | null, fallback = 'Pending') => {
+    if (!isoOrStr) return fallback;
+    const d = new Date(isoOrStr);
+    if (Number.isNaN(d.getTime())) return isoOrStr;
+    return d.toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  };
+
+  const findStaffActivity = (actions: string[]) =>
+    (order.staffActivities || []).find((act) =>
+      actions.includes(String(act.action || '').toUpperCase()),
+    );
+
+  const pickActivity = findStaffActivity(['PICKED', 'RESUMED_PICK']);
+  const packActivity = findStaffActivity(['PACKED_AND_PRINTED', 'PACKED', 'BARCODE_VERIFIED']);
+  const bookActivity = findStaffActivity(['COURIER_BOOKED']);
+  const handoverActivity = findStaffActivity(['HANDED_OVER', 'DISPATCHED', 'DELIVERED']);
+
+  const pickedActor = order.pickedByStaffName || pickActivity?.staffName || null;
+  const pickedCode = pickActivity?.staffCode || null;
+  const packedActor = order.packedByStaffName || packActivity?.staffName || null;
+  const packedCode = packActivity?.staffCode || null;
+  const bookedActor = bookActivity?.staffName || (order.trackingCode ? order.dispatchedByStaffName : null) || null;
+  const bookedCode = bookActivity?.staffCode || null;
+  const handoverActor = order.dispatchedByStaffName || handoverActivity?.staffName || null;
+  const handoverCode = handoverActivity?.staffCode || null;
+
+  const isPickedDone =
+    Boolean(order.pickedAt || pickedActor) ||
+    (order.stage !== 'PICK' && order.stage !== 'WAITING' && order.stage !== 'CANCELLED');
+  const isPackedDone =
+    Boolean(order.packedAt || packedActor || order.isMemoPrinted) ||
+    order.stage === 'DISPATCH' ||
+    order.stage === 'HANDED_OVER';
+  const isCourierBookedDone =
+    Boolean(order.trackingCode || bookActivity) || order.stage === 'HANDED_OVER';
+  const isHandoverDone = order.stage === 'HANDED_OVER';
+
+  // Timeline events (real stage staff attribution + real timestamps)
+  const timelineEvents: Array<{
+    title: string;
+    description: string;
+    timestamp: string;
+    isCompleted: boolean;
+    staffName?: string | null;
+    staffCode?: string | null;
+    staffRoleLabel?: string;
+    badgeTone?: 'amber' | 'indigo' | 'sky' | 'emerald' | 'slate';
+  }> = [
     {
       title: 'Order Confirmed & Stock Reserved',
-      description: `Stock deducted with FOR UPDATE lock for ${order.merchantName}.`,
-      timestamp: `${order.createdAt}`,
+      description: `Stock reserved for ${order.merchantName}.`,
+      timestamp: formatTimelineDate(order.createdAtIso || order.createdAt, order.createdAt),
       isCompleted: true,
+      staffName: order.assignedStaffName ? `Assigned: ${order.assignedStaffName}` : null,
+      staffCode: order.assignedStaffCode || null,
+      badgeTone: 'slate',
     },
     {
-      title: 'Pick List Assigned to Floor Picker',
-      description: `Bin locations mapped: ${Array.from(new Set(lineItems.map((i) => i.bin))).join(', ')}.`,
-      timestamp: 'Today, 11:00 AM',
-      isCompleted: order.stage !== 'PICK' && order.stage !== 'WAITING',
+      title: 'Picked from Warehouse Bin',
+      description: `Bin locations: ${Array.from(new Set(lineItems.map((i) => i.bin))).join(', ')}.`,
+      timestamp: isPickedDone
+        ? formatTimelineDate(order.pickedAt || pickActivity?.createdAt, 'Completed')
+        : 'Pending pick',
+      isCompleted: isPickedDone,
+      staffName: pickedActor,
+      staffCode: pickedCode,
+      staffRoleLabel: 'Picked by',
+      badgeTone: 'amber',
     },
     {
-      title: 'Packing Station Verification',
-      description: 'Thermal 4x6" shipping memo verified and barcode scanned.',
-      timestamp: 'Today, 01:30 PM',
-      isCompleted:
-        order.stage === 'DISPATCH' || order.stage === 'HANDED_OVER' || Boolean(order.isMemoPrinted),
+      title: 'Packed & Memo Verified',
+      description: 'Parcel packed and thermal 4x6" shipping memo verified.',
+      timestamp: isPackedDone
+        ? formatTimelineDate(order.packedAt || packActivity?.createdAt, 'Completed')
+        : 'Pending pack',
+      isCompleted: isPackedDone,
+      staffName: packedActor,
+      staffCode: packedCode,
+      staffRoleLabel: 'Packed by',
+      badgeTone: 'indigo',
     },
     {
       title: 'Courier Booked & Manifest Generated',
-      description: `${order.courier} consignment created with tracking ${trackingCode}.`,
-      timestamp: 'Today, 03:45 PM',
-      isCompleted: order.stage === 'DISPATCH' || order.stage === 'HANDED_OVER',
+      description: order.courier
+        ? `${order.courier} consignment created with tracking ${trackingCode}.`
+        : 'Awaiting courier booking & tracking assignment.',
+      timestamp: isCourierBookedDone
+        ? formatTimelineDate(bookActivity?.createdAt || order.dispatchedAt, 'Booked')
+        : 'Pending booking',
+      isCompleted: isCourierBookedDone,
+      staffName: bookedActor,
+      staffCode: bookedCode,
+      staffRoleLabel: 'Booked by',
+      badgeTone: 'sky',
     },
     {
       title: 'Courier Handover Completed',
       description: 'Parcel handed over to carrier dispatch rider for door delivery.',
-      timestamp: order.handedOverAt || 'Pending handover',
-      isCompleted: order.stage === 'HANDED_OVER',
+      timestamp: isHandoverDone
+        ? formatTimelineDate(order.handedOverAt || order.dispatchedAt || handoverActivity?.createdAt, 'Completed')
+        : 'Pending handover',
+      isCompleted: isHandoverDone,
+      staffName: isHandoverDone ? handoverActor : null,
+      staffCode: isHandoverDone ? handoverCode : null,
+      staffRoleLabel: 'Handover by',
+      badgeTone: 'emerald',
     },
   ];
 
@@ -1058,8 +1137,8 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
                     )}
                   </div>
 
-                  <div className="space-y-0.5 flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-2">
+                  <div className="space-y-1 flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                       <h4 className="text-xs sm:text-sm font-bold text-navy-900 dark:text-white truncate">
                         {evt.title}
                       </h4>
@@ -1070,6 +1149,30 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                       {evt.description}
                     </p>
+                    {evt.staffName && (
+                      <div className="pt-0.5">
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-bold border ${
+                            evt.badgeTone === 'amber'
+                              ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25'
+                              : evt.badgeTone === 'indigo'
+                              ? 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/25'
+                              : evt.badgeTone === 'sky'
+                              ? 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/25'
+                              : evt.badgeTone === 'emerald'
+                              ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25'
+                              : 'bg-slate-100 dark:bg-navy-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-white/10'
+                          }`}
+                        >
+                          <UserCheck className="w-3 h-3 shrink-0" />
+                          <span>
+                            {evt.staffRoleLabel ? `${evt.staffRoleLabel}: ` : ''}
+                            {evt.staffName}
+                            {evt.staffCode ? ` (${evt.staffCode})` : ''}
+                          </span>
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}

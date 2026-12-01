@@ -21,7 +21,11 @@ import {
   parseOrderDate,
 } from './types';
 import { INITIAL_PIPELINE_ORDERS, STORAGE_KEY_ORDERS } from './mockData';
-import { AllOrdersFiltersBar } from './components/all/AllOrdersFiltersBar';
+import {
+  AllOrdersFiltersBar,
+  StaffFilterOption,
+  StaffStageRoleFilter,
+} from './components/all/AllOrdersFiltersBar';
 import { AllOrdersTable } from './components/all/AllOrdersTable';
 import {
   AllOrdersProductsSummary,
@@ -35,6 +39,8 @@ import {
   reconcileAdminOrdersWithMerchant,
   syncAdminOrdersToMerchant,
 } from '@/lib/warehouseSync';
+import { staffApi, getCachedStaffDirectory } from '@/lib/api/staffApi';
+import type { StaffProfileDto } from '@fulfillio/contracts';
 
 export interface AllOrdersManagerProps {
   initialSearch?: string;
@@ -119,6 +125,20 @@ export function AllOrdersManager({
   const [statusFilter, setStatusFilter] = useState<AllOrdersStatusFilter>(initialStatus);
   const [merchantFilter, setMerchantFilter] = useState<string>('ALL');
   const [courierFilter, setCourierFilter] = useState<string>('ALL');
+  const [staffFilter, setStaffFilter] = useState<string>('ALL');
+  const [staffStageFilter, setStaffStageFilter] = useState<StaffStageRoleFilter>('ANY');
+  const [staffDirectory, setStaffDirectory] = useState<StaffProfileDto[]>(() =>
+    getCachedStaffDirectory()
+  );
+
+  useEffect(() => {
+    staffApi
+      .listStaff()
+      .then((list) => {
+        if (Array.isArray(list)) setStaffDirectory(list);
+      })
+      .catch(() => {});
+  }, []);
 
   const [pageSize, setPageSize] = useState<number>(10);
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -247,6 +267,8 @@ export function AllOrdersManager({
     statusFilter,
     merchantFilter,
     courierFilter,
+    staffFilter,
+    staffStageFilter,
     pageSize,
   ]);
 
@@ -277,7 +299,41 @@ export function AllOrdersManager({
     setStatusFilter('ALL');
     setMerchantFilter('ALL');
     setCourierFilter('ALL');
+    setStaffFilter('ALL');
+    setStaffStageFilter('ANY');
   };
+
+  const staffOptions = useMemo<StaffFilterOption[]>(() => {
+    const map = new Map<string, string>();
+    for (const stf of staffDirectory) {
+      if (stf.name) {
+        const key = stf.name.trim().toLowerCase();
+        const label = stf.staffCode ? `${stf.name} (${stf.staffCode})` : stf.name;
+        map.set(key, label);
+      }
+    }
+    for (const o of orders) {
+      const names = [
+        o.assignedStaffName,
+        o.pickedByStaffName,
+        o.packedByStaffName,
+        o.dispatchedByStaffName,
+        o.lastHandledByStaffName,
+        ...(o.staffActivities || []).map((a) => a.staffName),
+      ];
+      for (const n of names) {
+        const clean = (n || '').trim();
+        if (!clean) continue;
+        const key = clean.toLowerCase();
+        if (!map.has(key)) {
+          map.set(key, clean);
+        }
+      }
+    }
+    return Array.from(map.entries())
+      .map(([key, label]) => ({ key, label }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [staffDirectory, orders]);
 
   const merchants = useMemo(() => {
     const map = new Map<string, string>();
@@ -316,6 +372,44 @@ export function AllOrdersManager({
         return false;
       }
 
+      if (staffFilter === 'UNASSIGNED') {
+        const hasAnyStaff = Boolean(
+          o.assignedStaffName ||
+            o.pickedByStaffName ||
+            o.packedByStaffName ||
+            o.dispatchedByStaffName ||
+            o.lastHandledByStaffName ||
+            (o.staffActivities && o.staffActivities.length > 0)
+        );
+        if (hasAnyStaff) return false;
+      } else if (staffFilter !== 'ALL') {
+        const matchName = (val?: string | null) =>
+          (val || '').trim().toLowerCase() === staffFilter;
+        const matchAssigned = matchName(o.assignedStaffName);
+        const matchPicked = matchName(o.pickedByStaffName);
+        const matchPacked = matchName(o.packedByStaffName);
+        const matchDispatched = matchName(o.dispatchedByStaffName);
+        const matchActivity = (o.staffActivities || []).some((a) =>
+          matchName(a.staffName)
+        );
+
+        if (staffStageFilter === 'PICKED' && !matchPicked) return false;
+        if (staffStageFilter === 'PACKED' && !matchPacked) return false;
+        if (staffStageFilter === 'DISPATCHED' && !matchDispatched) return false;
+        if (staffStageFilter === 'ASSIGNED' && !matchAssigned) return false;
+        if (
+          staffStageFilter === 'ANY' &&
+          !matchAssigned &&
+          !matchPicked &&
+          !matchPacked &&
+          !matchDispatched &&
+          !matchName(o.lastHandledByStaffName) &&
+          !matchActivity
+        ) {
+          return false;
+        }
+      }
+
       if (q) {
         const matchesItems =
           o.items &&
@@ -323,6 +417,11 @@ export function AllOrdersManager({
             (it) =>
               it.sku.toLowerCase().includes(q) || it.title.toLowerCase().includes(q)
           );
+        const matchesStaff =
+          (o.assignedStaffName && o.assignedStaffName.toLowerCase().includes(q)) ||
+          (o.pickedByStaffName && o.pickedByStaffName.toLowerCase().includes(q)) ||
+          (o.packedByStaffName && o.packedByStaffName.toLowerCase().includes(q)) ||
+          (o.dispatchedByStaffName && o.dispatchedByStaffName.toLowerCase().includes(q));
         const matchesCore =
           o.id.toLowerCase().includes(q) ||
           o.customerName.toLowerCase().includes(q) ||
@@ -332,12 +431,22 @@ export function AllOrdersManager({
           (o.trackingCode && o.trackingCode.toLowerCase().includes(q)) ||
           o.memoCode.toLowerCase().includes(q) ||
           o.merchantName.toLowerCase().includes(q);
-        if (!matchesCore && !matchesItems) return false;
+        if (!matchesCore && !matchesItems && !matchesStaff) return false;
       }
 
       return true;
     });
-  }, [orders, fromDate, toDate, merchantFilter, courierFilter, statusFilter, searchQuery]);
+  }, [
+    orders,
+    fromDate,
+    toDate,
+    merchantFilter,
+    courierFilter,
+    statusFilter,
+    staffFilter,
+    staffStageFilter,
+    searchQuery,
+  ]);
 
   const productSummaryRows = useMemo(
     () => buildProductSummaryRows(filteredOrders),
@@ -658,6 +767,14 @@ export function AllOrdersManager({
         merchants={merchants}
         courierFilter={courierFilter}
         onCourierFilterChange={setCourierFilter}
+        staffFilter={staffFilter}
+        onStaffFilterChange={(val) => {
+          setStaffFilter(val);
+          if (val === 'ALL' || val === 'UNASSIGNED') setStaffStageFilter('ANY');
+        }}
+        staffStageFilter={staffStageFilter}
+        onStaffStageFilterChange={setStaffStageFilter}
+        staffOptions={staffOptions}
         onResetFilters={handleResetFilters}
       />
 
