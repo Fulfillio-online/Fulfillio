@@ -17,6 +17,20 @@ import { StaffRepository } from './staff.repository';
 export class StaffService {
   constructor(private readonly staffRepo: StaffRepository) {}
 
+  private normalizeBins(bins?: string[] | null): string[] {
+    if (!Array.isArray(bins)) return [];
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const raw of bins) {
+      const clean = String(raw || '').trim().toUpperCase();
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        result.push(clean);
+      }
+    }
+    return result;
+  }
+
   private toDto(user: any, stats?: StaffProfileDto['stats']): StaffProfileDto {
     return {
       id: user.id,
@@ -30,6 +44,7 @@ export class StaffService {
       shift: user.shift || 'Morning (08:00 - 16:00)',
       assignedStation: user.assignedStation || 'Pack Station 01',
       assignedZone: user.assignedZone || 'All Zones',
+      assignedBins: Array.isArray(user.assignedBins) ? user.assignedBins : [],
       workerPin: user.workerPin || null,
       isActive: user.isActive !== false,
       avatarUrl: user.avatarUrl || null,
@@ -139,6 +154,7 @@ export class StaffService {
       shift: dto.shift?.trim() || 'Morning (08:00 - 16:00)',
       assignedStation: dto.assignedStation?.trim() || 'Pack Station 01',
       assignedZone: dto.assignedZone?.trim() || 'All Zones',
+      assignedBins: this.normalizeBins(dto.assignedBins),
       isActive: dto.isActive !== false,
       notes: dto.notes?.trim() || null,
     });
@@ -191,6 +207,7 @@ export class StaffService {
     if (dto.assignedStation !== undefined)
       updateData.assignedStation = dto.assignedStation?.trim() || null;
     if (dto.assignedZone !== undefined) updateData.assignedZone = dto.assignedZone?.trim() || null;
+    if (dto.assignedBins !== undefined) updateData.assignedBins = this.normalizeBins(dto.assignedBins);
     if (dto.notes !== undefined) updateData.notes = dto.notes?.trim() || null;
     if (dto.isActive !== undefined) updateData.isActive = Boolean(dto.isActive);
 

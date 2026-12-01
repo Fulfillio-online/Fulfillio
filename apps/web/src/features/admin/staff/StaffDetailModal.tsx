@@ -265,6 +265,18 @@ export function StaffDetailModal({
                 <span className="flex items-center gap-1">
                   <MapPin className="w-3.5 h-3.5 text-slate-400" />
                   {profile.assignedZone || 'All Zones'}
+                  {profile.assignedBins && profile.assignedBins.length > 0 && (
+                    <span className="ml-1 inline-flex flex-wrap items-center gap-1">
+                      {profile.assignedBins.map((bin) => (
+                        <span
+                          key={bin}
+                          className="px-1.5 py-0.5 rounded bg-orange-500/15 text-orange-700 dark:text-orange-300 border border-orange-500/30 font-mono text-[10px] font-bold"
+                        >
+                          {bin}
+                        </span>
+                      ))}
+                    </span>
+                  )}
                 </span>
                 <span className="flex items-center gap-1">
                   <Clock className="w-3.5 h-3.5 text-slate-400" />

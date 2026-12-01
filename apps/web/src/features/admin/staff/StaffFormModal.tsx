@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { Eye, EyeOff, KeyRound, Save, UserPlus } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Eye, EyeOff, KeyRound, MapPin, Plus, Save, UserPlus, X } from 'lucide-react';
 import { Modal } from '@/components/admin/AdminModal';
 import type { CreateStaffDto, StaffProfileDto, UpdateStaffDto, UserRole } from '@fulfillio/contracts';
+import { INITIAL_BINS, STORAGE_KEY_BINS, cleanBinCode } from '@/features/admin/products/mockData';
+import { fetchApi } from '@/lib/api/client';
 
 interface StaffFormModalProps {
   isOpen: boolean;
@@ -70,10 +72,71 @@ export function StaffFormModal({
   const [shift, setShift] = useState('Morning (08:00 - 16:00)');
   const [assignedStation, setAssignedStation] = useState('Pack Station 01 (Central Hub)');
   const [assignedZone, setAssignedZone] = useState('All Zones');
+  const [assignedBins, setAssignedBins] = useState<string[]>([]);
+  const [availableBins, setAvailableBins] = useState<string[]>(() =>
+    INITIAL_BINS.map((b) => cleanBinCode(b.code))
+  );
+  const [customBinInput, setCustomBinInput] = useState('');
   const [isActive, setIsActive] = useState(true);
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const binSet = new Set<string>(INITIAL_BINS.map((b) => cleanBinCode(b.code)));
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_BINS);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          for (const b of parsed) {
+            if (b?.code) binSet.add(cleanBinCode(b.code));
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+    setAvailableBins(Array.from(binSet).sort());
+
+    fetchApi<Array<{ binCode?: string }>>('/warehouses/locations')
+      .then((data) => {
+        if (Array.isArray(data)) {
+          const next = new Set(binSet);
+          for (const loc of data) {
+            if (loc?.binCode) next.add(cleanBinCode(loc.binCode));
+          }
+          setAvailableBins(Array.from(next).sort());
+        }
+      })
+      .catch(() => {});
+  }, [isOpen]);
+
+  const allDisplayBins = useMemo(() => {
+    const set = new Set<string>(availableBins);
+    for (const b of assignedBins) set.add(b);
+    return Array.from(set).sort();
+  }, [availableBins, assignedBins]);
+
+  const toggleBin = (code: string) => {
+    const clean = cleanBinCode(code);
+    setAssignedBins((prev) =>
+      prev.includes(clean) ? prev.filter((b) => b !== clean) : [...prev, clean]
+    );
+  };
+
+  const handleAddCustomBin = () => {
+    const clean = cleanBinCode(customBinInput);
+    if (!clean) return;
+    if (!assignedBins.includes(clean)) {
+      setAssignedBins((prev) => [...prev, clean]);
+    }
+    if (!availableBins.includes(clean)) {
+      setAvailableBins((prev) => [...prev, clean].sort());
+    }
+    setCustomBinInput('');
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -93,6 +156,8 @@ export function StaffFormModal({
       setShift(editingStaff.shift || 'Morning (08:00 - 16:00)');
       setAssignedStation(editingStaff.assignedStation || 'Pack Station 01 (Central Hub)');
       setAssignedZone(editingStaff.assignedZone || 'All Zones');
+      setAssignedBins(Array.isArray(editingStaff.assignedBins) ? editingStaff.assignedBins : []);
+      setCustomBinInput('');
       setIsActive(editingStaff.isActive !== false);
       setNotes(editingStaff.notes || '');
     } else {
@@ -107,6 +172,8 @@ export function StaffFormModal({
       setShift('Morning (08:00 - 16:00)');
       setAssignedStation('Pack Station 01 (Central Hub)');
       setAssignedZone('All Zones');
+      setAssignedBins([]);
+      setCustomBinInput('');
       setIsActive(true);
       setNotes('');
     }
@@ -148,6 +215,7 @@ export function StaffFormModal({
           shift,
           assignedStation,
           assignedZone,
+          assignedBins,
           isActive,
           notes: notes.trim() || null,
           ...(password.trim() ? { password: password.trim() } : {}),
@@ -167,6 +235,7 @@ export function StaffFormModal({
           shift,
           assignedStation,
           assignedZone,
+          assignedBins,
           isActive,
           notes: notes.trim() || undefined,
         };
@@ -396,6 +465,76 @@ export function StaffFormModal({
                 </option>
               ))}
             </select>
+          </div>
+        </div>
+
+        {/* Row 5b: Assigned Warehouse Bins (Multi-Select) */}
+        <div className="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/70 border border-slate-200 dark:border-white/10 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <label className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+              <MapPin className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400" />
+              <span>Assigned Bins for Daily Pick &amp; Pack</span>
+              {assignedBins.length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-md bg-orange-500/15 text-orange-700 dark:text-orange-300 font-mono text-[10px]">
+                  {assignedBins.length} selected
+                </span>
+              )}
+            </label>
+            {assignedBins.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setAssignedBins([])}
+                className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+              >
+                Clear all
+              </button>
+            )}
+          </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Select one or more shelf bins. Staff can filter Pick &amp; Pack queues to their assigned bins in one click to collect all orders from those bins together.
+          </p>
+          <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pr-1">
+            {allDisplayBins.map((binCode) => {
+              const selected = assignedBins.includes(binCode);
+              return (
+                <button
+                  key={binCode}
+                  type="button"
+                  onClick={() => toggleBin(binCode)}
+                  className={`px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold border transition-all cursor-pointer flex items-center gap-1 ${
+                    selected
+                      ? 'bg-orange-600 text-white border-orange-600 shadow-2xs'
+                      : 'bg-white dark:bg-navy-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-orange-500/40'
+                  }`}
+                >
+                  <span>{binCode}</span>
+                  {selected && <X className="w-3 h-3" />}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-2 pt-1">
+            <input
+              type="text"
+              value={customBinInput}
+              onChange={(e) => setCustomBinInput(e.target.value.toUpperCase())}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAddCustomBin();
+                }
+              }}
+              placeholder="Add custom bin code (e.g. A-03-01)"
+              className="flex-1 px-2.5 py-1.5 rounded-lg bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 text-navy-900 dark:text-white font-mono text-[11px] focus:outline-none focus:border-orange-500"
+            />
+            <button
+              type="button"
+              onClick={handleAddCustomBin}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-200 dark:bg-navy-800 hover:bg-orange-600 hover:text-white text-slate-700 dark:text-slate-200 font-bold text-[11px] flex items-center gap-1 transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Bin</span>
+            </button>
           </div>
         </div>
 

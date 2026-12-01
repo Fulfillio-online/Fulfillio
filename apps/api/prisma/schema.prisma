@@ -216,6 +216,7 @@ model User {
   shift           String?
   assignedStation String?
   assignedZone    String?
+  assignedBins    String[]  @default([])
   isActive        Boolean   @default(true)
   avatarUrl       String?
   notes           String?

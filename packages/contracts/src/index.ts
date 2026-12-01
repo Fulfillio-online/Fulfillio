@@ -881,6 +881,7 @@ export interface StaffProfileDto {
   shift?: string | null;
   assignedStation?: string | null;
   assignedZone?: string | null;
+  assignedBins?: string[];
   workerPin?: string | null;
   isActive: boolean;
   avatarUrl?: string | null;
@@ -904,6 +905,7 @@ export interface CreateStaffDto {
   shift?: string;
   assignedStation?: string;
   assignedZone?: string;
+  assignedBins?: string[];
   isActive?: boolean;
   notes?: string;
 }
@@ -921,6 +923,7 @@ export interface UpdateStaffDto {
   shift?: string | null;
   assignedStation?: string | null;
   assignedZone?: string | null;
+  assignedBins?: string[];
   isActive?: boolean;
   notes?: string | null;
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
 import {
   PackageCheck,
@@ -8,18 +8,52 @@ import {
   Check,
   Filter,
   ArrowRight,
+  MapPin,
 } from 'lucide-react';
 import { useWms, BarcodeScannerBar } from '@/features/wms';
 
 export default function WmsPickPage() {
-  const { orders, markPicked, markBatchPicked, playAudio, showToast } = useWms();
-  const [zoneFilter, setZoneFilter] = useState('ALL');
+  const { orders, activeWorker, markPicked, markBatchPicked, playAudio, showToast } = useWms();
+  const myAssignedBins = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          (activeWorker?.assignedBins || [])
+            .map((b) => String(b || '').trim().toUpperCase())
+            .filter(Boolean)
+        )
+      ).sort(),
+    [activeWorker]
+  );
+
+  const [binFilter, setBinFilter] = useState<string>('ALL');
+  const [hasInitializedBinFilter, setHasInitializedBinFilter] = useState(false);
+
+  useEffect(() => {
+    if (!hasInitializedBinFilter && myAssignedBins.length > 0) {
+      setBinFilter('MY_BINS');
+      setHasInitializedBinFilter(true);
+    }
+  }, [myAssignedBins, hasInitializedBinFilter]);
 
   const pickList = orders.filter((o) => o.stage === 'READY_TO_PICK');
 
+  const availableBins = useMemo(() => {
+    const set = new Set<string>(myAssignedBins);
+    for (const item of pickList) {
+      const b = String(item.bin || '').trim().toUpperCase();
+      if (b && b !== 'UNASSIGNED') set.add(b);
+    }
+    return Array.from(set).sort();
+  }, [pickList, myAssignedBins]);
+
   const filteredList = pickList.filter((item) => {
-    if (zoneFilter === 'ALL') return true;
-    return item.bin.startsWith(zoneFilter);
+    const itemBin = String(item.bin || '').trim().toUpperCase();
+    if (binFilter === 'ALL') return true;
+    if (binFilter === 'MY_BINS') {
+      return myAssignedBins.length === 0 ? true : myAssignedBins.includes(itemBin);
+    }
+    return itemBin === binFilter;
   });
 
   const handleScan = (code: string) => {
@@ -82,26 +116,56 @@ export default function WmsPickPage() {
         onScan={handleScan}
       />
 
-      {/* Zone Filters */}
+      {/* Bin Filters (My Assigned Bins + Individual Shelf Bins) */}
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 text-xs">
         <span className="text-slate-500 dark:text-slate-400 flex items-center gap-1 shrink-0 font-semibold">
           <Filter className="h-3.5 w-3.5" />
-          <span>Zone:</span>
+          <span>Bin:</span>
         </span>
-        {['ALL', 'A', 'B', 'C'].map((zone) => (
+        {myAssignedBins.length > 0 && (
           <button
-            key={zone}
             type="button"
-            onClick={() => setZoneFilter(zone)}
-            className={`px-3.5 py-1.5 rounded-xl font-mono font-bold transition-all shrink-0 cursor-pointer border ${
-              zoneFilter === zone
+            onClick={() => setBinFilter('MY_BINS')}
+            className={`px-3.5 py-1.5 rounded-xl font-bold transition-all shrink-0 cursor-pointer border flex items-center gap-1.5 ${
+              binFilter === 'MY_BINS'
                 ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
-                : 'bg-white dark:bg-navy-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-orange-500/40'
+                : 'bg-orange-500/10 text-orange-700 dark:text-orange-300 border-orange-500/30 hover:border-orange-500'
             }`}
           >
-            {zone === 'ALL' ? 'All Zones' : `Rack ${zone}`}
+            <MapPin className="h-3.5 w-3.5" />
+            <span>My Assigned Bins ({myAssignedBins.join(', ')})</span>
           </button>
-        ))}
+        )}
+        <button
+          type="button"
+          onClick={() => setBinFilter('ALL')}
+          className={`px-3.5 py-1.5 rounded-xl font-mono font-bold transition-all shrink-0 cursor-pointer border ${
+            binFilter === 'ALL'
+              ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
+              : 'bg-white dark:bg-navy-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-orange-500/40'
+          }`}
+        >
+          All Bins ({pickList.length})
+        </button>
+        {availableBins.map((bin) => {
+          const count = pickList.filter(
+            (i) => String(i.bin || '').trim().toUpperCase() === bin
+          ).length;
+          return (
+            <button
+              key={bin}
+              type="button"
+              onClick={() => setBinFilter(bin)}
+              className={`px-3.5 py-1.5 rounded-xl font-mono font-bold transition-all shrink-0 cursor-pointer border ${
+                binFilter === bin
+                  ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
+                  : 'bg-white dark:bg-navy-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-orange-500/40'
+              }`}
+            >
+              {bin} ({count})
+            </button>
+          );
+        })}
       </div>
 
       {/* Pick List Display */}

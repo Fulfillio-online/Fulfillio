@@ -21,6 +21,10 @@ interface PipelineFiltersBarProps {
   merchants: Array<{ code: string; name: string }>;
   courierFilter: string;
   onCourierFilterChange: (courier: string) => void;
+  binFilter?: string;
+  onBinFilterChange?: (bin: string) => void;
+  binOptions?: string[];
+  myAssignedBins?: string[];
   staffFilter?: string;
   onStaffFilterChange?: (staffId: string) => void;
   staffOptions?: StaffProfileDto[];
@@ -52,6 +56,10 @@ export function PipelineFiltersBar({
   merchants,
   courierFilter,
   onCourierFilterChange,
+  binFilter = 'ALL',
+  onBinFilterChange,
+  binOptions = [],
+  myAssignedBins = [],
   staffFilter = 'ALL',
   onStaffFilterChange,
   staffOptions = [],
@@ -81,6 +89,7 @@ export function PipelineFiltersBar({
     searchQuery ||
       merchantFilter !== 'ALL' ||
       courierFilter !== 'ALL' ||
+      (binFilter && binFilter !== 'ALL') ||
       (staffFilter && staffFilter !== 'ALL')
   );
 
@@ -277,6 +286,31 @@ export function PipelineFiltersBar({
           <option value="Pathao">Pathao</option>
           <option value="RedX">RedX</option>
         </select>
+
+        {onBinFilterChange && (
+          <select
+            value={binFilter}
+            onChange={(e) => onBinFilterChange(e.target.value)}
+            aria-label="Filter by Bin Location"
+            className={`px-3 py-2 rounded-xl border text-xs font-semibold focus:outline-none focus:border-orange-500 cursor-pointer shadow-2xs ${
+              binFilter !== 'ALL'
+                ? 'bg-orange-500/10 dark:bg-orange-500/15 border-orange-500/35 text-orange-700 dark:text-orange-300'
+                : 'bg-slate-50 dark:bg-navy-950 border-slate-200 dark:border-white/10 text-navy-800 dark:text-slate-100'
+            }`}
+          >
+            <option value="ALL">All Bins</option>
+            {myAssignedBins.length > 0 && (
+              <option value="MY_BINS">
+                My Assigned Bins ({myAssignedBins.join(', ')})
+              </option>
+            )}
+            {binOptions.map((bin) => (
+              <option key={bin} value={bin}>
+                Bin: {bin}
+              </option>
+            ))}
+          </select>
+        )}
 
         {portalMode === 'admin' && onStaffFilterChange && (
           <select

@@ -148,6 +148,7 @@ export class AuthService {
         shift: user.shift || null,
         assignedStation: user.assignedStation || null,
         assignedZone: user.assignedZone || null,
+        assignedBins: Array.isArray((user as any).assignedBins) ? (user as any).assignedBins : [],
         isActive: user.isActive !== false,
         merchantId: user.merchantId,
         merchantCode: user.merchant?.merchantCode || undefined,

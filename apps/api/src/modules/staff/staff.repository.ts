@@ -206,6 +206,7 @@ export class StaffRepository {
     shift?: string | null;
     assignedStation?: string | null;
     assignedZone?: string | null;
+    assignedBins?: string[];
     isActive: boolean;
     notes?: string | null;
   }) {

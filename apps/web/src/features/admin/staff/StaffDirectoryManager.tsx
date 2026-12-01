@@ -246,6 +246,7 @@ export function StaffDirectoryManager() {
           shift: createDto.shift || 'Morning (08:00 - 16:00)',
           assignedStation: createDto.assignedStation || 'Pack Station 01',
           assignedZone: createDto.assignedZone || 'All Zones',
+          assignedBins: Array.isArray(createDto.assignedBins) ? createDto.assignedBins : [],
           workerPin: createDto.workerPin || null,
           isActive: createDto.isActive !== false,
           notes: createDto.notes || null,
@@ -813,6 +814,23 @@ export function StaffDirectoryManager() {
                       <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                         {staff.department || 'Operations'} · {staff.assignedZone || 'All Zones'}
                       </div>
+                      {staff.assignedBins && staff.assignedBins.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1 mt-1">
+                          {staff.assignedBins.slice(0, 4).map((bin) => (
+                            <span
+                              key={bin}
+                              className="px-1.5 py-0.5 rounded bg-orange-500/10 text-orange-700 dark:text-orange-300 border border-orange-500/25 font-mono text-[10px] font-bold"
+                            >
+                              {bin}
+                            </span>
+                          ))}
+                          {staff.assignedBins.length > 4 && (
+                            <span className="text-[10px] font-semibold text-slate-400">
+                              +{staff.assignedBins.length - 4}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </td>
 
                     {/* Order Workload */}

@@ -424,6 +424,7 @@ export interface ActiveWorkerSession {
   shift?: string;
   assignedStation?: string;
   assignedZone?: string;
+  assignedBins?: string[];
   authenticatedAt?: string;
 }
 
@@ -446,6 +447,7 @@ export function getActiveWorkerSession(): ActiveWorkerSession | null {
         shift: parsed.shift || 'Morning (08:00 - 16:00)',
         assignedStation: parsed.assignedStation || parsed.station || 'Pack Station 01 (Central Hub)',
         assignedZone: parsed.assignedZone || 'Zone A',
+        assignedBins: Array.isArray(parsed.assignedBins) ? parsed.assignedBins : [],
         authenticatedAt: parsed.authenticatedAt,
       };
     }
@@ -537,6 +539,7 @@ export async function authenticateStaffLogin(
       shift: data.user.shift || 'Morning (08:00 - 16:00)',
       assignedStation: data.user.assignedStation || 'Pack Station 01 (Central Hub)',
       assignedZone: data.user.assignedZone || 'Zone A',
+      assignedBins: Array.isArray(data.user.assignedBins) ? data.user.assignedBins : [],
       authenticatedAt: new Date().toISOString(),
     };
 

@@ -9,6 +9,7 @@ import {
   Inbox,
   Layers,
   ListOrdered,
+  MapPin,
   UserCheck,
   UserCog,
 } from 'lucide-react';
@@ -42,7 +43,12 @@ import {
   ActiveWorkerSession,
 } from '@/lib/warehouseSync';
 
-export type WorkerPipelineScope = 'MY_ASSIGNED' | 'UNASSIGNED' | 'ALL_ACTIVE' | 'HANDLED_BY_ME';
+export type WorkerPipelineScope =
+  | 'MY_BINS'
+  | 'MY_ASSIGNED'
+  | 'UNASSIGNED'
+  | 'ALL_ACTIVE'
+  | 'HANDLED_BY_ME';
 
 export interface OrdersPipelineManagerProps {
   portalMode?: 'admin' | 'worker';
@@ -94,6 +100,7 @@ export function OrdersPipelineManager({
 
   const [merchantFilter, setMerchantFilter] = useState<string>('ALL');
   const [courierFilter, setCourierFilter] = useState<string>('ALL');
+  const [binFilter, setBinFilter] = useState<string>('ALL');
   const [staffFilter, setStaffFilter] = useState<string>('ALL');
 
   // Pagination & Rows limit
@@ -220,7 +227,7 @@ export function OrdersPipelineManager({
   useEffect(() => {
     setCurrentPage(1);
     setSelectedIds([]);
-  }, [searchQuery, merchantFilter, courierFilter, staffFilter, workerScope, activeTab, pickSubFilter, pageSize]);
+  }, [searchQuery, merchantFilter, courierFilter, binFilter, staffFilter, workerScope, activeTab, pickSubFilter, pageSize]);
 
   // Sync tab props
   useEffect(() => {
@@ -321,21 +328,68 @@ export function OrdersPipelineManager({
     [orders]
   );
 
+  // Resolve current worker's assigned bins (fresh from staffList or session)
+  const myAssignedBins = useMemo<string[]>(() => {
+    if (portalMode !== 'worker') return [];
+    const matchedStaff = activeWorker
+      ? staffList.find(
+          (s) =>
+            (activeWorker.id && s.id === activeWorker.id) ||
+            (activeWorker.staffCode && s.staffCode === activeWorker.staffCode)
+        )
+      : null;
+    const rawBins =
+      matchedStaff?.assignedBins && matchedStaff.assignedBins.length > 0
+        ? matchedStaff.assignedBins
+        : activeWorker?.assignedBins || [];
+    return Array.from(
+      new Set(rawBins.map((b) => String(b || '').trim().toUpperCase()).filter(Boolean))
+    ).sort();
+  }, [portalMode, activeWorker, staffList]);
+
+  const orderMatchesBinSet = useCallback(
+    (order: WarehousePipelineOrder, targets: string[]) => {
+      if (targets.length === 0) return false;
+      const targetSet = new Set(targets.map((t) => t.trim().toUpperCase()));
+      const primaryBin = String(order.bin || '').trim().toUpperCase();
+      if (primaryBin && targetSet.has(primaryBin)) return true;
+      if (order.items && order.items.length > 0) {
+        return order.items.some((it) => {
+          const itemBin = String(it.bin || '').trim().toUpperCase();
+          return Boolean(itemBin && targetSet.has(itemBin));
+        });
+      }
+      return false;
+    },
+    []
+  );
+
   // Worker scope counters
   const workerScopeCounts = useMemo(
     () => ({
+      myBins: activePipelineOrders.filter((o) => orderMatchesBinSet(o, myAssignedBins)).length,
       myAssigned: activePipelineOrders.filter(isOrderAssignedToWorker).length,
       unassigned: activePipelineOrders.filter((o) => !o.assignedStaffId && !o.assignedStaffName)
         .length,
       allActive: activePipelineOrders.length,
       handledByMe: orders.filter(isOrderHandledByWorker).length,
     }),
-    [activePipelineOrders, orders, isOrderAssignedToWorker, isOrderHandledByWorker]
+    [
+      activePipelineOrders,
+      orders,
+      myAssignedBins,
+      orderMatchesBinSet,
+      isOrderAssignedToWorker,
+      isOrderHandledByWorker,
+    ]
   );
 
   // Scoped base pool for Worker Portal
   const scopedPipelineOrders = useMemo(() => {
     if (portalMode !== 'worker') return activePipelineOrders;
+    if (workerScope === 'MY_BINS') {
+      return activePipelineOrders.filter((o) => orderMatchesBinSet(o, myAssignedBins));
+    }
     if (workerScope === 'MY_ASSIGNED') {
       return activePipelineOrders.filter(isOrderAssignedToWorker);
     }
@@ -346,7 +400,31 @@ export function OrdersPipelineManager({
       return activePipelineOrders.filter(isOrderHandledByWorker);
     }
     return activePipelineOrders;
-  }, [portalMode, workerScope, activePipelineOrders, isOrderAssignedToWorker, isOrderHandledByWorker]);
+  }, [
+    portalMode,
+    workerScope,
+    activePipelineOrders,
+    myAssignedBins,
+    orderMatchesBinSet,
+    isOrderAssignedToWorker,
+    isOrderHandledByWorker,
+  ]);
+
+  // Dynamic bin options from active orders + assigned bins
+  const binOptions = useMemo<string[]>(() => {
+    const set = new Set<string>(myAssignedBins);
+    for (const o of activePipelineOrders) {
+      const b = String(o.bin || '').trim().toUpperCase();
+      if (b && b !== 'UNASSIGNED') set.add(b);
+      if (o.items) {
+        for (const it of o.items) {
+          const ib = String(it.bin || '').trim().toUpperCase();
+          if (ib && ib !== 'UNASSIGNED') set.add(ib);
+        }
+      }
+    }
+    return Array.from(set).sort();
+  }, [activePipelineOrders, myAssignedBins]);
 
   // Dynamic merchant options
   const merchants = useMemo(() => {
@@ -367,6 +445,11 @@ export function OrdersPipelineManager({
     return scopedPipelineOrders.filter((o) => {
       const matchesMerchant = merchantFilter === 'ALL' || o.merchantCode === merchantFilter;
       const matchesCourier = courierFilter === 'ALL' || o.courier === courierFilter;
+      const matchesBin =
+        binFilter === 'ALL' ||
+        (binFilter === 'MY_BINS'
+          ? orderMatchesBinSet(o, myAssignedBins)
+          : orderMatchesBinSet(o, [binFilter]));
       const matchesStaff =
         portalMode !== 'admin' ||
         staffFilter === 'ALL' ||
@@ -392,7 +475,9 @@ export function OrdersPipelineManager({
         o.bin.toLowerCase().includes(q) ||
         o.memoCode.toLowerCase().includes(q);
 
-      if (!matchesMerchant || !matchesCourier || !matchesStaff || !matchesSearch) return false;
+      if (!matchesMerchant || !matchesCourier || !matchesBin || !matchesStaff || !matchesSearch) {
+        return false;
+      }
 
       if (activeTab === 'pick') {
         return pickSubFilter === 'READY' ? o.stage === 'PICK' : o.stage === 'WAITING';
@@ -406,6 +491,9 @@ export function OrdersPipelineManager({
     pickSubFilter,
     merchantFilter,
     courierFilter,
+    binFilter,
+    myAssignedBins,
+    orderMatchesBinSet,
     staffFilter,
     portalMode,
     searchQuery,
@@ -987,6 +1075,25 @@ export function OrdersPipelineManager({
       {/* Staff Scope Switcher (Horizontal pill bar on mobile) */}
       {portalMode === 'worker' && (
         <div className="flex items-center gap-1.5 sm:gap-2 p-1.5 sm:p-2 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 shadow-xs overflow-x-auto no-scrollbar flex-nowrap sm:flex-wrap">
+          {myAssignedBins.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setWorkerScope('MY_BINS')}
+              className={`px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 sm:gap-2 transition-all cursor-pointer shrink-0 ${
+                workerScope === 'MY_BINS'
+                  ? 'bg-orange-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800'
+              }`}
+              title={`Assigned Bins: ${myAssignedBins.join(', ')}`}
+            >
+              <MapPin className="w-3.5 h-3.5 shrink-0" />
+              <span>My Bins ({myAssignedBins.join(', ')})</span>
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-black/15">
+                {workerScopeCounts.myBins}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setWorkerScope('MY_ASSIGNED')}
@@ -1094,6 +1201,10 @@ export function OrdersPipelineManager({
         merchants={merchants}
         courierFilter={courierFilter}
         onCourierFilterChange={setCourierFilter}
+        binFilter={binFilter}
+        onBinFilterChange={setBinFilter}
+        binOptions={binOptions}
+        myAssignedBins={myAssignedBins}
         staffFilter={staffFilter}
         onStaffFilterChange={setStaffFilter}
         staffOptions={staffList}
@@ -1101,6 +1212,7 @@ export function OrdersPipelineManager({
           setSearchQuery('');
           setMerchantFilter('ALL');
           setCourierFilter('ALL');
+          setBinFilter('ALL');
           setStaffFilter('ALL');
         }}
         selectedOrders={selectedOrders}

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
 import {
   Printer,
@@ -8,6 +8,8 @@ import {
   ArrowRight,
   Eye,
   Box,
+  Filter,
+  MapPin,
 } from 'lucide-react';
 import { useWms, BarcodeScannerBar, WmsOrder } from '@/features/wms';
 
@@ -19,10 +21,41 @@ const PACKAGING_OPTIONS = [
 ];
 
 export default function WmsPackPage() {
-  const { orders, packAndPrintOrder, setActivePrintOrder, playAudio, showToast } = useWms();
+  const { orders, activeWorker, packAndPrintOrder, setActivePrintOrder, playAudio, showToast } = useWms();
   const [selectedPackTypes, setSelectedPackTypes] = useState<Record<string, string>>({});
+  const [binFilter, setBinFilter] = useState<string>('ALL');
+
+  const myAssignedBins = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          (activeWorker?.assignedBins || [])
+            .map((b) => String(b || '').trim().toUpperCase())
+            .filter(Boolean)
+        )
+      ).sort(),
+    [activeWorker]
+  );
 
   const packList = orders.filter((o) => o.stage === 'PICKED');
+
+  const availableBins = useMemo(() => {
+    const set = new Set<string>(myAssignedBins);
+    for (const item of packList) {
+      const b = String(item.bin || '').trim().toUpperCase();
+      if (b && b !== 'UNASSIGNED') set.add(b);
+    }
+    return Array.from(set).sort();
+  }, [packList, myAssignedBins]);
+
+  const filteredPackList = packList.filter((item) => {
+    const itemBin = String(item.bin || '').trim().toUpperCase();
+    if (binFilter === 'ALL') return true;
+    if (binFilter === 'MY_BINS') {
+      return myAssignedBins.length === 0 ? true : myAssignedBins.includes(itemBin);
+    }
+    return itemBin === binFilter;
+  });
 
   const handleSelectPackaging = (orderId: string, pkgId: string) => {
     setSelectedPackTypes((prev) => ({ ...prev, [orderId]: pkgId }));
@@ -92,31 +125,97 @@ export default function WmsPackPage() {
         onScan={handleScan}
       />
 
+      {/* Bin Filter Bar (Anyone can pack any bin, or filter by assigned/specific bin) */}
+      {packList.length > 0 && (
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 text-xs">
+          <span className="text-slate-500 dark:text-slate-400 flex items-center gap-1 shrink-0 font-semibold">
+            <Filter className="h-3.5 w-3.5" />
+            <span>Filter by Bin:</span>
+          </span>
+          {myAssignedBins.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setBinFilter('MY_BINS')}
+              className={`px-3.5 py-1.5 rounded-xl font-bold transition-all shrink-0 cursor-pointer border flex items-center gap-1.5 ${
+                binFilter === 'MY_BINS'
+                  ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
+                  : 'bg-orange-500/10 text-orange-700 dark:text-orange-300 border-orange-500/30 hover:border-orange-500'
+              }`}
+            >
+              <MapPin className="h-3.5 w-3.5" />
+              <span>My Assigned Bins ({myAssignedBins.join(', ')})</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setBinFilter('ALL')}
+            className={`px-3.5 py-1.5 rounded-xl font-mono font-bold transition-all shrink-0 cursor-pointer border ${
+              binFilter === 'ALL'
+                ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
+                : 'bg-white dark:bg-navy-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-orange-500/40'
+            }`}
+          >
+            All Bins ({packList.length})
+          </button>
+          {availableBins.map((bin) => {
+            const count = packList.filter(
+              (i) => String(i.bin || '').trim().toUpperCase() === bin
+            ).length;
+            return (
+              <button
+                key={bin}
+                type="button"
+                onClick={() => setBinFilter(bin)}
+                className={`px-3.5 py-1.5 rounded-xl font-mono font-bold transition-all shrink-0 cursor-pointer border ${
+                  binFilter === bin
+                    ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
+                    : 'bg-white dark:bg-navy-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-orange-500/40'
+                }`}
+              >
+                {bin} ({count})
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Packing Queue */}
-      {packList.length === 0 ? (
+      {filteredPackList.length === 0 ? (
         <div className="p-8 sm:p-12 text-center rounded-3xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 space-y-3 shadow-xs">
           <div className="h-14 w-14 rounded-2xl bg-indigo-50 dark:bg-indigo-600/15 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/30 flex items-center justify-center mx-auto">
             <CheckCircle2 className="h-7 w-7" />
           </div>
           <h2 className="font-extrabold text-base text-navy-900 dark:text-white">
-            All Picked Items Packed!
+            {packList.length === 0 ? 'All Picked Items Packed!' : 'No Picked Items in This Bin'}
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-            All orders collected from shelves have been sealed and their thermal slips printed. Proceed to Courier Booking.
+            {packList.length === 0
+              ? 'All orders collected from shelves have been sealed and their thermal slips printed. Proceed to Courier Booking.'
+              : 'No orders from the selected bin are currently awaiting pack. Switch to All Bins to pack orders from other bins.'}
           </p>
           <div className="pt-2">
-            <Link
-              href="/wms/book"
-              className="inline-flex items-center gap-2 h-11 px-5 rounded-2xl bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs shadow-md transition-all active:scale-95"
-            >
-              <span>Go to Step 3: Courier Booking</span>
-              <ArrowRight className="h-4 w-4" />
-            </Link>
+            {packList.length === 0 ? (
+              <Link
+                href="/wms/book"
+                className="inline-flex items-center gap-2 h-11 px-5 rounded-2xl bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs shadow-md transition-all active:scale-95"
+              >
+                <span>Go to Step 3: Courier Booking</span>
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setBinFilter('ALL')}
+                className="inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs shadow-sm transition-all cursor-pointer"
+              >
+                <span>Show All Bins ({packList.length})</span>
+              </button>
+            )}
           </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {packList.map((order) => {
+          {filteredPackList.map((order) => {
             const currentPkg = selectedPackTypes[order.id] || 'POLY_LARGE';
 
             return (
