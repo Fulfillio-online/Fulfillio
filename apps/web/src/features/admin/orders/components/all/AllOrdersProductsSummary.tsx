@@ -25,6 +25,9 @@ export interface ProductSummaryRow {
   grossValue: number;
   lastOrderedDate: Date | null;
   lastOrderedLabel: string;
+  pickedByStaff: string[];
+  packedByStaff: string[];
+  handedOverByStaff: string[];
 }
 
 type ProductSortOption = 'QTY_DESC' | 'VALUE_DESC' | 'RECENT_DESC' | 'ORDERS_DESC';
@@ -55,6 +58,9 @@ export function buildProductSummaryRows(
       grossValue: number;
       lastOrderedDate: Date | null;
       lastOrderedFallback: string;
+      pickedBySet: Set<string>;
+      packedBySet: Set<string>;
+      handedOverBySet: Set<string>;
     }
   >();
 
@@ -120,6 +126,9 @@ export function buildProductSummaryRows(
           grossValue: itemValue,
           lastOrderedDate: parsedDate,
           lastOrderedFallback: order.createdAt || 'Today',
+          pickedBySet: new Set(order.pickedByStaffName ? [order.pickedByStaffName] : []),
+          packedBySet: new Set(order.packedByStaffName ? [order.packedByStaffName] : []),
+          handedOverBySet: new Set(order.dispatchedByStaffName ? [order.dispatchedByStaffName] : []),
         });
       } else {
         existing.orderIds.add(order.id);
@@ -128,6 +137,9 @@ export function buildProductSummaryRows(
         if (isDelivered) existing.deliveredQty += itemQty;
         if (isCancelledReturned) existing.cancelledReturnedQty += itemQty;
         existing.grossValue += itemValue;
+        if (order.pickedByStaffName) existing.pickedBySet.add(order.pickedByStaffName);
+        if (order.packedByStaffName) existing.packedBySet.add(order.packedByStaffName);
+        if (order.dispatchedByStaffName) existing.handedOverBySet.add(order.dispatchedByStaffName);
         if (!existing.image && (item.image || order.productImage)) {
           existing.image = item.image || order.productImage || '';
         }
@@ -164,6 +176,9 @@ export function buildProductSummaryRows(
           year: 'numeric',
         })
       : entry.lastOrderedFallback,
+    pickedByStaff: Array.from(entry.pickedBySet),
+    packedByStaff: Array.from(entry.packedBySet),
+    handedOverByStaff: Array.from(entry.handedOverBySet),
   }));
 }
 
@@ -327,6 +342,7 @@ export function AllOrdersProductsSummary({
               <th className="py-3 px-3 text-center whitespace-nowrap">Orders</th>
               <th className="py-3 px-3 text-center whitespace-nowrap">Units Ordered</th>
               <th className="py-3 px-3 whitespace-nowrap">Lifecycle Split</th>
+              <th className="py-3 px-3 whitespace-nowrap">Staff (Pick · Pack · Handover)</th>
               <th className="py-3 px-3 text-right whitespace-nowrap">Gross Value</th>
               <th className="py-3 px-3 whitespace-nowrap">Last Ordered</th>
               <th className="py-3 px-3 text-right whitespace-nowrap">Lookup</th>
@@ -336,7 +352,7 @@ export function AllOrdersProductsSummary({
             {rows.length === 0 ? (
               <tr>
                 <td
-                  colSpan={7}
+                  colSpan={8}
                   className="p-10 text-center text-xs text-slate-500 dark:text-slate-400"
                 >
                   No ordered products found for the selected date range and filters.
@@ -394,6 +410,23 @@ export function AllOrdersProductsSummary({
                           Canc/Ret: {item.cancelledReturnedQty}
                         </span>
                       )}
+                    </div>
+                  </td>
+
+                  <td className="py-3.5 px-3 align-top">
+                    <div className="space-y-0.5 text-[10px] max-w-[190px]">
+                      <div className="truncate text-amber-700 dark:text-amber-300 font-semibold">
+                        <span className="text-slate-400 font-medium">Pick:</span>{' '}
+                        {item.pickedByStaff.length > 0 ? item.pickedByStaff.join(', ') : '—'}
+                      </div>
+                      <div className="truncate text-indigo-700 dark:text-indigo-300 font-semibold">
+                        <span className="text-slate-400 font-medium">Pack:</span>{' '}
+                        {item.packedByStaff.length > 0 ? item.packedByStaff.join(', ') : '—'}
+                      </div>
+                      <div className="truncate text-emerald-700 dark:text-emerald-300 font-semibold">
+                        <span className="text-slate-400 font-medium">Handover:</span>{' '}
+                        {item.handedOverByStaff.length > 0 ? item.handedOverByStaff.join(', ') : '—'}
+                      </div>
                     </div>
                   </td>
 

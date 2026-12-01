@@ -38,6 +38,30 @@ export class StaffController {
     });
   }
 
+  @Get('fulfillment-audit')
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
+  async getProductFulfillmentAudit(
+    @Query('search') search?: string,
+    @Query('staffId') staffId?: string,
+    @Query('stage') stage?: string,
+    @Query('merchantCode') merchantCode?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.staffService.getProductFulfillmentAudit({
+      search,
+      staffId,
+      stage,
+      merchantCode,
+      dateFrom,
+      dateTo,
+      page: page ? parseInt(page, 10) : 1,
+      limit: limit ? parseInt(limit, 10) : 50,
+    });
+  }
+
   @Get(':id')
   @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
   async getStaffProfile(@Param('id') id: string) {

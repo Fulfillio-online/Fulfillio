@@ -149,21 +149,48 @@ export function MerchantProductsTab({
         if (backendProds && Array.isArray(backendProds) && backendProds.length > 0) {
           const mappedBackend: WarehouseProductItem[] = backendProds.map((p: any) => {
             const variants = p.variants || [];
+            const rawProdStatus = String(p.status || p.lifecycleStatus || '').trim().toUpperCase();
+            const isProdStocked = [
+              'IN_STOCK',
+              'STOCKED',
+              'STOCK_STORED',
+              'APPROVED',
+              'PUBLISHED',
+              'ACTIVE',
+            ].includes(rawProdStatus);
+            const computeVariantStock = (v: any) => {
+              const invItems = Array.isArray(v?.inventoryItems) ? v.inventoryItems : [];
+              const phys = invItems.reduce(
+                (s: number, ii: any) => s + (Number(ii?.quantityAvailable) || 0),
+                0
+              );
+              const resv = invItems.reduce(
+                (s: number, ii: any) => s + (Number(ii?.quantityReserved) || 0),
+                0
+              );
+              const decl = Number(v?.attributes?.declaredStock ?? v?.attributes?.stock ?? 0);
+              const usePhysical = invItems.length > 0 && (isProdStocked || phys > 0 || resv > 0);
+              return usePhysical ? phys : decl;
+            };
             const totalStock = variants.reduce(
-              (sum: number, v: any) => sum + (v.inventoryItems?.[0]?.quantityAvailable ?? 0),
+              (sum: number, v: any) => sum + computeVariantStock(v),
               0
             );
             const mCode = p.merchant?.merchantCode || p.merchantCode || 'MC-101';
             const mName = p.merchant?.businessName || `Merchant (${mCode})`;
             const firstVariant = variants[0];
             const rawDbStatus = (p.status || '').trim().toUpperCase();
+            const rawLifecycleStatus = (p.lifecycleStatus || '').trim().toUpperCase();
             const isDraft = rawDbStatus === 'DRAFT';
+            const isRejected = !isDraft && (rawDbStatus === 'REJECTED' || rawLifecycleStatus === 'REJECTED');
             const isPending =
               !isDraft &&
+              !isRejected &&
               (rawDbStatus === 'PENDING_APPROVAL' ||
                 (!rawDbStatus && variants.some((v: any) => v.defaultBinCode === 'Pending Approval')));
             const isApproved =
               !isDraft &&
+              !isRejected &&
               !isPending &&
               (rawDbStatus === 'APPROVED' ||
                 rawDbStatus === 'PUBLISHED' ||
@@ -177,23 +204,28 @@ export function MerchantProductsTab({
 
             const computedStatus = isDraft
               ? ('DRAFT' as const)
-              : isPending
-                ? ('PENDING_APPROVAL' as const)
-                : ('APPROVED' as const);
+              : isRejected
+                ? ('REJECTED' as const)
+                : isPending
+                  ? ('PENDING_APPROVAL' as const)
+                  : ('STOCK_STORED' as const);
 
-            const assignedBin = isApproved || isDraft || totalStock > 0
-              ? firstVariant?.defaultBinCode &&
-                firstVariant.defaultBinCode !== 'Pending Approval' &&
-                firstVariant.defaultBinCode !== 'Assigned on intake'
-                ? firstVariant.defaultBinCode
-                : 'A-01-02'
-              : 'Pending Approval';
+            const hasValidAssignedBin =
+              Boolean(firstVariant?.defaultBinCode) &&
+              firstVariant.defaultBinCode !== 'Pending Approval' &&
+              firstVariant.defaultBinCode !== 'Assigned on intake';
 
-            const stockAccepted = isApproved && totalStock > 0;
+            const assignedBin = hasValidAssignedBin && (isApproved || isDraft || totalStock > 0)
+              ? firstVariant.defaultBinCode
+              : isApproved
+                ? 'A-01-02'
+                : 'Pending Approval';
+
+            const stockAccepted = isApproved;
             const stockStatus = isApproved
               ? totalStock > 0
                 ? ('IN_STOCK' as const)
-                : ('AWAITING_STOCK' as const)
+                : ('OUT_OF_STOCK' as const)
               : undefined;
 
             const variantParts = (firstVariant?.title || '').split(/[/|-]/).map((s: string) => s.trim());
@@ -254,7 +286,8 @@ export function MerchantProductsTab({
                 variantSku: v.sku,
                 color: v.attributes?.color || v.title?.split('/')[0]?.trim() || '',
                 size: v.attributes?.size || v.title?.split('/')[1]?.trim() || '',
-                stock: v.inventoryItems?.[0]?.quantityAvailable ?? 0,
+                stock: computeVariantStock(v),
+                imageUrl: v.imageUrl || p.imageUrl || '',
               })),
             };
           });
@@ -411,31 +444,55 @@ export function MerchantProductsTab({
     finalQty: number,
     finalBin: string,
     acceptStockNow?: boolean,
-    rejectionReason?: string
+    rejectionReason?: string,
+    variantStocks?: Record<string, number>,
+    qcNotes?: string,
+    declaredQty?: number
   ) => {
     setApprovalModalData(null);
 
     if (mode === 'APPROVE') {
-      const isStockAccepted = acceptStockNow === true;
+      const isStockAccepted = acceptStockNow !== false;
       const actualStock = isStockAccepted ? finalQty : 0;
+      const cleanQcNotes = qcNotes?.trim() || undefined;
+      const resolvedDeclared =
+        typeof declaredQty === 'number' ? declaredQty : product.stock;
+      const approvedAtIso = new Date().toISOString();
 
       onApproveProduct(product.id, actualStock, finalBin);
 
       setProducts((prev) => {
-        const next = prev.map((p) =>
-          p.id === product.id
-            ? {
-                ...p,
-                status: 'APPROVED' as const,
-                binCode: finalBin,
-                stock: actualStock,
-                stockAccepted: isStockAccepted,
-                stockStatus: isStockAccepted ? ('IN_STOCK' as const) : ('AWAITING_STOCK' as const),
-                isDraft: false,
-                submittedAt: 'Approved just now',
-              }
-            : p
-        );
+        const next = prev.map((p) => {
+          if (p.id !== product.id) return p;
+          const updatedVariants = (p.variantsList || []).map((v) => {
+            const vKey = v.id || v.variantSku;
+            const newVStock =
+              variantStocks && variantStocks[vKey] !== undefined
+                ? variantStocks[vKey]
+                : variantStocks && variantStocks[v.variantSku] !== undefined
+                ? variantStocks[v.variantSku]
+                : v.stock;
+            return {
+              ...v,
+              stock: isStockAccepted ? newVStock : 0,
+            };
+          });
+          return {
+            ...p,
+            status: 'STOCK_STORED' as const,
+            binCode: finalBin,
+            stock: actualStock,
+            stockAccepted: true,
+            stockStatus: actualStock > 0 ? ('IN_STOCK' as const) : ('OUT_OF_STOCK' as const),
+            variantsList: updatedVariants.length > 0 ? updatedVariants : p.variantsList,
+            qcInspectionNotes: cleanQcNotes ?? p.qcInspectionNotes,
+            declaredStock: resolvedDeclared,
+            acceptedStock: actualStock,
+            approvedAt: approvedAtIso,
+            isDraft: false,
+            submittedAt: 'Approved just now',
+          };
+        });
         try {
           localStorage.setItem(STORAGE_KEY_PRODUCTS, JSON.stringify(next));
           syncAdminProductsToMerchant(next);
@@ -443,7 +500,15 @@ export function MerchantProductsTab({
         return next;
       });
 
-      approveProductInDatabase(product.id, finalBin, actualStock, isStockAccepted);
+      approveProductInDatabase(
+        product.id,
+        finalBin,
+        actualStock,
+        isStockAccepted,
+        variantStocks,
+        cleanQcNotes,
+        resolvedDeclared
+      );
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
           new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'AdminMerchantProductsTab' } })

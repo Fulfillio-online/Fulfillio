@@ -359,32 +359,42 @@ function AllOrdersRow({
         </div>
       </td>
 
-      {/* 4b. Staff Assigned / Handled */}
+      {/* 4b. Staff Assigned / Pick · Pack · Handover */}
       <td className="py-3.5 px-3 align-top">
-        <div className="space-y-0.5 max-w-[140px]">
+        <div className="space-y-1 max-w-[170px]">
           {order.assignedStaffName ? (
-            <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-lg bg-orange-500/10 text-orange-700 dark:text-orange-300 border border-orange-500/20 truncate max-w-[135px]">
+            <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-lg bg-orange-500/10 text-orange-700 dark:text-orange-300 border border-orange-500/20 truncate max-w-[160px]">
               {order.assignedStaffName}
             </span>
           ) : (
-            <span className="text-[11px] text-slate-400 dark:text-slate-500 font-medium">
+            <span className="text-[10px] text-slate-400 dark:text-slate-500 font-medium block">
               Unassigned
             </span>
           )}
-          {(order.dispatchedByStaffName ||
-            order.packedByStaffName ||
-            order.pickedByStaffName ||
-            order.lastHandledByStaffName) && (
-            <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate leading-tight">
-              {order.dispatchedByStaffName
-                ? `Disp: ${order.dispatchedByStaffName}`
-                : order.packedByStaffName
-                ? `Pack: ${order.packedByStaffName}`
-                : order.pickedByStaffName
-                ? `Pick: ${order.pickedByStaffName}`
-                : `By: ${order.lastHandledByStaffName}`}
+
+          {(order.pickedByStaffName || order.packedByStaffName || order.dispatchedByStaffName) ? (
+            <div className="space-y-0.5 text-[10px] leading-tight pt-0.5">
+              {order.pickedByStaffName && (
+                <div className="truncate text-amber-700 dark:text-amber-300 font-semibold" title={`Picked by ${order.pickedByStaffName}`}>
+                  <span className="text-slate-400 font-medium">Pick:</span> {order.pickedByStaffName}
+                </div>
+              )}
+              {order.packedByStaffName && (
+                <div className="truncate text-indigo-700 dark:text-indigo-300 font-semibold" title={`Packed by ${order.packedByStaffName}`}>
+                  <span className="text-slate-400 font-medium">Pack:</span> {order.packedByStaffName}
+                </div>
+              )}
+              {order.dispatchedByStaffName && (
+                <div className="truncate text-emerald-700 dark:text-emerald-300 font-semibold" title={`Handed over by ${order.dispatchedByStaffName}`}>
+                  <span className="text-slate-400 font-medium">Handover:</span> {order.dispatchedByStaffName}
+                </div>
+              )}
             </div>
-          )}
+          ) : order.lastHandledByStaffName ? (
+            <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate leading-tight">
+              By: {order.lastHandledByStaffName}
+            </div>
+          ) : null}
         </div>
       </td>
 
@@ -625,6 +635,28 @@ function AllOrdersMobileCard({
               <div className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400">
                 {order.memoCode}
               </div>
+            </div>
+          </div>
+
+          {/* Fulfillment Staff Trail (Mobile) */}
+          <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-slate-200/60 dark:border-white/5 text-[10px]">
+            <div className="p-2 rounded-lg bg-white dark:bg-navy-900 border border-slate-200/60 dark:border-white/5">
+              <span className="text-slate-400 font-bold uppercase block">Picked</span>
+              <span className="font-bold text-amber-700 dark:text-amber-300 truncate block mt-0.5">
+                {order.pickedByStaffName || '—'}
+              </span>
+            </div>
+            <div className="p-2 rounded-lg bg-white dark:bg-navy-900 border border-slate-200/60 dark:border-white/5">
+              <span className="text-slate-400 font-bold uppercase block">Packed</span>
+              <span className="font-bold text-indigo-700 dark:text-indigo-300 truncate block mt-0.5">
+                {order.packedByStaffName || '—'}
+              </span>
+            </div>
+            <div className="p-2 rounded-lg bg-white dark:bg-navy-900 border border-slate-200/60 dark:border-white/5">
+              <span className="text-slate-400 font-bold uppercase block">Handover</span>
+              <span className="font-bold text-emerald-700 dark:text-emerald-300 truncate block mt-0.5">
+                {order.dispatchedByStaffName || '—'}
+              </span>
             </div>
           </div>
 

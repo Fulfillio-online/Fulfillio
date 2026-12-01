@@ -40,7 +40,10 @@ export default function AdminStockRequestsPage() {
         </div>
       )}
 
-      <StockManageApprovalsSection onApprovedOrRejected={handleFeedback} />
+      <StockManageApprovalsSection
+        showStats={true}
+        onApprovedOrRejected={handleFeedback}
+      />
     </div>
   );
 }

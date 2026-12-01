@@ -315,11 +315,32 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
       ).catch(() => {});
     }
 
+    const activeWorker = portalMode === 'worker' ? getActiveWorkerSession() : null;
+    const actorName = activeWorker?.name || 'Super Admin';
+    const actorId = activeWorker?.id || null;
+    const nowIso = new Date().toISOString();
+
+    const stageActorPatch: Partial<WarehousePipelineOrder> = {};
+    if (newStage === 'PACK' && !order.pickedByStaffName) {
+      stageActorPatch.pickedByStaffId = actorId;
+      stageActorPatch.pickedByStaffName = actorName;
+      stageActorPatch.pickedAt = nowIso;
+    } else if (newStage === 'DISPATCH') {
+      stageActorPatch.packedByStaffId = actorId;
+      stageActorPatch.packedByStaffName = actorName;
+      stageActorPatch.packedAt = nowIso;
+    } else if (newStage === 'HANDED_OVER') {
+      stageActorPatch.dispatchedByStaffId = actorId;
+      stageActorPatch.dispatchedByStaffName = actorName;
+      stageActorPatch.dispatchedAt = nowIso;
+    }
+
     const updated: WarehousePipelineOrder = {
       ...order,
       stage: newStage,
       isMemoPrinted: newStage === 'DISPATCH' ? true : order.isMemoPrinted,
       handedOverAt: newStage === 'HANDED_OVER' ? new Date().toLocaleString() : order.handedOverAt,
+      ...stageActorPatch,
     };
     setOrder(updated);
 
@@ -1358,23 +1379,44 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
 
             {/* Stage Handlers Summary */}
             <div className="grid grid-cols-1 gap-2 text-[11px]">
-              <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950/60 border border-slate-200/60 dark:border-white/5">
-                <span className="text-slate-500 dark:text-slate-400 font-semibold">Picked By</span>
-                <span className="font-bold text-navy-900 dark:text-slate-100">
-                  {order.pickedByStaffName || '—'}
-                </span>
+              <div className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950/60 border border-slate-200/60 dark:border-white/5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400 font-semibold">1. Picked By</span>
+                  <span className="font-bold text-amber-700 dark:text-amber-300">
+                    {order.pickedByStaffName || '—'}
+                  </span>
+                </div>
+                {order.pickedAt && (
+                  <span className="text-[10px] text-slate-400 block text-right mt-0.5 tabular-nums">
+                    {new Date(order.pickedAt).toLocaleString()}
+                  </span>
+                )}
               </div>
-              <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950/60 border border-slate-200/60 dark:border-white/5">
-                <span className="text-slate-500 dark:text-slate-400 font-semibold">Packed By</span>
-                <span className="font-bold text-navy-900 dark:text-slate-100">
-                  {order.packedByStaffName || '—'}
-                </span>
+              <div className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950/60 border border-slate-200/60 dark:border-white/5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400 font-semibold">2. Packed By</span>
+                  <span className="font-bold text-indigo-700 dark:text-indigo-300">
+                    {order.packedByStaffName || '—'}
+                  </span>
+                </div>
+                {order.packedAt && (
+                  <span className="text-[10px] text-slate-400 block text-right mt-0.5 tabular-nums">
+                    {new Date(order.packedAt).toLocaleString()}
+                  </span>
+                )}
               </div>
-              <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950/60 border border-slate-200/60 dark:border-white/5">
-                <span className="text-slate-500 dark:text-slate-400 font-semibold">Dispatched By</span>
-                <span className="font-bold text-navy-900 dark:text-slate-100">
-                  {order.dispatchedByStaffName || '—'}
-                </span>
+              <div className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950/60 border border-slate-200/60 dark:border-white/5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400 font-semibold">3. Courier Handover By</span>
+                  <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                    {order.dispatchedByStaffName || '—'}
+                  </span>
+                </div>
+                {order.dispatchedAt && (
+                  <span className="text-[10px] text-slate-400 block text-right mt-0.5 tabular-nums">
+                    {new Date(order.dispatchedAt).toLocaleString()}
+                  </span>
+                )}
               </div>
             </div>
 

@@ -274,4 +274,216 @@ export class StaffRepository {
 
     return { assignedOrders, handledOrders, activities };
   }
+
+  private parseDateBound(raw?: string, isEndOfDay = false): Date | undefined {
+    if (!raw) return undefined;
+    const trimmed = raw.trim();
+    if (!trimmed) return undefined;
+    const normalized = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
+      ? `${trimmed}${isEndOfDay ? 'T23:59:59.999Z' : 'T00:00:00.000Z'}`
+      : trimmed;
+    const parsed = new Date(normalized);
+    return Number.isNaN(parsed.getTime()) ? undefined : parsed;
+  }
+
+  async findProductFulfillmentAudit(filters?: {
+    search?: string;
+    staffId?: string;
+    stage?: string;
+    merchantCode?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const page = Math.max(1, Number(filters?.page || 1));
+    const limit = Math.min(200, Math.max(1, Number(filters?.limit || 50)));
+    const skip = (page - 1) * limit;
+
+    const orderWhere: any = {};
+
+    if (filters?.merchantCode && filters.merchantCode !== 'ALL') {
+      orderWhere.merchant = {
+        merchantCode: { equals: filters.merchantCode.trim(), mode: 'insensitive' },
+      };
+    }
+
+    const fromDate = this.parseDateBound(filters?.dateFrom, false);
+    const toDate = this.parseDateBound(filters?.dateTo, true);
+    if (fromDate || toDate) {
+      orderWhere.createdAt = {
+        ...(fromDate ? { gte: fromDate } : {}),
+        ...(toDate ? { lte: toDate } : {}),
+      };
+    }
+
+    if (filters?.staffId && filters.staffId !== 'ALL') {
+      const cleanStaff = filters.staffId.trim();
+      orderWhere.AND = [
+        ...(orderWhere.AND || []),
+        {
+          OR: [
+            { pickedByStaffId: cleanStaff },
+            { packedByStaffId: cleanStaff },
+            { dispatchedByStaffId: cleanStaff },
+            { pickedByStaffName: { equals: cleanStaff, mode: 'insensitive' } },
+            { packedByStaffName: { equals: cleanStaff, mode: 'insensitive' } },
+            { dispatchedByStaffName: { equals: cleanStaff, mode: 'insensitive' } },
+          ],
+        },
+      ];
+    }
+
+    if (filters?.stage && filters.stage !== 'ALL') {
+      const st = filters.stage.toUpperCase();
+      if (st === 'PICKED') {
+        orderWhere.pickedByStaffName = { not: null };
+      } else if (st === 'PACKED') {
+        orderWhere.packedByStaffName = { not: null };
+      } else if (st === 'HANDED_OVER') {
+        orderWhere.dispatchedByStaffName = { not: null };
+      } else if (st === 'COMPLETED_ALL_3') {
+        orderWhere.pickedByStaffName = { not: null };
+        orderWhere.packedByStaffName = { not: null };
+        orderWhere.dispatchedByStaffName = { not: null };
+      } else if (st === 'PENDING_PICK') {
+        orderWhere.pickedByStaffName = null;
+      }
+    }
+
+    const itemWhere: any = {};
+    if (Object.keys(orderWhere).length > 0) {
+      itemWhere.order = orderWhere;
+    }
+
+    if (filters?.search && filters.search.trim()) {
+      const q = filters.search.trim();
+      itemWhere.AND = [
+        ...(itemWhere.AND || []),
+        {
+          OR: [
+            { sku: { contains: q, mode: 'insensitive' } },
+            { productTitle: { contains: q, mode: 'insensitive' } },
+            { variantLabel: { contains: q, mode: 'insensitive' } },
+            { variant: { sku: { contains: q, mode: 'insensitive' } } },
+            { variant: { product: { title: { contains: q, mode: 'insensitive' } } } },
+            { order: { id: { contains: q, mode: 'insensitive' } } },
+            { order: { externalOrderId: { contains: q, mode: 'insensitive' } } },
+            { order: { customerName: { contains: q, mode: 'insensitive' } } },
+            { order: { customerPhone: { contains: q } } },
+            { order: { trackingCode: { contains: q, mode: 'insensitive' } } },
+            { order: { pickedByStaffName: { contains: q, mode: 'insensitive' } } },
+            { order: { packedByStaffName: { contains: q, mode: 'insensitive' } } },
+            { order: { dispatchedByStaffName: { contains: q, mode: 'insensitive' } } },
+          ],
+        },
+      ];
+    }
+
+    const [items, total, pickedItems, packedItems, handedOverItems] = await Promise.all([
+      this.prisma.orderItem.findMany({
+        where: itemWhere,
+        include: {
+          variant: {
+            include: {
+              product: {
+                select: {
+                  id: true,
+                  title: true,
+                  imageUrl: true,
+                  baseSku: true,
+                },
+              },
+            },
+          },
+          order: {
+            select: {
+              id: true,
+              externalOrderId: true,
+              status: true,
+              customerName: true,
+              customerPhone: true,
+              courierProvider: true,
+              trackingCode: true,
+              consignmentId: true,
+              isMemoPrinted: true,
+              pickedByStaffId: true,
+              pickedByStaffName: true,
+              pickedAt: true,
+              packedByStaffId: true,
+              packedByStaffName: true,
+              packedAt: true,
+              dispatchedByStaffId: true,
+              dispatchedByStaffName: true,
+              dispatchedAt: true,
+              createdAt: true,
+              updatedAt: true,
+              merchant: {
+                select: {
+                  merchantCode: true,
+                  businessName: true,
+                },
+              },
+            },
+          },
+        },
+        orderBy: [{ order: { createdAt: 'desc' } }, { id: 'asc' }],
+        take: limit,
+        skip,
+      }),
+      this.prisma.orderItem.count({ where: itemWhere }),
+      this.prisma.orderItem.count({
+        where: {
+          ...itemWhere,
+          order: { ...(itemWhere.order || {}), pickedByStaffName: { not: null } },
+        },
+      }),
+      this.prisma.orderItem.count({
+        where: {
+          ...itemWhere,
+          order: { ...(itemWhere.order || {}), packedByStaffName: { not: null } },
+        },
+      }),
+      this.prisma.orderItem.count({
+        where: {
+          ...itemWhere,
+          order: { ...(itemWhere.order || {}), dispatchedByStaffName: { not: null } },
+        },
+      }),
+    ]);
+
+    // Batch resolve staffCode for all referenced staff IDs
+    const staffIdSet = new Set<string>();
+    for (const item of items) {
+      if (item.order.pickedByStaffId) staffIdSet.add(item.order.pickedByStaffId);
+      if (item.order.packedByStaffId) staffIdSet.add(item.order.packedByStaffId);
+      if (item.order.dispatchedByStaffId) staffIdSet.add(item.order.dispatchedByStaffId);
+    }
+
+    const staffCodeMap = new Map<string, string | null>();
+    if (staffIdSet.size > 0) {
+      const users = await this.prisma.user.findMany({
+        where: { id: { in: Array.from(staffIdSet) } },
+        select: { id: true, staffCode: true },
+      });
+      for (const u of users) {
+        staffCodeMap.set(u.id, u.staffCode || null);
+      }
+    }
+
+    return {
+      items,
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+      summary: {
+        totalItems: total,
+        pickedItems,
+        packedItems,
+        handedOverItems,
+      },
+      staffCodeMap,
+    };
+  }
 }

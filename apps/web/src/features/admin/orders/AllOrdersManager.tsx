@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   Boxes,
   CheckCircle2,
+  ClipboardCheck,
   Download,
   Layers,
   Plus,
@@ -427,6 +428,9 @@ export function AllOrdersManager({
         'Amount (BDT)',
         'Payment Status',
         'Order Status',
+        'Picked By Staff',
+        'Packed By Staff',
+        'Courier Handover By Staff',
       ];
       const rows = filteredOrders.map((o) => {
         const skus =
@@ -453,6 +457,9 @@ export function AllOrdersManager({
           o.codAmount,
           o.paymentStatus || 'Unpaid',
           getOrderHistoryStatus(o),
+          o.pickedByStaffName || '',
+          o.packedByStaffName || '',
+          o.dispatchedByStaffName || '',
         ];
       });
       csvContent = [headers, ...rows]
@@ -563,6 +570,14 @@ export function AllOrdersManager({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/admin/staff-audit"
+            className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-navy-900 hover:bg-slate-100 dark:hover:bg-navy-800 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-800 dark:text-slate-100 flex items-center gap-1.5 shadow-2xs transition-colors"
+          >
+            <ClipboardCheck className="h-4 w-4 text-orange-600 dark:text-orange-400" />
+            <span>Product Staff Audit</span>
+          </Link>
+
           <Link
             href="/admin/orders"
             className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-navy-900 hover:bg-slate-100 dark:hover:bg-navy-800 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-800 dark:text-slate-100 flex items-center gap-1.5 shadow-2xs transition-colors"

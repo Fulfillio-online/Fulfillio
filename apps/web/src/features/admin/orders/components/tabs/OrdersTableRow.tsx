@@ -295,14 +295,32 @@ export function OrdersTableRow({
             </div>
           )}
 
-          {lastHandlerSummary && (
+          {(order.pickedByStaffName || order.packedByStaffName || order.dispatchedByStaffName) ? (
+            <div className="space-y-0.5 text-[10px] leading-tight">
+              {order.pickedByStaffName && (
+                <div className="truncate text-amber-700 dark:text-amber-300 font-semibold" title={`Picked by ${order.pickedByStaffName}`}>
+                  <span className="text-slate-400 font-medium">Pick:</span> {order.pickedByStaffName}
+                </div>
+              )}
+              {order.packedByStaffName && (
+                <div className="truncate text-indigo-700 dark:text-indigo-300 font-semibold" title={`Packed by ${order.packedByStaffName}`}>
+                  <span className="text-slate-400 font-medium">Pack:</span> {order.packedByStaffName}
+                </div>
+              )}
+              {order.dispatchedByStaffName && (
+                <div className="truncate text-emerald-700 dark:text-emerald-300 font-semibold" title={`Handed over by ${order.dispatchedByStaffName}`}>
+                  <span className="text-slate-400 font-medium">Handover:</span> {order.dispatchedByStaffName}
+                </div>
+              )}
+            </div>
+          ) : lastHandlerSummary ? (
             <div
               className="text-[10px] text-slate-500 dark:text-slate-400 truncate leading-tight"
               title={lastHandlerSummary}
             >
               {lastHandlerSummary}
             </div>
-          )}
+          ) : null}
         </div>
       </td>
 

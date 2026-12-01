@@ -226,4 +226,94 @@ export class StaffService {
     await this.staffRepo.delete(existing.id);
     return { success: true, id: existing.id };
   }
+
+  async getProductFulfillmentAudit(filters?: {
+    search?: string;
+    staffId?: string;
+    stage?: string;
+    merchantCode?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const result = await this.staffRepo.findProductFulfillmentAudit(filters);
+
+    const rows = result.items.map((item) => {
+      const ord = item.order;
+      const attrs = (item.variant?.attributes as any) || {};
+      const resolvedTitle =
+        item.productTitle || item.variant?.product?.title || 'Warehouse Item';
+      const resolvedSku = item.sku || item.variant?.sku || 'SKU-N/A';
+      const resolvedImage =
+        item.variant?.imageUrl || item.variant?.product?.imageUrl || '';
+      const resolvedVariant =
+        item.variantLabel ||
+        [attrs?.color, attrs?.size].filter(Boolean).join(' / ') ||
+        item.variant?.title ||
+        'Standard';
+
+      return {
+        itemId: item.id,
+        orderId: ord.id,
+        displayOrderId: ord.externalOrderId || ord.id,
+        orderStatus: ord.status,
+        orderCreatedAt: ord.createdAt ? new Date(ord.createdAt).toISOString() : new Date().toISOString(),
+        merchantCode: ord.merchant?.merchantCode || 'MC-101',
+        merchantName: ord.merchant?.businessName || 'Merchant',
+        customerName: ord.customerName,
+        customerPhone: ord.customerPhone,
+        productTitle: resolvedTitle,
+        sku: resolvedSku,
+        variantLabel: resolvedVariant,
+        productImage: resolvedImage,
+        binCode: item.variant?.defaultBinCode || 'A-01-01',
+        quantity: item.quantity,
+        unitPrice: Number(item.unitPrice || 0),
+        courierProvider: ord.courierProvider || null,
+        trackingCode: ord.trackingCode || null,
+        consignmentId: ord.consignmentId || null,
+        isMemoPrinted: Boolean(ord.isMemoPrinted),
+        pickedBy: ord.pickedByStaffName
+          ? {
+              staffId: ord.pickedByStaffId || null,
+              staffCode: ord.pickedByStaffId
+                ? result.staffCodeMap.get(ord.pickedByStaffId) || null
+                : null,
+              staffName: ord.pickedByStaffName,
+              at: ord.pickedAt ? new Date(ord.pickedAt).toISOString() : null,
+            }
+          : null,
+        packedBy: ord.packedByStaffName
+          ? {
+              staffId: ord.packedByStaffId || null,
+              staffCode: ord.packedByStaffId
+                ? result.staffCodeMap.get(ord.packedByStaffId) || null
+                : null,
+              staffName: ord.packedByStaffName,
+              at: ord.packedAt ? new Date(ord.packedAt).toISOString() : null,
+            }
+          : null,
+        dispatchedBy: ord.dispatchedByStaffName
+          ? {
+              staffId: ord.dispatchedByStaffId || null,
+              staffCode: ord.dispatchedByStaffId
+                ? result.staffCodeMap.get(ord.dispatchedByStaffId) || null
+                : null,
+              staffName: ord.dispatchedByStaffName,
+              at: ord.dispatchedAt ? new Date(ord.dispatchedAt).toISOString() : null,
+            }
+          : null,
+      };
+    });
+
+    return {
+      items: rows,
+      total: result.total,
+      page: result.page,
+      limit: result.limit,
+      totalPages: result.totalPages,
+      summary: result.summary,
+    };
+  }
 }

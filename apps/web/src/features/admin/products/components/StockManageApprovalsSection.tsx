@@ -1,6 +1,9 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   CheckCircle2,
   XCircle,
@@ -13,32 +16,35 @@ import {
   Clock,
   RotateCcw,
   ArrowUpRight,
-  MapPin,
-  Truck,
+  MoreVertical,
+  Eye,
+  Package,
+  ExternalLink,
   X,
 } from 'lucide-react';
 import type { StockManageRequestRecord } from '@/features/merchant/portal/products/types';
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
-
-function getAuthHeader(): Record<string, string> {
-  if (typeof window === 'undefined') return {};
-  const token =
-    localStorage.getItem('fulfillio_admin_token') ||
-    localStorage.getItem('fulfillio_token') ||
-    localStorage.getItem('token');
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
+import {
+  fetchAllStockManageRequests,
+  reviewStockManageRequestApi,
+  computeRequestNetDelta,
+} from './stockManageApi';
 
 export interface StockManageApprovalsSectionProps {
   onApprovedOrRejected?: (message: string) => void;
+  showStats?: boolean;
 }
 
-const PAGE_SIZE = 10;
+interface FloatingMenuState {
+  request: StockManageRequestRecord;
+  top: number;
+  left: number;
+}
 
 export function StockManageApprovalsSection({
   onApprovedOrRejected,
+  showStats = false,
 }: StockManageApprovalsSectionProps) {
+  const router = useRouter();
   const [requests, setRequests] = useState<StockManageRequestRecord[]>([]);
   const [filter, setFilter] = useState<'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL'>('PENDING');
   const [searchQuery, setSearchQuery] = useState('');
@@ -48,173 +54,26 @@ export function StockManageApprovalsSection({
   >('ALL');
   const [sortOrder, setSortOrder] = useState<'NEWEST' | 'OLDEST'>('NEWEST');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [loading, setLoading] = useState(false);
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [rejectModalTarget, setRejectModalTarget] = useState<StockManageRequestRecord | null>(null);
   const [rejectReason, setRejectReason] = useState('');
-  const [previewImage, setPreviewImage] = useState<{ title: string; url: string } | null>(null);
-
-  const migrateLegacyLocalStockRequests = useCallback(async () => {
-    if (typeof window === 'undefined') return;
-    const isUuid = (val?: string) =>
-      Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(val.trim()));
-
-    const headers = {
-      'Content-Type': 'application/json',
-      ...getAuthHeader(),
-    };
-
-    // 1. Bridge any un-migrated pending recall/withdrawal requests stored in admin localStorage
-    try {
-      const rawWith = localStorage.getItem('fulfillio_admin_stock_withdrawals_v1');
-      if (rawWith) {
-        const parsed = JSON.parse(rawWith);
-        if (Array.isArray(parsed)) {
-          const migratedIds = new Set<string>();
-          for (const w of parsed) {
-            if (w?.status === 'PENDING_APPROVAL' && isUuid(w?.productId)) {
-              try {
-                const res = await fetch(
-                  `${API_BASE}/inventory/products/${encodeURIComponent(w.productId)}/stock-manage-requests`,
-                  {
-                    method: 'POST',
-                    headers: {
-                      ...headers,
-                      ...(w.merchantCode ? { 'x-merchant-code': String(w.merchantCode) } : {}),
-                    },
-                    body: JSON.stringify({
-                      merchantCode: w.merchantCode || 'MC-101',
-                      operationType: 'RETURN',
-                      requestedQty: Number(w.withdrawQty) || 1,
-                      variantSku: w.productSku,
-                      destination: w.destination,
-                      trackingRef: w.trackingRef,
-                      reason: w.reason,
-                    }),
-                  }
-                );
-                if (res.ok) migratedIds.add(w.id);
-              } catch {}
-            }
-          }
-          if (migratedIds.size > 0) {
-            localStorage.setItem(
-              'fulfillio_admin_stock_withdrawals_v1',
-              JSON.stringify(parsed.filter((w: any) => !migratedIds.has(w.id)))
-            );
-          }
-        }
-      }
-    } catch {}
-
-    // 2. Bridge any un-migrated pending requests in merchant-scoped localStorage keys
-    try {
-      const keysToCheck: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && k.startsWith('fulfillio_merchant_stock_requests_')) {
-          keysToCheck.push(k);
-        }
-      }
-      for (const key of keysToCheck) {
-        const mCode = key.replace('fulfillio_merchant_stock_requests_', '') || 'MC-101';
-        const raw = localStorage.getItem(key);
-        if (!raw) continue;
-        const parsed = JSON.parse(raw);
-        if (!Array.isArray(parsed)) continue;
-        const migratedIds = new Set<string>();
-        for (const mr of parsed) {
-          if (mr?.status === 'PENDING_APPROVAL' && isUuid(mr?.productId)) {
-            try {
-              const opType = mr.type === 'RETURN' ? 'RETURN' : 'RESTOCK';
-              const res = await fetch(
-                `${API_BASE}/inventory/products/${encodeURIComponent(mr.productId)}/stock-manage-requests`,
-                {
-                  method: 'POST',
-                  headers: { ...headers, 'x-merchant-code': mCode },
-                  body: JSON.stringify({
-                    merchantCode: mCode,
-                    operationType: opType,
-                    requestedQty: Number(mr.requestedQty) || 1,
-                    variantSku: mr.variantSku,
-                    color: mr.color,
-                    size: mr.size,
-                    destination: mr.destination,
-                    carrier: mr.carrier,
-                    trackingRef: mr.trackingRef,
-                    note: mr.note,
-                    reason: mr.reason || mr.note,
-                  }),
-                }
-              );
-              if (res.ok) migratedIds.add(mr.id);
-            } catch {}
-          }
-        }
-        if (migratedIds.size > 0) {
-          localStorage.setItem(
-            key,
-            JSON.stringify(parsed.filter((mr: any) => !migratedIds.has(mr.id)))
-          );
-        }
-      }
-    } catch {}
-  }, []);
+  const [menuState, setMenuState] = useState<FloatingMenuState | null>(null);
 
   const fetchRequests = useCallback(async () => {
     setLoading(true);
     try {
-      await migrateLegacyLocalStockRequests();
-      const res = await fetch(`${API_BASE}/inventory/stock-manage-requests`, {
-        headers: { ...getAuthHeader() },
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (Array.isArray(data)) {
-        const mapped: StockManageRequestRecord[] = data.map((r: any) => {
-          const changes = r.requestedChanges || {};
-          const origSnap = r.originalSnapshot || {};
-          return {
-            id: r.id,
-            productId: r.productId,
-            merchantId: r.merchantId,
-            merchantCode: r.product?.merchant?.merchantCode || '',
-            merchantName: r.product?.merchant?.businessName || '',
-            productTitle: r.product?.title || 'Product',
-            productSku: r.product?.baseSku || '',
-            productImageUrl: r.product?.imageUrl || '',
-            currentTotalStock: Number(origSnap.totalStock ?? 0),
-            status: r.status || 'PENDING',
-            operationType: changes.operationType || 'ADJUST',
-            requestedQty:
-              changes.requestedQty !== undefined ? Number(changes.requestedQty) : undefined,
-            variantId: changes.variantId || undefined,
-            variantSku: changes.variantSku || undefined,
-            color: changes.color || undefined,
-            size: changes.size || undefined,
-            destination: changes.destination || undefined,
-            carrier: changes.carrier || undefined,
-            trackingRef: changes.trackingRef || undefined,
-            note: changes.note || undefined,
-            gatePassNo: changes.gatePassNo || undefined,
-            reason: changes.reason || r.reason || '',
-            rejectionReason: r.rejectionReason || undefined,
-            newVariants: Array.isArray(changes.newVariants) ? changes.newVariants : [],
-            adjustments: Array.isArray(changes.adjustments) ? changes.adjustments : [],
-            createdAt: r.createdAt || new Date().toISOString(),
-            reviewedAt: r.reviewedAt || undefined,
-          };
-        });
-        setRequests(mapped);
-      }
+      const mapped = await fetchAllStockManageRequests();
+      setRequests(mapped);
     } catch {
       // ignore network error
     } finally {
       setLoading(false);
     }
-  }, [migrateLegacyLocalStockRequests]);
+  }, []);
 
   useEffect(() => {
     fetchRequests();
@@ -227,6 +86,44 @@ export function StockManageApprovalsSection({
     };
   }, [fetchRequests]);
 
+  // Close floating portal menu on scroll, resize, or outside click
+  useEffect(() => {
+    if (!menuState) return;
+    const closeMenu = () => setMenuState(null);
+    window.addEventListener('scroll', closeMenu, true);
+    window.addEventListener('resize', closeMenu);
+    window.addEventListener('click', closeMenu);
+    return () => {
+      window.removeEventListener('scroll', closeMenu, true);
+      window.removeEventListener('resize', closeMenu);
+      window.removeEventListener('click', closeMenu);
+    };
+  }, [menuState]);
+
+  const handleToggleMenu = (
+    req: StockManageRequestRecord,
+    e: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    e.stopPropagation();
+    if (menuState?.request.id === req.id) {
+      setMenuState(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const menuWidth = 216;
+    const menuHeight = req.status === 'PENDING' ? 210 : 120;
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const spaceAbove = rect.top;
+    const openUpwards = spaceBelow < menuHeight && spaceAbove >= spaceBelow;
+    const rawTop = openUpwards ? rect.top - menuHeight - 6 : rect.bottom + 6;
+    const clampedTop = Math.max(10, Math.min(rawTop, window.innerHeight - menuHeight - 10));
+    const clampedLeft = Math.max(
+      10,
+      Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 10)
+    );
+    setMenuState({ request: req, top: clampedTop, left: clampedLeft });
+  };
+
   const handleReview = async (
     requestId: string,
     action: 'APPROVE' | 'REJECT',
@@ -235,23 +132,9 @@ export function StockManageApprovalsSection({
     setProcessingId(requestId);
     setErrorBanner(null);
     try {
-      const res = await fetch(
-        `${API_BASE}/inventory/stock-manage-requests/${encodeURIComponent(requestId)}/review`,
-        {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            ...getAuthHeader(),
-          },
-          body: JSON.stringify({
-            action,
-            ...(reason ? { rejectionReason: reason } : {}),
-          }),
-        }
-      );
-      if (res.ok) {
-        const respData = await res.json().catch(() => ({}));
-        const reviewedReq = respData?.request;
+      const result = await reviewStockManageRequestApi(requestId, action, reason);
+      if (result.ok) {
+        const reviewedReq = result.data?.request;
         const changes = reviewedReq?.requestedChanges || {};
         await fetchRequests();
         setRejectModalTarget(null);
@@ -261,14 +144,8 @@ export function StockManageApprovalsSection({
           next.delete(requestId);
           return next;
         });
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(
-            new CustomEvent('fulfillio-warehouse-sync', {
-              detail: { source: 'AdminStockManageApproval' },
-            })
-          );
-        }
-        const opType = changes.operationType || requests.find((r) => r.id === requestId)?.operationType;
+        const opType =
+          changes.operationType || requests.find((r) => r.id === requestId)?.operationType;
         if (action === 'APPROVE') {
           if (opType === 'RETURN') {
             const gp = changes.gatePassNo ? ` · Gate Pass: ${changes.gatePassNo}` : '';
@@ -290,14 +167,8 @@ export function StockManageApprovalsSection({
           );
         }
       } else {
-        const errData = await res.json().catch(() => ({}));
-        const errMsg = Array.isArray(errData?.message)
-          ? errData.message.join(', ')
-          : errData?.message || `Failed to process request (HTTP ${res.status})`;
-        setErrorBanner(errMsg);
+        setErrorBanner(result.error || 'Failed to process request.');
       }
-    } catch (err: any) {
-      setErrorBanner(err?.message || 'Network error while reviewing request.');
     } finally {
       setProcessingId(null);
     }
@@ -312,33 +183,15 @@ export function StockManageApprovalsSection({
       let approvedCount = 0;
       const failures: string[] = [];
       for (const id of ids) {
-        const res = await fetch(
-          `${API_BASE}/inventory/stock-manage-requests/${encodeURIComponent(id)}/review`,
-          {
-            method: 'PATCH',
-            headers: {
-              'Content-Type': 'application/json',
-              ...getAuthHeader(),
-            },
-            body: JSON.stringify({ action: 'APPROVE' }),
-          }
-        );
+        const res = await reviewStockManageRequestApi(id, 'APPROVE');
         if (res.ok) {
           approvedCount++;
         } else {
-          const errData = await res.json().catch(() => ({}));
-          failures.push(errData?.message || `Request ${id} failed`);
+          failures.push(res.error || `Request ${id} failed`);
         }
       }
       await fetchRequests();
       setSelectedIds(new Set());
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('fulfillio-warehouse-sync', {
-            detail: { source: 'AdminStockManageApproval' },
-          })
-        );
-      }
       if (failures.length > 0) {
         setErrorBanner(failures[0]);
       }
@@ -354,7 +207,10 @@ export function StockManageApprovalsSection({
     const map = new Map<string, string>();
     requests.forEach((r) => {
       if (r.merchantCode) {
-        map.set(r.merchantCode, r.merchantName ? `${r.merchantCode} — ${r.merchantName}` : r.merchantCode);
+        map.set(
+          r.merchantCode,
+          r.merchantName ? `${r.merchantCode} — ${r.merchantName}` : r.merchantCode
+        );
       }
     });
     return Array.from(map.entries());
@@ -369,6 +225,17 @@ export function StockManageApprovalsSection({
     }),
     [requests]
   );
+
+  const typeCounts = useMemo(() => {
+    const pending = requests.filter((r) => r.status === 'PENDING');
+    return {
+      restocks: pending.filter((r) => r.operationType === 'RESTOCK').length,
+      recalls: pending.filter((r) => r.operationType === 'RETURN').length,
+      variantUpdates: pending.filter(
+        (r) => r.operationType !== 'RESTOCK' && r.operationType !== 'RETURN'
+      ).length,
+    };
+  }, [requests]);
 
   const filteredRequests = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -399,525 +266,753 @@ export function StockManageApprovalsSection({
     });
   }, [requests, filter, merchantFilter, typeFilter, searchQuery, sortOrder]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredRequests.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(filteredRequests.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const paginatedRequests = filteredRequests.slice(
-    (safePage - 1) * PAGE_SIZE,
-    safePage * PAGE_SIZE
+    (safePage - 1) * pageSize,
+    safePage * pageSize
   );
 
   useEffect(() => {
     setPage(1);
     setSelectedIds(new Set());
-  }, [filter, merchantFilter, typeFilter, searchQuery, sortOrder]);
+  }, [filter, merchantFilter, typeFilter, searchQuery, sortOrder, pageSize]);
 
   const pendingOnPage = paginatedRequests.filter((r) => r.status === 'PENDING');
   const allPendingSelected =
     pendingOnPage.length > 0 && pendingOnPage.every((r) => selectedIds.has(r.id));
 
-  return (
-    <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white/90 dark:bg-navy-900/90 shadow-xl overflow-hidden">
-      {/* Header & Status Tabs */}
-      <div className="px-5 py-4 border-b border-slate-200 dark:border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-slate-50/70 dark:bg-navy-950/60">
-        <div className="flex items-center gap-3">
-          <div className="h-10 w-10 rounded-xl bg-orange-500/15 border border-orange-500/30 flex items-center justify-center text-orange-500 shrink-0">
-            <Layers className="h-5 w-5" />
+  const renderRequestSummary = (req: StockManageRequestRecord) => {
+    const opType = req.operationType || 'ADJUST';
+    const netDelta = computeRequestNetDelta(req);
+    const variantLabel = [req.color, req.size].filter(Boolean).join(' / ');
+
+    if (opType === 'RETURN') {
+      return (
+        <div className="space-y-0.5">
+          <div className="flex items-center gap-1.5">
+            <span className="font-mono font-extrabold text-orange-600 dark:text-orange-400">
+              -{req.requestedQty || 0} pcs
+            </span>
+            <span className="text-slate-500 dark:text-slate-400 truncate max-w-[160px]">
+              {variantLabel || 'Recall from warehouse'}
+            </span>
           </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="text-base font-extrabold text-navy-900 dark:text-white">
-                Merchant Stock &amp; Variant Approval Queue
-              </h3>
-              {statusCounts.PENDING > 0 && (
-                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-500 text-slate-950">
-                  {statusCounts.PENDING} Pending
-                </span>
-              )}
+          {req.destination && (
+            <div className="text-[11px] text-slate-400 truncate max-w-[210px]">
+              To: {req.destination}
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Inspect variant photos, color/size additions, and stock quantity adjustments before applying to live inventory.
+          )}
+        </div>
+      );
+    }
+
+    if (opType === 'RESTOCK') {
+      return (
+        <div className="space-y-0.5">
+          <div className="flex items-center gap-1.5">
+            <span className="font-mono font-extrabold text-emerald-600 dark:text-emerald-400">
+              +{req.requestedQty || 0} pcs
+            </span>
+            <span className="text-slate-500 dark:text-slate-400 truncate max-w-[160px]">
+              {variantLabel || 'Inbound restock'}
+            </span>
+          </div>
+          {req.trackingRef && (
+            <div className="text-[11px] font-mono text-slate-400 truncate max-w-[210px]">
+              Ref: {req.trackingRef}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const parts: string[] = [];
+    if (req.newVariants.length > 0) {
+      parts.push(`${req.newVariants.length} new variant${req.newVariants.length > 1 ? 's' : ''}`);
+    }
+    if (req.adjustments.length > 0) {
+      parts.push(`${req.adjustments.length} qty edit${req.adjustments.length > 1 ? 's' : ''}`);
+    }
+
+    return (
+      <div className="space-y-0.5">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span
+            className={`font-mono font-extrabold ${
+              netDelta > 0
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : netDelta < 0
+                ? 'text-orange-600 dark:text-orange-400'
+                : 'text-slate-500'
+            }`}
+          >
+            {netDelta > 0 ? `+${netDelta}` : netDelta} pcs
+          </span>
+          <span className="text-slate-600 dark:text-slate-300 font-medium">
+            {parts.length > 0 ? parts.join(' · ') : 'Stock update'}
+          </span>
+        </div>
+        {req.reason && (
+          <div className="text-[11px] text-slate-400 truncate max-w-[210px]">{req.reason}</div>
+        )}
+      </div>
+    );
+  };
+
+  const renderStatusBadge = (status: StockManageRequestRecord['status']) => {
+    const isPending = status === 'PENDING';
+    const isApproved = status === 'APPROVED';
+    return (
+      <span
+        className={`inline-flex items-center justify-center text-[11px] uppercase font-bold tracking-wider px-2.5 py-1 rounded-full border select-none ${
+          isPending
+            ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300 border-amber-500/30'
+            : isApproved
+            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+            : 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30'
+        }`}
+      >
+        {isPending ? 'Pending' : isApproved ? 'Approved' : 'Rejected'}
+      </span>
+    );
+  };
+
+  const renderTypeBadge = (req: StockManageRequestRecord) => {
+    const opType = req.operationType || 'ADJUST';
+    if (opType === 'RETURN') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-orange-500/10 border border-orange-500/20 text-orange-600 dark:text-orange-400 font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">
+          <RotateCcw className="h-3 w-3" />
+          <span>Recall</span>
+        </span>
+      );
+    }
+    if (opType === 'RESTOCK') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">
+          <ArrowUpRight className="h-3 w-3" />
+          <span>Restock</span>
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 dark:bg-navy-800 border border-slate-200 dark:border-white/10 text-navy-900 dark:text-slate-200 font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">
+        <Layers className="h-3 w-3 text-orange-500" />
+        <span>Stock &amp; Variant</span>
+      </span>
+    );
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Optional KPI Summary Strip for Dedicated Page */}
+      {showStats && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-navy-900 p-4 shadow-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] uppercase font-bold tracking-wider text-slate-400">
+                Pending Review
+              </span>
+              <span className="h-8 w-8 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-300 flex items-center justify-center">
+                <Clock className="h-4 w-4" />
+              </span>
+            </div>
+            <div className="text-2xl font-extrabold font-mono text-navy-900 dark:text-white mt-2">
+              {statusCounts.PENDING}
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              Awaiting warehouse approval
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-navy-900 p-4 shadow-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] uppercase font-bold tracking-wider text-slate-400">
+                Pending Restocks
+              </span>
+              <span className="h-8 w-8 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                <ArrowUpRight className="h-4 w-4" />
+              </span>
+            </div>
+            <div className="text-2xl font-extrabold font-mono text-navy-900 dark:text-white mt-2">
+              {typeCounts.restocks}
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              Inbound stock additions
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-navy-900 p-4 shadow-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] uppercase font-bold tracking-wider text-slate-400">
+                Pending Recalls
+              </span>
+              <span className="h-8 w-8 rounded-xl bg-orange-500/15 text-orange-600 dark:text-orange-400 flex items-center justify-center">
+                <RotateCcw className="h-4 w-4" />
+              </span>
+            </div>
+            <div className="text-2xl font-extrabold font-mono text-navy-900 dark:text-white mt-2">
+              {typeCounts.recalls}
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              Return / withdrawal requests
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-navy-900 p-4 shadow-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] uppercase font-bold tracking-wider text-slate-400">
+                Approved Total
+              </span>
+              <span className="h-8 w-8 rounded-xl bg-slate-100 dark:bg-navy-800 text-navy-900 dark:text-slate-200 flex items-center justify-center">
+                <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+              </span>
+            </div>
+            <div className="text-2xl font-extrabold font-mono text-navy-900 dark:text-white mt-2">
+              {statusCounts.APPROVED}
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              {typeCounts.variantUpdates} variant/qty edit(s) pending
             </p>
           </div>
         </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          {(['PENDING', 'APPROVED', 'REJECTED', 'ALL'] as const).map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => setFilter(tab)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 ${
-                filter === tab
-                  ? 'bg-orange-600 text-white'
-                  : 'bg-white dark:bg-navy-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-white/10 hover:border-orange-400'
-              }`}
-            >
-              <span>{tab === 'ALL' ? 'All' : tab.charAt(0) + tab.slice(1).toLowerCase()}</span>
-              <span className="text-[10px] font-mono opacity-80">({statusCounts[tab]})</span>
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={fetchRequests}
-            className="p-2 rounded-lg bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 text-slate-500 hover:text-orange-500 cursor-pointer"
-            title="Refresh requests"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
-      </div>
-
-      {/* Filter & Search Toolbar */}
-      <div className="px-5 py-3 border-b border-slate-200/80 dark:border-white/10 flex flex-col md:flex-row gap-2.5 bg-white dark:bg-navy-900/40">
-        <div className="relative flex-1">
-          <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-2.5" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by product, SKU, merchant code, or note..."
-            className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-xs text-navy-900 dark:text-white focus:outline-none focus:border-orange-500"
-          />
-        </div>
-
-        <select
-          value={merchantFilter}
-          onChange={(e) => setMerchantFilter(e.target.value)}
-          className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-900 dark:text-white focus:outline-none focus:border-orange-500"
-        >
-          <option value="ALL">All Merchants ({merchantOptions.length})</option>
-          {merchantOptions.map(([code, label]) => (
-            <option key={code} value={code}>
-              {label}
-            </option>
-          ))}
-        </select>
-
-        <select
-          value={typeFilter}
-          onChange={(e) => setTypeFilter(e.target.value as any)}
-          className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-900 dark:text-white focus:outline-none focus:border-orange-500"
-        >
-          <option value="ALL">All Request Types</option>
-          <option value="RETURN">Recall / Return (-)</option>
-          <option value="RESTOCK">Inbound Restock (+)</option>
-          <option value="NEW_VARIANTS">Has New Variants</option>
-          <option value="ADJUSTMENTS">Qty Adjustments</option>
-        </select>
-
-        <select
-          value={sortOrder}
-          onChange={(e) => setSortOrder(e.target.value as any)}
-          className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-900 dark:text-white focus:outline-none focus:border-orange-500"
-        >
-          <option value="NEWEST">Newest First</option>
-          <option value="OLDEST">Oldest First</option>
-        </select>
-      </div>
-
-      {/* Error Alert Banner */}
-      {errorBanner && (
-        <div className="px-5 py-3 bg-rose-500/10 border-b border-rose-500/20 flex items-center justify-between gap-3 text-xs text-rose-700 dark:text-rose-300 font-semibold">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 shrink-0" />
-            <span>{errorBanner}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setErrorBanner(null)}
-            className="p-1 rounded hover:bg-rose-500/15 cursor-pointer"
-            aria-label="Dismiss error"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
       )}
 
-      {/* Bulk Action Bar */}
-      {selectedIds.size > 0 && (
-        <div className="px-5 py-2.5 bg-orange-500/10 border-b border-orange-500/20 flex items-center justify-between gap-3">
-          <span className="text-xs font-bold text-orange-700 dark:text-orange-300">
-            {selectedIds.size} pending request(s) selected
-          </span>
-          <div className="flex items-center gap-2">
+      {/* Main Card Container */}
+      <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-navy-900 shadow-xs overflow-hidden">
+        {/* Header & Status Tabs */}
+        <div className="px-5 py-4 border-b border-slate-200/80 dark:border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-slate-50/60 dark:bg-navy-950/60">
+          <div className="flex items-center gap-3">
+            <div className="h-10 w-10 rounded-xl bg-orange-500/10 border border-orange-500/20 flex items-center justify-center text-orange-600 dark:text-orange-400 shrink-0">
+              <Layers className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-base font-extrabold text-navy-900 dark:text-white">
+                  Stock Manage Requests
+                </h3>
+                {statusCounts.PENDING > 0 && (
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30">
+                    {statusCounts.PENDING} Pending
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Click any request to open the full inspection page with variant breakdown and photos.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {(['PENDING', 'APPROVED', 'REJECTED', 'ALL'] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setFilter(tab)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 ${
+                  filter === tab
+                    ? 'bg-orange-600 text-white shadow-xs'
+                    : 'bg-white dark:bg-navy-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-white/10 hover:border-orange-400'
+                }`}
+              >
+                <span>{tab === 'ALL' ? 'All' : tab.charAt(0) + tab.slice(1).toLowerCase()}</span>
+                <span className="text-[10px] font-mono opacity-80">({statusCounts[tab]})</span>
+              </button>
+            ))}
             <button
               type="button"
-              disabled={processingId === '__bulk__'}
-              onClick={handleBulkApprove}
-              className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              onClick={fetchRequests}
+              className="p-2 rounded-xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 text-slate-500 hover:text-orange-600 cursor-pointer transition-colors"
+              title="Refresh requests"
             >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              <span>{processingId === '__bulk__' ? 'Approving...' : 'Approve Selected'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSelectedIds(new Set())}
-              className="px-3 py-1.5 rounded-lg bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
-            >
-              Clear
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             </button>
           </div>
         </div>
-      )}
 
-      {/* Data Table */}
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs">
-          <thead className="bg-slate-50 dark:bg-navy-950/70 text-slate-500 dark:text-slate-400 uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-white/10">
-            <tr>
-              <th className="py-3 px-2.5 lg:px-3 w-9">
-                <input
-                  type="checkbox"
-                  checked={allPendingSelected}
-                  disabled={pendingOnPage.length === 0}
-                  onChange={(e) => {
-                    if (e.target.checked) {
-                      setSelectedIds(new Set(pendingOnPage.map((r) => r.id)));
-                    } else {
-                      setSelectedIds(new Set());
-                    }
-                  }}
-                  aria-label="Select all pending requests on page"
-                  className="rounded border-slate-300 dark:border-white/20 cursor-pointer"
-                />
-              </th>
-              <th className="py-3 px-2.5 lg:px-3">Type</th>
-              <th className="py-3 px-2.5 lg:px-3">Merchant</th>
-              <th className="py-3 px-2.5 lg:px-3">Product &amp; SKU</th>
-              <th className="py-3 px-2.5 lg:px-3">Variant / Photo</th>
-              <th className="py-3 px-2.5 lg:px-3">Qty Adjustments</th>
-              <th className="py-3 px-2.5 lg:px-3">Reason / Destination</th>
-              <th className="py-3 px-2.5 lg:px-3 text-center">Status</th>
-              <th className="py-3 px-2.5 lg:px-3 text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-white/5">
-            {paginatedRequests.length === 0 ? (
+        {/* Filter & Search Toolbar */}
+        <div className="px-5 py-3 border-b border-slate-200/80 dark:border-white/10 flex flex-col md:flex-row gap-2.5 bg-white dark:bg-navy-900/40">
+          <div className="relative flex-1">
+            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-2.5" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search by product, SKU, merchant code, or note..."
+              className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-xs text-navy-900 dark:text-white focus:outline-none focus:border-orange-500"
+            />
+          </div>
+
+          <select
+            value={merchantFilter}
+            onChange={(e) => setMerchantFilter(e.target.value)}
+            className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-900 dark:text-white focus:outline-none focus:border-orange-500"
+          >
+            <option value="ALL">All Merchants ({merchantOptions.length})</option>
+            {merchantOptions.map(([code, label]) => (
+              <option key={code} value={code}>
+                {label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value as any)}
+            className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-900 dark:text-white focus:outline-none focus:border-orange-500"
+          >
+            <option value="ALL">All Request Types</option>
+            <option value="RETURN">Recall / Return (-)</option>
+            <option value="RESTOCK">Inbound Restock (+)</option>
+            <option value="NEW_VARIANTS">Has New Variants</option>
+            <option value="ADJUSTMENTS">Qty Adjustments</option>
+          </select>
+
+          <select
+            value={sortOrder}
+            onChange={(e) => setSortOrder(e.target.value as any)}
+            className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-900 dark:text-white focus:outline-none focus:border-orange-500"
+          >
+            <option value="NEWEST">Newest First</option>
+            <option value="OLDEST">Oldest First</option>
+          </select>
+        </div>
+
+        {/* Error Alert Banner */}
+        {errorBanner && (
+          <div className="px-5 py-3 bg-rose-500/10 border-b border-rose-500/20 flex items-center justify-between gap-3 text-xs text-rose-700 dark:text-rose-300 font-semibold">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>{errorBanner}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setErrorBanner(null)}
+              className="p-1 rounded hover:bg-rose-500/15 cursor-pointer"
+              aria-label="Dismiss error"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Bulk Action Bar */}
+        {selectedIds.size > 0 && (
+          <div className="px-5 py-2.5 bg-orange-500/10 border-b border-orange-500/20 flex items-center justify-between gap-3">
+            <span className="text-xs font-bold text-orange-700 dark:text-orange-300">
+              {selectedIds.size} pending request(s) selected
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={processingId === '__bulk__'}
+                onClick={handleBulkApprove}
+                className="px-3.5 py-1.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>{processingId === '__bulk__' ? 'Approving...' : 'Approve Selected'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set())}
+                className="px-3 py-1.5 rounded-xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Desktop Clean Table (7 Focused Columns — No Horizontal Cramping) */}
+        <div className="hidden md:block overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50/80 dark:bg-navy-950/70 text-slate-500 dark:text-slate-400 uppercase tracking-wider font-semibold border-b border-slate-200/80 dark:border-white/10">
               <tr>
-                <td colSpan={9} className="py-12 px-4 text-center text-slate-500 dark:text-slate-400">
-                  No {filter === 'ALL' ? '' : filter.toLowerCase()} stock, recall, or variant requests found.
-                </td>
+                <th className="py-3 px-4 w-10">
+                  <input
+                    type="checkbox"
+                    checked={allPendingSelected}
+                    disabled={pendingOnPage.length === 0}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        setSelectedIds(new Set(pendingOnPage.map((r) => r.id)));
+                      } else {
+                        setSelectedIds(new Set());
+                      }
+                    }}
+                    aria-label="Select all pending requests on page"
+                    className="rounded border-slate-300 dark:border-white/20 cursor-pointer"
+                  />
+                </th>
+                <th className="py-3 px-4">Product &amp; SKU</th>
+                <th className="py-3 px-4">Merchant</th>
+                <th className="py-3 px-4">Type</th>
+                <th className="py-3 px-4">Request Summary</th>
+                <th className="py-3 px-4 text-center">Status</th>
+                <th className="py-3 px-4 text-center w-16">Actions</th>
               </tr>
-            ) : (
-              paginatedRequests.map((req) => {
-                const isPending = req.status === 'PENDING';
-                const isProcessing = processingId === req.id;
-                const opType = req.operationType || 'ADJUST';
-                const isRecall = opType === 'RETURN';
-                const isRestock = opType === 'RESTOCK';
-                const variantLabel = [req.color, req.size].filter(Boolean).join(' / ');
-
-                return (
-                  <tr
-                    key={req.id}
-                    className="hover:bg-slate-50/70 dark:hover:bg-navy-800/40 transition-colors"
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-white/5">
+              {paginatedRequests.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={7}
+                    className="py-14 px-4 text-center text-slate-500 dark:text-slate-400"
                   >
-                    <td className="py-3.5 px-4 align-top">
-                      <input
-                        type="checkbox"
-                        disabled={!isPending}
-                        checked={selectedIds.has(req.id)}
-                        onChange={(e) => {
-                          setSelectedIds((prev) => {
-                            const next = new Set(prev);
-                            if (e.target.checked) next.add(req.id);
-                            else next.delete(req.id);
-                            return next;
-                          });
-                        }}
-                        aria-label={`Select request ${req.id}`}
-                        className="rounded border-slate-300 dark:border-white/20 cursor-pointer disabled:opacity-30"
-                      />
-                    </td>
+                    No {filter === 'ALL' ? '' : filter.toLowerCase()} stock, recall, or variant
+                    requests found.
+                  </td>
+                </tr>
+              ) : (
+                paginatedRequests.map((req) => {
+                  const isPending = req.status === 'PENDING';
+                  const detailHref = `/admin/stock-requests/${encodeURIComponent(req.id)}`;
 
-                    {/* Type */}
-                    <td className="py-3.5 px-4 align-top">
-                      {isRecall ? (
-                        <div className="space-y-1">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-orange-500/10 border border-orange-500/20 text-orange-600 dark:text-orange-400 font-bold text-[11px] whitespace-nowrap">
-                            <RotateCcw className="h-3 w-3" />
-                            <span>RECALL / RETURN</span>
-                          </span>
-                          {req.requestedQty ? (
-                            <div className="font-mono font-extrabold text-orange-600 dark:text-orange-400">
-                              -{req.requestedQty} pcs
-                            </div>
-                          ) : null}
-                        </div>
-                      ) : isRestock ? (
-                        <div className="space-y-1">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 font-bold text-[11px] whitespace-nowrap">
-                            <ArrowUpRight className="h-3 w-3" />
-                            <span>RESTOCK</span>
-                          </span>
-                          {req.requestedQty ? (
-                            <div className="font-mono font-extrabold text-emerald-600 dark:text-emerald-400">
-                              +{req.requestedQty} pcs
-                            </div>
-                          ) : null}
-                        </div>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-600 dark:text-indigo-400 font-bold text-[11px] whitespace-nowrap">
-                          <Layers className="h-3 w-3" />
-                          <span>STOCK &amp; VARIANT</span>
-                        </span>
-                      )}
-                    </td>
+                  return (
+                    <tr
+                      key={req.id}
+                      onClick={() => router.push(detailHref)}
+                      className="hover:bg-slate-50/80 dark:hover:bg-navy-800/40 transition-colors cursor-pointer group"
+                    >
+                      <td
+                        className="py-3.5 px-4 align-middle"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          type="checkbox"
+                          disabled={!isPending}
+                          checked={selectedIds.has(req.id)}
+                          onChange={(e) => {
+                            setSelectedIds((prev) => {
+                              const next = new Set(prev);
+                              if (e.target.checked) next.add(req.id);
+                              else next.delete(req.id);
+                              return next;
+                            });
+                          }}
+                          aria-label={`Select request ${req.id}`}
+                          className="rounded border-slate-300 dark:border-white/20 cursor-pointer disabled:opacity-30"
+                        />
+                      </td>
 
-                    {/* Merchant */}
-                    <td className="py-3.5 px-4 align-top">
-                      <div className="font-mono font-bold text-orange-600 dark:text-orange-400">
-                        {req.merchantCode || '—'}
-                      </div>
-                      <div className="font-semibold text-navy-900 dark:text-white truncate max-w-[140px]">
-                        {req.merchantName || 'Merchant'}
-                      </div>
-                      <div className="text-[10px] text-slate-400 mt-0.5">
-                        {new Date(req.createdAt).toLocaleString()}
-                      </div>
-                    </td>
-
-                    {/* Product & SKU */}
-                    <td className="py-3.5 px-4 align-top">
-                      <div className="flex items-start gap-2.5">
-                        {req.productImageUrl ? (
-                          /* eslint-disable-next-line @next/next/no-img-element */
-                          <img
-                            src={req.productImageUrl}
-                            alt={req.productTitle}
-                            className="h-10 w-10 rounded-lg object-cover border border-slate-200 dark:border-white/10 shrink-0"
-                          />
-                        ) : (
-                          <div className="h-10 w-10 rounded-lg bg-slate-100 dark:bg-navy-800 shrink-0" />
-                        )}
-                        <div className="min-w-0">
-                          <div className="font-bold text-navy-900 dark:text-white truncate max-w-[180px]">
-                            {req.productTitle}
-                          </div>
-                          <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                            {req.variantSku || req.productSku}
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-
-                    {/* Variant / Photo */}
-                    <td className="py-3.5 px-4 align-top">
-                      {isRecall || isRestock ? (
-                        <div className="space-y-0.5">
-                          <div className="font-semibold text-navy-900 dark:text-white">
-                            {variantLabel || 'Product / Default Variant'}
-                          </div>
-                          {req.variantSku && (
-                            <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                              {req.variantSku}
+                      {/* Product & SKU */}
+                      <td className="py-3.5 px-4 align-middle">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {req.productImageUrl ? (
+                            /* eslint-disable-next-line @next/next/no-img-element */
+                            <img
+                              src={req.productImageUrl}
+                              alt={req.productTitle}
+                              className="h-10 w-10 rounded-xl object-cover border border-slate-200 dark:border-white/10 shrink-0"
+                            />
+                          ) : (
+                            <div className="h-10 w-10 rounded-xl bg-slate-100 dark:bg-navy-800 flex items-center justify-center text-slate-400 shrink-0">
+                              <Package className="h-4 w-4" />
                             </div>
                           )}
-                        </div>
-                      ) : req.newVariants.length === 0 ? (
-                        <span className="text-slate-400 italic">None</span>
-                      ) : (
-                        <div className="space-y-1.5">
-                          {req.newVariants.map((nv, i) => (
-                            <div key={i} className="flex items-center gap-2">
-                              {nv.imageUrl && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setPreviewImage({
-                                      title: `${req.productTitle} — ${[nv.color, nv.size]
-                                        .filter(Boolean)
-                                        .join(' / ')}`,
-                                      url: nv.imageUrl!,
-                                    })
-                                  }
-                                  className="shrink-0 cursor-pointer hover:opacity-80"
-                                  title="Click to zoom variant photo"
-                                >
-                                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img
-                                    src={nv.imageUrl}
-                                    alt={nv.color || 'Variant'}
-                                    className="h-8 w-8 rounded-md object-cover border border-emerald-400/50"
-                                  />
-                                </button>
-                              )}
-                              <div className="min-w-0">
-                                <div className="font-semibold text-navy-900 dark:text-white truncate">
-                                  {[nv.color, nv.size].filter(Boolean).join(' / ') || 'Standard'}
-                                </div>
-                                <div className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                                  +{nv.stock} pcs
-                                </div>
-                              </div>
+                          <div className="min-w-0">
+                            <Link
+                              href={detailHref}
+                              onClick={(e) => e.stopPropagation()}
+                              className="font-bold text-navy-900 dark:text-white group-hover:text-orange-600 dark:group-hover:text-orange-400 transition-colors truncate block max-w-[220px]"
+                            >
+                              {req.productTitle}
+                            </Link>
+                            <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[220px]">
+                              {req.variantSku || req.productSku || '—'}
                             </div>
-                          ))}
+                          </div>
                         </div>
-                      )}
-                    </td>
+                      </td>
 
-                    {/* Qty Adjustments */}
-                    <td className="py-3.5 px-4 align-top">
-                      {req.adjustments.length === 0 ? (
-                        <span className="text-slate-400 italic">None</span>
-                      ) : (
-                        <div className="space-y-1">
-                          {req.adjustments.map((adj, i) => (
-                            <div key={i} className="font-mono whitespace-nowrap">
-                              <span className="font-sans font-semibold text-slate-600 dark:text-slate-300 mr-1.5">
-                                {[adj.color, adj.size].filter(Boolean).join('/') ||
-                                  adj.variantSku ||
-                                  'Base'}:
-                              </span>
-                              <span className="text-slate-400">{adj.previousQuantity ?? '—'}</span>
-                              <span className="mx-1 text-slate-400">→</span>
-                              <span
-                                className={`font-bold ${
-                                  isRestock
-                                    ? 'text-emerald-600 dark:text-emerald-400'
-                                    : 'text-orange-600 dark:text-orange-400'
-                                }`}
-                              >
-                                {adj.newQuantity}
-                              </span>
-                            </div>
-                          ))}
+                      {/* Merchant */}
+                      <td className="py-3.5 px-4 align-middle">
+                        <div className="font-mono font-bold text-orange-600 dark:text-orange-400">
+                          {req.merchantCode || '—'}
                         </div>
-                      )}
-                    </td>
-
-                    {/* Reason / Destination / Tracking */}
-                    <td className="py-3.5 px-4 align-top max-w-[220px] space-y-1">
-                      <p className="text-slate-700 dark:text-slate-200 font-medium break-words">
-                        {req.reason || '—'}
-                      </p>
-                      {req.destination && (
-                        <div className="flex items-start gap-1 text-[11px] text-slate-500 dark:text-slate-400">
-                          <MapPin className="h-3 w-3 text-orange-500 shrink-0 mt-0.5" />
-                          <span className="break-words">{req.destination}</span>
+                        <div className="font-semibold text-navy-900 dark:text-white truncate max-w-[150px]">
+                          {req.merchantName || 'Merchant'}
                         </div>
-                      )}
-                      {(req.carrier || req.trackingRef) && (
-                        <div className="flex items-center gap-1 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                          <Truck className="h-3 w-3 text-emerald-500 shrink-0" />
-                          <span>{[req.carrier, req.trackingRef].filter(Boolean).join(' · ')}</span>
+                        <div className="text-[10px] text-slate-400 mt-0.5">
+                          {new Date(req.createdAt).toLocaleDateString('en-GB', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                          })}
                         </div>
-                      )}
-                      {req.status === 'APPROVED' && req.gatePassNo && (
-                        <span className="inline-block px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20 font-mono text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-                          Gate Pass: {req.gatePassNo}
-                        </span>
-                      )}
-                      {req.status === 'REJECTED' && req.rejectionReason && (
-                        <p className="mt-1 text-rose-600 dark:text-rose-400 font-semibold">
-                          Rejected: {req.rejectionReason}
-                        </p>
-                      )}
-                    </td>
+                      </td>
 
-                    {/* Status */}
-                    <td className="py-3.5 px-4 text-center align-top">
-                      {isPending ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 font-bold">
-                          <Clock className="h-3.5 w-3.5" />
-                          <span>Pending</span>
-                        </span>
-                      ) : req.status === 'APPROVED' ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 font-bold">
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          <span>Approved</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 font-bold">
-                          <AlertTriangle className="h-3.5 w-3.5" />
-                          <span>Rejected</span>
-                        </span>
-                      )}
-                    </td>
+                      {/* Type */}
+                      <td className="py-3.5 px-4 align-middle">{renderTypeBadge(req)}</td>
 
-                    {/* Actions */}
-                    <td className="py-3.5 px-4 text-right align-top">
-                      {isPending ? (
-                        <div className="inline-flex items-center gap-1.5 justify-end">
+                      {/* Request Summary */}
+                      <td className="py-3.5 px-4 align-middle">{renderRequestSummary(req)}</td>
+
+                      {/* Status (Pure Informative Non-Clickable Pill) */}
+                      <td className="py-3.5 px-4 text-center align-middle">
+                        {renderStatusBadge(req.status)}
+                      </td>
+
+                      {/* Actions (Single 3-Dots Trigger Only) */}
+                      <td
+                        className="py-3.5 px-4 text-center align-middle"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex items-center justify-center">
                           <button
                             type="button"
-                            disabled={isProcessing}
-                            onClick={() => handleReview(req.id, 'APPROVE')}
-                            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                            onClick={(e) => handleToggleMenu(req, e)}
+                            className="p-2 rounded-xl text-slate-500 hover:text-navy-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-navy-800 transition-colors cursor-pointer"
+                            aria-label="Actions menu"
                           >
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            <span>{isProcessing ? '...' : 'Approve'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isProcessing}
-                            onClick={() => {
-                              setRejectModalTarget(req);
-                              setRejectReason('');
-                            }}
-                            className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-700 dark:text-rose-300 font-bold inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <XCircle className="h-3.5 w-3.5" />
-                            <span>Reject</span>
+                            <MoreVertical className="h-4 w-4" />
                           </button>
                         </div>
-                      ) : (
-                        <span className="text-[11px] text-slate-400">
-                          {req.reviewedAt ? new Date(req.reviewedAt).toLocaleDateString() : 'Reviewed'}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
 
-      {/* Pagination */}
-      {totalPages > 1 && (
-        <div className="px-5 py-3 border-t border-slate-200 dark:border-white/10 flex items-center justify-between text-xs text-slate-500">
-          <span>
-            Showing {(safePage - 1) * PAGE_SIZE + 1}–
-            {Math.min(safePage * PAGE_SIZE, filteredRequests.length)} of {filteredRequests.length}
-          </span>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={safePage <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="p-1.5 rounded-lg border border-slate-200 dark:border-white/10 disabled:opacity-40 cursor-pointer"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-            </button>
-            <span className="font-mono font-bold px-2">
-              {safePage} / {totalPages}
-            </span>
-            <button
-              type="button"
-              disabled={safePage >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="p-1.5 rounded-lg border border-slate-200 dark:border-white/10 disabled:opacity-40 cursor-pointer"
-            >
-              <ChevronRight className="h-3.5 w-3.5" />
-            </button>
+        {/* Mobile Cards (< md) */}
+        <div className="md:hidden divide-y divide-slate-100 dark:divide-white/5">
+          {paginatedRequests.length === 0 ? (
+            <div className="py-12 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
+              No {filter === 'ALL' ? '' : filter.toLowerCase()} stock, recall, or variant requests
+              found.
+            </div>
+          ) : (
+            paginatedRequests.map((req) => {
+              const isPending = req.status === 'PENDING';
+              const detailHref = `/admin/stock-requests/${encodeURIComponent(req.id)}`;
+              return (
+                <div key={req.id} className="p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {req.productImageUrl ? (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={req.productImageUrl}
+                          alt={req.productTitle}
+                          className="h-10 w-10 rounded-xl object-cover border border-slate-200 dark:border-white/10 shrink-0"
+                        />
+                      ) : (
+                        <div className="h-10 w-10 rounded-xl bg-slate-100 dark:bg-navy-800 flex items-center justify-center text-slate-400 shrink-0">
+                          <Package className="h-4 w-4" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <Link
+                          href={detailHref}
+                          className="text-xs font-bold text-navy-900 dark:text-white hover:text-orange-600 truncate block"
+                        >
+                          {req.productTitle}
+                        </Link>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                          {req.merchantCode} · {req.variantSku || req.productSku}
+                        </div>
+                      </div>
+                    </div>
+                    {renderStatusBadge(req.status)}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    {renderTypeBadge(req)}
+                    <div className="text-[11px] text-slate-400">
+                      {new Date(req.createdAt).toLocaleDateString('en-GB', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-navy-950/60 text-xs">
+                    {renderRequestSummary(req)}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Link
+                      href={detailHref}
+                      className="flex-1 py-2 px-3 rounded-xl bg-slate-100 dark:bg-navy-800 text-navy-900 dark:text-white text-xs font-bold text-center"
+                    >
+                      View Details
+                    </Link>
+                    {isPending && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={processingId === req.id}
+                          onClick={() => handleReview(req.id, 'APPROVE')}
+                          className="py-2 px-3 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={processingId === req.id}
+                          onClick={() => {
+                            setRejectModalTarget(req);
+                            setRejectReason('');
+                          }}
+                          className="py-2 px-3 rounded-xl bg-rose-500/15 text-rose-600 dark:text-rose-400 text-xs font-bold cursor-pointer"
+                        >
+                          Reject
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Complete Pagination Footer */}
+        <div className="px-5 py-3.5 border-t border-slate-200/80 dark:border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+          <div>
+            Showing{' '}
+            <strong className="text-navy-900 dark:text-white font-mono">
+              {filteredRequests.length === 0 ? 0 : (safePage - 1) * pageSize + 1}
+            </strong>{' '}
+            to{' '}
+            <strong className="text-navy-900 dark:text-white font-mono">
+              {Math.min(safePage * pageSize, filteredRequests.length)}
+            </strong>{' '}
+            of{' '}
+            <strong className="text-navy-900 dark:text-white font-mono">
+              {filteredRequests.length}
+            </strong>{' '}
+            requests
+          </div>
+
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-1.5">
+              <span>Rows per page:</span>
+              <select
+                value={pageSize}
+                onChange={(e) => setPageSize(Number(e.target.value))}
+                className="rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-navy-950 px-2 py-1 text-xs font-semibold text-navy-900 dark:text-white focus:outline-none focus:border-orange-500"
+              >
+                <option value={10}>10</option>
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="p-1.5 rounded-lg border border-slate-200 dark:border-white/10 disabled:opacity-40 hover:border-orange-400 cursor-pointer"
+                aria-label="Previous page"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <span className="px-2.5 py-1 rounded-lg bg-orange-600 text-white font-mono font-bold text-[11px]">
+                {safePage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="p-1.5 rounded-lg border border-slate-200 dark:border-white/10 disabled:opacity-40 hover:border-orange-400 cursor-pointer"
+                aria-label="Next page"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         </div>
-      )}
+      </div>
+
+      {/* Portaled Floating Action Menu (Clamped to Viewport) */}
+      {menuState &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: 'fixed',
+              top: menuState.top,
+              left: menuState.left,
+              width: 216,
+              maxHeight: 'calc(100vh - 20px)',
+            }}
+            className="z-[9999] overflow-y-auto rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-navy-900 shadow-2xl p-1.5 text-xs"
+          >
+            <Link
+              href={`/admin/stock-requests/${encodeURIComponent(menuState.request.id)}`}
+              onClick={() => setMenuState(null)}
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl font-semibold text-navy-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-navy-800 transition-colors"
+            >
+              <Eye className="h-3.5 w-3.5 text-orange-500" />
+              <span>View Full Details</span>
+            </Link>
+
+            <Link
+              href={`/admin/products/${encodeURIComponent(menuState.request.productId)}`}
+              onClick={() => setMenuState(null)}
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800 transition-colors"
+            >
+              <ExternalLink className="h-3.5 w-3.5 text-slate-400" />
+              <span>View Product Page</span>
+            </Link>
+
+            {menuState.request.status === 'PENDING' && (
+              <>
+                <div className="my-1 border-t border-slate-100 dark:border-white/10" />
+                <button
+                  type="button"
+                  disabled={processingId === menuState.request.id}
+                  onClick={() => {
+                    const targetId = menuState.request.id;
+                    setMenuState(null);
+                    handleReview(targetId, 'APPROVE');
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl font-bold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>Approve &amp; Apply</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={processingId === menuState.request.id}
+                  onClick={() => {
+                    const target = menuState.request;
+                    setMenuState(null);
+                    setRejectModalTarget(target);
+                    setRejectReason('');
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <XCircle className="h-3.5 w-3.5" />
+                  <span>Reject Request</span>
+                </button>
+              </>
+            )}
+          </div>,
+          document.body
+        )}
 
       {/* Reject Reason Modal */}
       {rejectModalTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-navy-950/70 backdrop-blur-xs">
           <div className="w-full max-w-md rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
-              <h4 className="text-sm font-bold text-navy-900 dark:text-white">
+              <h4 className="text-sm font-bold text-navy-900 dark:text-white truncate pr-2">
                 Reject Stock Request ({rejectModalTarget.productTitle})
               </h4>
               <button
                 type="button"
                 onClick={() => setRejectModalTarget(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white"
+                className="p-1 rounded-lg text-slate-400 hover:text-navy-900 dark:hover:text-white cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -933,7 +1028,7 @@ export function StockManageApprovalsSection({
               <button
                 type="button"
                 onClick={() => setRejectModalTarget(null)}
-                className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-navy-800 text-xs font-semibold text-slate-600 dark:text-slate-300"
+                className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-navy-800 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
               >
                 Cancel
               </button>
@@ -941,43 +1036,11 @@ export function StockManageApprovalsSection({
                 type="button"
                 disabled={processingId === rejectModalTarget.id}
                 onClick={() => handleReview(rejectModalTarget.id, 'REJECT', rejectReason)}
-                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
               >
                 Confirm Rejection
               </button>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Image Zoom Preview Modal */}
-      {previewImage && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-navy-950/80 backdrop-blur-xs"
-          onClick={() => setPreviewImage(null)}
-        >
-          <div
-            className="max-w-lg w-full rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 p-4 space-y-3 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-navy-900 dark:text-white truncate">
-                {previewImage.title}
-              </span>
-              <button
-                type="button"
-                onClick={() => setPreviewImage(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={previewImage.url}
-              alt={previewImage.title}
-              className="w-full max-h-[65vh] object-contain rounded-xl bg-slate-50 dark:bg-navy-950"
-            />
           </div>
         </div>
       )}

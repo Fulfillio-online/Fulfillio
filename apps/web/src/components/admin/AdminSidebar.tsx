@@ -23,6 +23,7 @@ import {
   ListOrdered,
   ShieldCheck,
   UserCog,
+  ClipboardCheck,
 } from 'lucide-react';
 
 interface AdminSidebarProps {
@@ -160,7 +161,7 @@ export function AdminSidebar({ isOpen, onClose }: AdminSidebarProps) {
                 href="/admin/staff"
                 onClick={onClose}
                 className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                  isCurrent('/admin/staff')
+                  isCurrent('/admin/staff', true)
                     ? 'bg-orange-600 text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-300 hover:text-navy-800 dark:hover:text-slate-100 hover:bg-slate-100/60 dark:hover:bg-navy-800/60'
                 }`}
@@ -171,6 +172,25 @@ export function AdminSidebar({ isOpen, onClose }: AdminSidebarProps) {
                 </span>
                 <span className="text-[11px] tabular-nums px-1.5 py-0.5 rounded bg-black/20">
                   Team
+                </span>
+              </Link>
+
+              {/* Product Staff Audit: Pick / Pack / Courier Handover Tracker */}
+              <Link
+                href="/admin/staff-audit"
+                onClick={onClose}
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                  isCurrent('/admin/staff-audit')
+                    ? 'bg-orange-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-navy-800 dark:hover:text-slate-100 hover:bg-slate-100/60 dark:hover:bg-navy-800/60'
+                }`}
+              >
+                <span className="flex items-center gap-3">
+                  <ClipboardCheck className="h-4 w-4" />
+                  <span>Product Staff Audit</span>
+                </span>
+                <span className="text-[11px] tabular-nums px-1.5 py-0.5 rounded bg-black/20">
+                  Audit
                 </span>
               </Link>
 

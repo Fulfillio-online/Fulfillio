@@ -259,6 +259,11 @@ export class OrderService {
         extraData.packedByStaffName = resolvedActor.staffName;
         extraData.packedAt = now;
         activityAction = 'PACKED_AND_PRINTED';
+      } else if (status === OrderStatus.PACKED && (order as any).pickedByStaffName) {
+        extraData.packedByStaffId = resolvedActor.staffId;
+        extraData.packedByStaffName = resolvedActor.staffName;
+        extraData.packedAt = now;
+        activityAction = 'PACKED_AND_PRINTED';
       } else if (
         status === OrderStatus.PICKING ||
         (status === OrderStatus.PACKED &&
@@ -276,6 +281,11 @@ export class OrderService {
       ) {
         activityAction = 'RESUMED_PICK';
       } else if (status === OrderStatus.DISPATCHED) {
+        extraData.dispatchedByStaffId = resolvedActor.staffId;
+        extraData.dispatchedByStaffName = resolvedActor.staffName;
+        extraData.dispatchedAt = now;
+        activityAction = 'HANDED_OVER';
+      } else if (status === OrderStatus.DELIVERED && !(order as any).dispatchedByStaffName) {
         extraData.dispatchedByStaffId = resolvedActor.staffId;
         extraData.dispatchedByStaffName = resolvedActor.staffName;
         extraData.dispatchedAt = now;

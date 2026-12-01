@@ -334,8 +334,31 @@ export function useMerchantDirectory() {
           if (!backendProds || !Array.isArray(backendProds) || backendProds.length === 0) return;
           backendProductsRef.current = backendProds.map((p: any) => {
             const variants = p.variants || [];
+            const rawProdStatus = String(p.status || p.lifecycleStatus || '').trim().toUpperCase();
+            const isProdStocked = [
+              'IN_STOCK',
+              'STOCKED',
+              'STOCK_STORED',
+              'APPROVED',
+              'PUBLISHED',
+              'ACTIVE',
+            ].includes(rawProdStatus);
+            const computeVariantStock = (v: any) => {
+              const invItems = Array.isArray(v?.inventoryItems) ? v.inventoryItems : [];
+              const phys = invItems.reduce(
+                (s: number, ii: any) => s + (Number(ii?.quantityAvailable) || 0),
+                0
+              );
+              const resv = invItems.reduce(
+                (s: number, ii: any) => s + (Number(ii?.quantityReserved) || 0),
+                0
+              );
+              const decl = Number(v?.attributes?.declaredStock ?? v?.attributes?.stock ?? 0);
+              const usePhysical = invItems.length > 0 && (isProdStocked || phys > 0 || resv > 0);
+              return usePhysical ? phys : decl;
+            };
             const totalStock = variants.reduce(
-              (sum: number, v: any) => sum + (v.inventoryItems?.[0]?.quantityAvailable ?? 0),
+              (sum: number, v: any) => sum + computeVariantStock(v),
               0
             );
             const mCode = p.merchant?.merchantCode || p.merchantCode || 'MC-101';

@@ -1,4 +1,4 @@
-import { Controller, Post, Get, Param, Body, UseGuards, Query } from '@nestjs/common';
+import { Controller, Post, Get, Param, Body, UseGuards, Query, Req } from '@nestjs/common';
 import { PackingService } from './packing.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -15,6 +15,21 @@ export class PackingController {
     private readonly prisma: PrismaService,
   ) {}
 
+  private extractActor(req: any) {
+    const u = req?.user;
+    const hId = req?.headers?.['x-staff-id'];
+    const hCode = req?.headers?.['x-staff-code'];
+    const hName = req?.headers?.['x-staff-name'];
+    const staffId = (Array.isArray(hId) ? hId[0] : hId) || u?.sub || null;
+    const staffCode = (Array.isArray(hCode) ? hCode[0] : hCode) || u?.staffCode || null;
+    const staffName =
+      (Array.isArray(hName) ? hName[0] : hName) ||
+      u?.name ||
+      (u?.role === 'SUPER_ADMIN' ? 'Super Admin' : u?.email || null);
+    if (!staffName && !staffId) return undefined;
+    return { staffId, staffCode, staffName: staffName || 'Warehouse Staff' };
+  }
+
   /**
    * Fetch active packing queue for packing station
    */
@@ -28,13 +43,18 @@ export class PackingController {
    */
   @Post('batch-print')
   async batchPrint(
+    @Req() req: any,
     @Body()
     body: {
       orderIds: string[];
       packagingType?: string;
     },
   ) {
-    return this.packingService.batchPrintAndMarkPacked(body.orderIds, body.packagingType);
+    return this.packingService.batchPrintAndMarkPacked(
+      body.orderIds,
+      body.packagingType,
+      this.extractActor(req),
+    );
   }
 
   /**
@@ -63,9 +83,10 @@ export class PackingController {
    */
   @Post('verify')
   async verifyBarcode(
+    @Req() req: any,
     @Body('orderId') orderId: string,
     @Body('barcode') barcode: string,
   ) {
-    return this.packingService.verifyItemBarcode(orderId, barcode);
+    return this.packingService.verifyItemBarcode(orderId, barcode, this.extractActor(req));
   }
 }

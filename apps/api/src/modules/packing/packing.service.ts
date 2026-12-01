@@ -78,7 +78,11 @@ export class PackingService {
   /**
    * Batch mark orders as packed after 4x6" thermal invoice print
    */
-  async batchPrintAndMarkPacked(orderIds: string[], packagingType?: string) {
+  async batchPrintAndMarkPacked(
+    orderIds: string[],
+    packagingType?: string,
+    actor?: { staffId?: string | null; staffCode?: string | null; staffName?: string | null },
+  ) {
     const now = new Date();
 
     const updateResult = await this.prisma.order.updateMany({
@@ -88,16 +92,41 @@ export class PackingService {
         isMemoPrinted: true,
         memoPrintedAt: now,
         ...(packagingType ? { packagingType } : {}),
+        ...(actor?.staffName
+          ? {
+              packedByStaffId: actor.staffId || null,
+              packedByStaffName: actor.staffName,
+              packedAt: now,
+              lastHandledByStaffId: actor.staffId || null,
+              lastHandledAt: now,
+            }
+          : {}),
       },
     });
 
-    // Enqueue background webhook notifications for merchants
+    // Enqueue background webhook notifications & staff audit entries for merchants
     for (const orderId of orderIds) {
       const order = await this.prisma.order.findUnique({
         where: { id: orderId },
         select: { merchantId: true, memoCode: true },
       });
       if (order) {
+        if (actor?.staffName) {
+          await this.prisma.orderStaffActivity
+            .create({
+              data: {
+                orderId,
+                staffId: actor.staffId || null,
+                staffCode: actor.staffCode || null,
+                staffName: actor.staffName,
+                action: 'PACKED_AND_PRINTED',
+                fromStage: OrderStatus.PICKING,
+                toStage: OrderStatus.PACKED,
+                notes: '4x6" Thermal Memo printed & parcel sealed',
+              },
+            })
+            .catch(() => {});
+        }
         await this.queueService.enqueueWebhook(order.merchantId, 'order.packed', {
           orderId,
           memoCode: order.memoCode,
@@ -117,7 +146,11 @@ export class PackingService {
   /**
    * Scan barcode of an item at the packing station for an active order
    */
-  async verifyItemBarcode(orderId: string, scannedBarcode: string) {
+  async verifyItemBarcode(
+    orderId: string,
+    scannedBarcode: string,
+    actor?: { staffId?: string | null; staffCode?: string | null; staffName?: string | null },
+  ) {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
       include: {
@@ -169,11 +202,42 @@ export class PackingService {
     let compiledInvoice = null;
 
     if (isPackingComplete) {
+      const now = new Date();
       // Transition order status to PACKED
       await this.prisma.order.update({
         where: { id: orderId },
-        data: { status: OrderStatus.PACKED, isMemoPrinted: true, memoPrintedAt: new Date() },
+        data: {
+          status: OrderStatus.PACKED,
+          isMemoPrinted: true,
+          memoPrintedAt: now,
+          ...(actor?.staffName
+            ? {
+                packedByStaffId: actor.staffId || null,
+                packedByStaffName: actor.staffName,
+                packedAt: now,
+                lastHandledByStaffId: actor.staffId || null,
+                lastHandledAt: now,
+              }
+            : {}),
+        },
       });
+
+      if (actor?.staffName) {
+        await this.prisma.orderStaffActivity
+          .create({
+            data: {
+              orderId,
+              staffId: actor.staffId || null,
+              staffCode: actor.staffCode || null,
+              staffName: actor.staffName,
+              action: 'PACKED_AND_PRINTED',
+              fromStage: order.status,
+              toStage: OrderStatus.PACKED,
+              notes: 'All order items barcode-verified & packed',
+            },
+          })
+          .catch(() => {});
+      }
 
       // Auto-compile invoice using the order's Memo Code
       compiledInvoice = await this.memoEngine.compileInvoice(orderId);
@@ -183,7 +247,7 @@ export class PackingService {
       await this.queueService.enqueueWebhook(order.merchantId, 'order.packed', {
         orderId,
         memoCode: order.memoCode,
-        packedAt: new Date().toISOString(),
+        packedAt: now.toISOString(),
       });
     }
 

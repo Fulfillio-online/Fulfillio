@@ -122,6 +122,53 @@ export function setCachedStaffDirectory(list: StaffProfileDto[]): void {
   }
 }
 
+export interface StaffStageActor {
+  staffId: string | null;
+  staffCode: string | null;
+  staffName: string;
+  at: string | null;
+}
+
+export interface ProductFulfillmentAuditRow {
+  itemId: string;
+  orderId: string;
+  displayOrderId: string;
+  orderStatus: string;
+  orderCreatedAt: string;
+  merchantCode: string;
+  merchantName: string;
+  customerName: string;
+  customerPhone: string;
+  productTitle: string;
+  sku: string;
+  variantLabel: string;
+  productImage: string;
+  binCode: string;
+  quantity: number;
+  unitPrice: number;
+  courierProvider: string | null;
+  trackingCode: string | null;
+  consignmentId: string | null;
+  isMemoPrinted: boolean;
+  pickedBy: StaffStageActor | null;
+  packedBy: StaffStageActor | null;
+  dispatchedBy: StaffStageActor | null;
+}
+
+export interface ProductFulfillmentAuditResponse {
+  items: ProductFulfillmentAuditRow[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  summary: {
+    totalItems: number;
+    pickedItems: number;
+    packedItems: number;
+    handedOverItems: number;
+  };
+}
+
 export interface StaffProfileDetailResponse {
   profile: StaffProfileDto;
   assignedOrders: any[];
@@ -259,5 +306,20 @@ export const staffApi = {
   async getOrderStaffActivities(orderId: string): Promise<OrderStaffActivityDto[]> {
     const cleanId = orderId.replace(/^#/, '').trim();
     return fetchApi<OrderStaffActivityDto[]>(`/orders/${encodeURIComponent(cleanId)}/staff-activity`);
+  },
+
+  async getProductFulfillmentAudit(params?: {
+    search?: string;
+    staffId?: string;
+    stage?: string;
+    merchantCode?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<ProductFulfillmentAuditResponse> {
+    return fetchApi<ProductFulfillmentAuditResponse>('/staff/fulfillment-audit', {
+      params,
+    });
   },
 };
