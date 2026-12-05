@@ -67,6 +67,8 @@ export interface WarehousePipelineOrder {
   customerAddress: string;
   city: string;
   notes?: string;
+  personalNote?: string;
+  courierNote?: string;
   // single item fields for backward compatibility
   productTitle: string;
   productImage: string;

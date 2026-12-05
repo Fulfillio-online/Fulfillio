@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { CheckCircle2, Feather, Loader2, ShieldAlert, UserCog } from 'lucide-react';
+import { CheckCircle2, Feather, Loader2, ShieldAlert, Truck, UserCog } from 'lucide-react';
 import { Modal } from '@/components/admin/AdminModal';
-import { CourierPartner, PendingConfirmationAction } from '../../types';
+import { CourierPartner, PendingConfirmationAction, WarehousePipelineOrder } from '../../types';
 import { HOLD_REASON_PRESETS } from '../../mockData';
 import type { StaffProfileDto } from '@fulfillio/contracts';
 
@@ -12,6 +12,7 @@ interface ActionConfirmModalProps {
   onClose: () => void;
   pendingAction: PendingConfirmationAction | null;
   staffOptions?: StaffProfileDto[];
+  onPreviewNote?: (order: WarehousePipelineOrder) => void;
   onConfirm: (
     action: PendingConfirmationAction,
     holdReason?: string,
@@ -33,6 +34,7 @@ export function ActionConfirmModal({
   onClose,
   pendingAction,
   staffOptions = [],
+  onPreviewNote,
   onConfirm,
 }: ActionConfirmModalProps) {
   const [holdReasonInput, setHoldReasonInput] = useState<string>(HOLD_REASON_PRESETS[0]);
@@ -212,12 +214,38 @@ export function ActionConfirmModal({
                   <div className="text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
                     {ord.sku} · Qty: {ord.qty} · Customer: {ord.customerName}
                   </div>
-                  {pendingAction.type === 'PRINT_AND_PACK' && ord.notes && ord.notes.trim() && (
-                    <div className="mt-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-orange-500/10 border border-orange-500/25 text-[10px] font-semibold text-orange-700 dark:text-orange-300 max-w-full">
-                      <Feather className="w-3 h-3 shrink-0" />
-                      <span className="truncate">Customer Note: {ord.notes}</span>
-                    </div>
-                  )}
+                  {pendingAction.type === 'PRINT_AND_PACK' &&
+                    ord.personalNote &&
+                    ord.personalNote.trim() && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-orange-500/10 border border-orange-500/25 text-[10px] font-semibold text-orange-700 dark:text-orange-300 max-w-full">
+                          <Feather className="w-3 h-3 shrink-0" />
+                          <span className="truncate">
+                            Personal Note (Put Inside Parcel): {ord.personalNote}
+                          </span>
+                        </div>
+                        {onPreviewNote && (
+                          <button
+                            type="button"
+                            onClick={() => onPreviewNote(ord)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-orange-600 hover:bg-orange-500 text-white text-[10px] font-bold transition-colors cursor-pointer shrink-0"
+                          >
+                            <Feather className="w-2.5 h-2.5" />
+                            <span>Print Personal Note</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  {pendingAction.type === 'PRINT_AND_PACK' &&
+                    ord.courierNote &&
+                    ord.courierNote.trim() && (
+                      <div className="mt-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-sky-500/10 border border-sky-500/25 text-[10px] font-semibold text-sky-700 dark:text-sky-300 max-w-full">
+                        <Truck className="w-3 h-3 shrink-0" />
+                        <span className="truncate">
+                          Courier Note (On Invoice): {ord.courierNote}
+                        </span>
+                      </div>
+                    )}
                 </div>
               </div>
               <div className="text-right shrink-0">

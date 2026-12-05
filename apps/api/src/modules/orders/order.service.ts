@@ -545,6 +545,8 @@ export class OrderService {
       customerAddress: string;
       city?: string;
       notes?: string;
+      personalNote?: string;
+      courierNote?: string;
       memoCode?: string;
       courierProvider?: string;
       totalAmount?: number;
@@ -712,6 +714,8 @@ export class OrderService {
       customerAddress: string;
       city?: string;
       notes?: string;
+      personalNote?: string;
+      courierNote?: string;
       memoCode?: string;
       courierProvider?: string;
       totalAmount?: number;
@@ -1062,6 +1066,8 @@ export class OrderService {
       customerAddress: payload.customerAddress || 'Address',
       city: payload.city || 'Dhaka',
       notes: payload.notes?.trim() || undefined,
+      personalNote: payload.personalNote?.trim() || undefined,
+      courierNote: payload.courierNote?.trim() || undefined,
       memoCode: payload.memoCode.trim().toUpperCase(),
       courierProvider: payload.courierProvider || undefined,
       customerRiskScore: fraudReport.successRatio,
@@ -1145,6 +1151,8 @@ export class OrderService {
       customerAddress: string;
       city?: string;
       notes?: string;
+      personalNote?: string;
+      courierNote?: string;
       memoCode?: string;
       courierProvider?: string;
       totalAmount?: number;
@@ -1498,6 +1506,34 @@ export class OrderService {
         .catch(() => {});
     }
 
+    return updated;
+  }
+
+  async updateOrderNotes(
+    orderId: string,
+    payload: { personalNote?: string | null; courierNote?: string | null },
+    actor?: {
+      userId?: string | null;
+      staffId?: string | null;
+      staffCode?: string | null;
+      name?: string | null;
+      role?: string | null;
+    },
+  ) {
+    const resolvedActor = await this.resolveActor(actor);
+    const updated = await this.orderRepository.updateOrderNotes(
+      orderId,
+      payload,
+      resolvedActor
+        ? {
+            lastHandledByStaffId: resolvedActor.staffId || undefined,
+            lastHandledAt: new Date(),
+          }
+        : undefined,
+    );
+    if (!updated) {
+      throw new NotFoundException(`Order ${orderId} not found.`);
+    }
     return updated;
   }
 

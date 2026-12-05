@@ -48,6 +48,7 @@ import {
   syncAdminOrdersToMerchant,
   fetchOrdersFromDatabase,
   updateOrderStatusInDatabase,
+  updateOrderNotesInDatabase,
   cancelOrderInDatabase,
   getAuthHeaders,
   getActiveWorkerSession,
@@ -328,33 +329,39 @@ export function OrdersPipelineManager({
     options: CustomerNotePrintOptions
   ) => {
     const trimmed = options.noteText.trim();
-    if (trimmed && trimmed !== (targetOrder.notes || '').trim()) {
+    if (!trimmed) return;
+    if (trimmed !== (targetOrder.personalNote || '').trim()) {
       updateOrdersAndPersist((prev) =>
-        prev.map((o) => (o.id === targetOrder.id ? { ...o, notes: trimmed } : o))
+        prev.map((o) => (o.id === targetOrder.id ? { ...o, personalNote: trimmed } : o))
       );
+      void updateOrderNotesInDatabase(targetOrder.dbId || targetOrder.id, {
+        personalNote: trimmed,
+      });
     }
     setPreviewNoteOrder(null);
-    triggerIsolatedPrint('CUSTOMER_NOTE', [{ ...targetOrder, notes: trimmed }], options);
-    showToast(`Printing handwritten customer note card for ${targetOrder.id}.`);
+    triggerIsolatedPrint('CUSTOMER_NOTE', [{ ...targetOrder, personalNote: trimmed }], options);
+    showToast(`Printing separate personal note card (inside parcel) for ${targetOrder.id}.`);
   };
 
   const handleBulkPrintCustomerNotes = () => {
     if (selectedOrders.length === 0) return;
-    if (selectedOrders.length === 1) {
-      setPreviewNoteOrder(selectedOrders[0]);
-      return;
-    }
-    const ordersWithNotes = selectedOrders.filter((o) => o.notes && o.notes.trim().length > 0);
-    if (ordersWithNotes.length === 0) {
+    const ordersWithPersonalNotes = selectedOrders.filter(
+      (o) => o.personalNote && o.personalNote.trim().length > 0
+    );
+    if (ordersWithPersonalNotes.length === 0) {
       showToast(
-        'None of the selected orders have a customer note attached. Open an order’s Actions → Print Customer Note to write one.',
+        'None of the selected orders have a Personal Note attached.',
         'error'
       );
       return;
     }
-    triggerIsolatedPrint('CUSTOMER_NOTE', ordersWithNotes, null);
+    if (ordersWithPersonalNotes.length === 1) {
+      setPreviewNoteOrder(ordersWithPersonalNotes[0]);
+      return;
+    }
+    triggerIsolatedPrint('CUSTOMER_NOTE', ordersWithPersonalNotes, null);
     showToast(
-      `Printing ${ordersWithNotes.length} handwritten customer note card(s).`
+      `Printing ${ordersWithPersonalNotes.length} separate personal note card(s) to place inside parcels.`
     );
   };
 
@@ -1632,6 +1639,10 @@ export function OrdersPipelineManager({
         onClose={() => setPendingAction(null)}
         pendingAction={pendingAction}
         staffOptions={staffList}
+        onPreviewNote={(ord) => {
+          setPendingAction(null);
+          setPreviewNoteOrder(ord);
+        }}
         onConfirm={handleConfirmAction}
       />
 

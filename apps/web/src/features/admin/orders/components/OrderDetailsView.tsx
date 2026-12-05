@@ -68,6 +68,7 @@ import {
   getStoredAdminProducts,
   fetchOrderByIdFromDatabase,
   updateOrderStatusInDatabase,
+  updateOrderNotesInDatabase,
   cancelOrderInDatabase,
   syncAdminOrdersToMerchant,
   getActiveWorkerSession,
@@ -259,6 +260,10 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
                   converted.paymentStatus ??
                   found.paymentStatus,
                 notes: matchedMerchantOrder.notes ?? converted.notes ?? found.notes,
+                personalNote:
+                  matchedMerchantOrder.personalNote ?? converted.personalNote ?? found.personalNote,
+                courierNote:
+                  matchedMerchantOrder.courierNote ?? converted.courierNote ?? found.courierNote,
               };
             } else {
               found = converted;
@@ -582,8 +587,12 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
     options: CustomerNotePrintOptions
   ) => {
     const trimmed = options.noteText.trim();
-    if (trimmed && order && trimmed !== (order.notes || '').trim()) {
-      setOrder({ ...order, notes: trimmed });
+    if (!trimmed) return;
+    if (order && trimmed !== (order.personalNote || '').trim()) {
+      setOrder({ ...order, personalNote: trimmed });
+      void updateOrderNotesInDatabase(targetOrder.dbId || targetOrder.id, {
+        personalNote: trimmed,
+      });
     }
     setPreviewNote(null);
     setCustomerNoteOptions(options);
@@ -1011,14 +1020,16 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => setPreviewNote(order)}
-            className="px-3.5 py-2 rounded-xl bg-orange-500/10 hover:bg-orange-500/15 border border-orange-500/25 text-xs font-semibold text-orange-700 dark:text-orange-300 flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer min-h-[38px]"
-          >
-            <Feather className="w-4 h-4 text-orange-600 dark:text-orange-400" />
-            <span>Customer Note</span>
-          </button>
+          {order.personalNote && order.personalNote.trim() && (
+            <button
+              type="button"
+              onClick={() => setPreviewNote(order)}
+              className="px-3.5 py-2 rounded-xl bg-orange-500/10 hover:bg-orange-500/15 border border-orange-500/25 text-xs font-semibold text-orange-700 dark:text-orange-300 flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer min-h-[38px]"
+            >
+              <Feather className="w-4 h-4 text-orange-600 dark:text-orange-400" />
+              <span>Print Personal Note</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1521,26 +1532,61 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
               </div>
             </div>
 
-            {/* Order Note / Special Instructions */}
-            {order.notes && order.notes.trim() && (
-              <div className="rounded-xl bg-amber-50/80 dark:bg-amber-950/25 border border-amber-200/90 dark:border-amber-500/30 p-3.5 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
-                    <FileText className="h-3.5 w-3.5 shrink-0" />
-                    <span>Order Note / Customer Message</span>
+            {/* Optional Split Notes (ONLY shown when customer/merchant provided them) */}
+            {(order.personalNote?.trim() || order.courierNote?.trim() || order.notes?.trim()) && (
+              <div className="space-y-2.5">
+                {order.personalNote?.trim() && (
+                  <div className="rounded-xl bg-orange-50/80 dark:bg-orange-950/25 border border-orange-200/90 dark:border-orange-500/30 p-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-orange-700 dark:text-orange-400">
+                        <Feather className="h-3.5 w-3.5 shrink-0" />
+                        <span>Personal Note (Put Inside Parcel)</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewNote(order)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-orange-600 hover:bg-orange-500 text-[11px] font-bold text-white shadow-xs transition-colors cursor-pointer shrink-0"
+                      >
+                        <Feather className="h-3 w-3" />
+                        <span>Print Personal Note</span>
+                      </button>
+                    </div>
+                    <p className="text-xs text-slate-800 dark:text-slate-200 whitespace-pre-line leading-relaxed">
+                      {order.personalNote}
+                    </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setPreviewNote(order)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-orange-600 hover:bg-orange-500 text-[11px] font-bold text-white shadow-xs transition-colors cursor-pointer shrink-0"
-                  >
-                    <Feather className="h-3 w-3" />
-                    <span>Print Handwritten Note</span>
-                  </button>
-                </div>
-                <p className="text-xs text-slate-800 dark:text-slate-200 whitespace-pre-line leading-relaxed">
-                  {order.notes}
-                </p>
+                )}
+
+                {order.courierNote?.trim() && (
+                  <div className="rounded-xl bg-sky-50/80 dark:bg-sky-950/25 border border-sky-200/90 dark:border-sky-500/30 p-3.5 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-400">
+                        <Truck className="h-3.5 w-3.5 shrink-0" />
+                        <span>Courier / Delivery Note</span>
+                      </div>
+                      <span className="text-[10px] font-semibold text-sky-600/80 dark:text-sky-300/80">
+                        Invoice &amp; Courier Portal
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-800 dark:text-slate-200 whitespace-pre-line leading-relaxed">
+                      {order.courierNote}
+                    </p>
+                  </div>
+                )}
+
+                {!order.personalNote?.trim() &&
+                  !order.courierNote?.trim() &&
+                  order.notes?.trim() && (
+                    <div className="rounded-xl bg-amber-50/80 dark:bg-amber-950/25 border border-amber-200/90 dark:border-amber-500/30 p-3.5 space-y-1.5">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                        <FileText className="h-3.5 w-3.5 shrink-0" />
+                        <span>Order Note (Legacy)</span>
+                      </div>
+                      <p className="text-xs text-slate-800 dark:text-slate-200 whitespace-pre-line leading-relaxed">
+                        {order.notes}
+                      </p>
+                    </div>
+                  )}
               </div>
             )}
 
@@ -1877,6 +1923,10 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
         onClose={() => setPendingAction(null)}
         pendingAction={pendingAction}
         staffOptions={staffList}
+        onPreviewNote={(ord) => {
+          setPendingAction(null);
+          setPreviewNote(ord);
+        }}
         onConfirm={handleConfirmAction}
       />
 

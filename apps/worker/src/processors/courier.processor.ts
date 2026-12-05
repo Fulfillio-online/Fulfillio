@@ -60,7 +60,11 @@ async function bookSteadfastParcel(order: any): Promise<CourierBookingResult> {
       recipient_phone: order.customerPhone,
       recipient_address: order.customerAddress,
       cod_amount: Number(order.codAmount),
-      note: `Fulfillio Order ${order.id}`,
+      // Strict separation: ONLY courierNote (or legacy notes) goes to courier portal — NEVER personalNote.
+      note:
+        (typeof order.courierNote === 'string' && order.courierNote.trim()) ||
+        (typeof order.notes === 'string' && order.notes.trim()) ||
+        `Fulfillio Order ${order.externalOrderId || order.id}`,
     }),
     signal: AbortSignal.timeout(10000),
   });

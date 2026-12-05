@@ -143,7 +143,7 @@ export function PipelineFiltersBar({
       return [
         { value: 'PRINT_AND_PACK', label: 'Print 4x6" & Move to Dispatch' },
         { value: 'PRINT_MEMOS', label: 'Print 4x6" Memos Only' },
-        { value: 'PRINT_CUSTOMER_NOTES', label: 'Print Customer Notes (Handwritten)' },
+        { value: 'PRINT_CUSTOMER_NOTES', label: 'Print Personal Notes (Inside Parcel)' },
         { value: 'MARK_WAITING', label: 'Put on Hold' },
         { value: 'CANCEL', label: 'Cancel Orders' },
       ];

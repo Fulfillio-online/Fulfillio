@@ -40,7 +40,7 @@ export function CustomerNotePrintModal({
 
   useEffect(() => {
     if (!order || !isOpen) return;
-    setNoteText((order.notes || '').trim());
+    setNoteText((order.personalNote || '').trim());
     setRecipientName(order.customerName || '');
     setShowRecipient(Boolean(order.customerName));
     setSenderName(order.resellerName || order.merchantName || '');
@@ -50,7 +50,7 @@ export function CustomerNotePrintModal({
 
   if (!order) return null;
 
-  const originalNote = (order.notes || '').trim();
+  const originalNote = (order.personalNote || '').trim();
   const canPrint = noteText.trim().length > 0;
   const orderDate = order.createdAtIso
     ? new Date(order.createdAtIso).toLocaleDateString('en-GB', {
@@ -78,14 +78,14 @@ export function CustomerNotePrintModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={`Customer Handwritten Note · ${order.id}`}
-      subtitle="Separate 4x6&quot; handwritten note card to include inside the parcel during packing"
+      title={`Personal Note Card · ${order.id}`}
+      subtitle="Separate 4x6&quot; handwritten personal note card to place inside the product parcel during packing"
       size="xl"
     >
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 text-xs">
         {/* LEFT: Note Editor & Styling Controls */}
         <div className="lg:col-span-6 space-y-4">
-          {/* Customer Note Input */}
+          {/* Personal Note Input */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <label
@@ -93,7 +93,7 @@ export function CustomerNotePrintModal({
                 className="font-bold text-navy-900 dark:text-white flex items-center gap-1.5"
               >
                 <Feather className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400" />
-                <span>Customer&apos;s Note Message</span>
+                <span>Personal Note Message (Inside Parcel)</span>
               </label>
               <div className="flex items-center gap-2">
                 {originalNote && noteText.trim() !== originalNote && (
@@ -103,7 +103,7 @@ export function CustomerNotePrintModal({
                     className="inline-flex items-center gap-1 text-[11px] font-semibold text-orange-600 dark:text-orange-400 hover:underline cursor-pointer"
                   >
                     <RotateCcw className="w-3 h-3" />
-                    Reset to order note
+                    Reset to saved note
                   </button>
                 )}
                 <span className="font-mono text-[11px] text-slate-400">
@@ -118,12 +118,12 @@ export function CustomerNotePrintModal({
               maxLength={360}
               value={noteText}
               onChange={(e) => setNoteText(e.target.value)}
-              placeholder="Write or paste the customer's personal gift note here (supports English & বাংলা)..."
+              placeholder="Write or edit the customer's personal gift note here (supports English & বাংলা)..."
               className="w-full rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 px-3.5 py-2.5 text-xs sm:text-sm text-navy-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-orange-500 resize-none leading-relaxed"
             />
             {!originalNote && (
               <p className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
-                No note was attached to this order yet — you can type the customer&apos;s note above to print a custom card.
+                This order has no Personal Note saved yet.
               </p>
             )}
           </div>
@@ -286,7 +286,7 @@ export function CustomerNotePrintModal({
               className="px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 disabled:opacity-45 disabled:cursor-not-allowed text-white font-bold flex items-center gap-2 shadow-lg shadow-orange-600/25 cursor-pointer active:scale-[0.98] transition-all"
             >
               <Printer className="w-4 h-4" />
-              <span>Print Customer Note Card</span>
+              <span>Print Personal Note Card</span>
             </button>
           </div>
         </div>

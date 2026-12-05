@@ -568,6 +568,8 @@ export const merchantApi = {
         address: o.customerAddress || '',
         city: o.city || undefined,
         notes: o.notes || undefined,
+        personalNote: o.personalNote || undefined,
+        courierNote: o.courierNote || undefined,
         productId:
           o.items?.[0]?.variant?.productId ||
           o.items?.[0]?.productId ||
@@ -1224,6 +1226,8 @@ export const merchantApi = {
       customerAddress: order.address,
       city: order.city || 'Dhaka',
       notes: order.notes?.trim() || undefined,
+      personalNote: order.personalNote?.trim() || undefined,
+      courierNote: order.courierNote?.trim() || undefined,
       memoCode: order.memoCode || 'MEMO-DEFAULT',
       courierProvider: order.courier || undefined,
       totalAmount: Number(order.amount) || Number(order.codAmount) || 0,

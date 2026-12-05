@@ -127,6 +127,16 @@ export class CreateOrderDto {
   @MaxLength(1000)
   notes?: string;
 
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  personalNote?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  courierNote?: string;
+
   @IsString()
   @IsNotEmpty({ message: 'memoCode is required' })
   @MaxLength(80)
@@ -272,6 +282,18 @@ export class UpdateOrderCourierDto extends ActorMetadataDto {
   @IsString()
   @MaxLength(60)
   courierProvider?: string | null;
+}
+
+export class UpdateOrderNotesDto extends ActorMetadataDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  personalNote?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  courierNote?: string | null;
 }
 
 export class VerifyOrderItemDto {

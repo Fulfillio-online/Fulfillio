@@ -147,6 +147,7 @@ export default function DedicatedThermalMemoPrintPage() {
                 resolved = {
                   ...resolved,
                   memoCode: compiled.memoCode || resolved.memoCode,
+                  courierNote: compiled.courierNote || resolved.courierNote,
                   resellerName:
                     tpl.resellerName || hdr.storeName || resolved.resellerName,
                   resellerPhone:
@@ -301,7 +302,7 @@ export default function DedicatedThermalMemoPrintPage() {
           trackingCode={order.trackingCode || 'PENDING'}
           packagingType="POLY_SMALL"
           items={buildStickerItemsFromOrder(order)}
-          orderNote={order.notes}
+          courierNote={order.courierNote}
           footerTerms={footerTerms}
         />
       ) : (

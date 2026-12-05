@@ -87,7 +87,7 @@ export function OrdersPackTab({
           <div className="flex items-center gap-2">
             <PackageCheck className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" />
             <span>
-              Orders ready at Packing Station. Print 4x6&quot; thermal memo invoices — and optional handwritten Customer Note cards — before moving to Courier Dispatch.
+              Orders ready at Packing Station. Print 4x6&quot; thermal memo invoices (with optional Courier Note) — and print Personal Note cards separately to place inside parcels when provided — before moving to Courier Dispatch.
             </span>
           </div>
         </div>

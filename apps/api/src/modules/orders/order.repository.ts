@@ -276,6 +276,8 @@ export class OrderRepository {
       customerAddress: string;
       city?: string;
       notes?: string;
+      personalNote?: string;
+      courierNote?: string;
       memoCode?: string;
       courierProvider?: string;
       status: OrderStatus;
@@ -322,6 +324,8 @@ export class OrderRepository {
           customerAddress: data.customerAddress,
           city: data.city || 'Dhaka',
           notes: data.notes?.trim() || null,
+          personalNote: data.personalNote?.trim() || null,
+          courierNote: data.courierNote?.trim() || null,
           memoCode: data.memoCode ? data.memoCode.trim().toUpperCase() : null,
           courierProvider: normalizeCourierProvider(data.courierProvider),
           status: data.status,
@@ -379,6 +383,8 @@ export class OrderRepository {
           customerAddress: data.customerAddress,
           city: data.city || 'Dhaka',
           notes: data.notes?.trim() || null,
+          personalNote: data.personalNote?.trim() || null,
+          courierNote: data.courierNote?.trim() || null,
           memoCode: data.memoCode ? data.memoCode.trim().toUpperCase() : null,
           courierProvider: normalizeCourierProvider(data.courierProvider),
           status: data.status,
@@ -532,6 +538,46 @@ export class OrderRepository {
     return this.prisma.order.update({
       where: { id: existing.id },
       data: { courierProvider: normalized, ...(extraData || {}) },
+      include: {
+        ...this.getStaffRelationsInclude(),
+      },
+    });
+  }
+
+  async updateOrderNotes(
+    orderId: string,
+    notesData: {
+      personalNote?: string | null;
+      courierNote?: string | null;
+    },
+    extraData?: Record<string, any>,
+  ) {
+    const cleanId = (orderId || '').replace(/^#/, '').trim();
+    const existing = await this.prisma.order.findFirst({
+      where: {
+        OR: [
+          { id: orderId },
+          { id: cleanId },
+          { externalOrderId: orderId },
+          { externalOrderId: cleanId },
+          { externalOrderId: `#${cleanId}` },
+        ],
+      },
+      select: { id: true, status: true },
+    });
+    if (!existing) return null;
+
+    const updateData: Record<string, any> = { ...(extraData || {}) };
+    if (notesData.personalNote !== undefined) {
+      updateData.personalNote = notesData.personalNote ? notesData.personalNote.trim() || null : null;
+    }
+    if (notesData.courierNote !== undefined) {
+      updateData.courierNote = notesData.courierNote ? notesData.courierNote.trim() || null : null;
+    }
+
+    return this.prisma.order.update({
+      where: { id: existing.id },
+      data: updateData,
       include: {
         ...this.getStaffRelationsInclude(),
       },

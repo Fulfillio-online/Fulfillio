@@ -120,6 +120,7 @@ export interface InvoiceTemplateData {
     trackingCode?: string;
     consignmentId?: string;
   };
+  courierNote?: string;
   compiledAt: string;
 }
 
@@ -151,6 +152,7 @@ export function compileInvoiceHtml(data: InvoiceTemplateData): string {
   const totalAmountNum = Number(data.financials.totalAmount) || 0;
   const packagingCostNum = Number(data.financials.packagingCost) || 0;
   const codAmountNum = Number(data.financials.codAmount) || 0;
+  const safeCourierNote = data.courierNote?.trim() ? escapeHtml(data.courierNote.trim()) : '';
 
   return `
 <!DOCTYPE html>
@@ -372,6 +374,13 @@ export function compileInvoiceHtml(data: InvoiceTemplateData): string {
       </tr>
     </table>
   </div>
+
+  ${safeCourierNote && fields.showCustomerNotes !== false ? `
+    <div style="border: 1px solid #d1d5db; background: #f8fafc; border-radius: 4px; padding: 6px 8px; margin-bottom: 10px;">
+      <div style="font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; color: #334155; margin-bottom: 2px;">Courier Delivery Note</div>
+      <div style="font-size: ${isThermal ? '10px' : '11px'}; color: #111827; font-weight: 600;">${safeCourierNote}</div>
+    </div>
+  ` : ''}
 
   ${trackingBarcodeSvg && fields.showCourierSlip ? `
     <div style="border: 1px dashed #9ca3af; padding: 6px; margin-bottom: 8px; text-align: center;">

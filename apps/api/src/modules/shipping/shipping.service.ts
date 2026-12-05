@@ -310,6 +310,12 @@ export class ShippingService {
       order.codAmount != null && Number(order.codAmount) >= 0
         ? Number(order.codAmount)
         : Number(order.totalAmount || 0);
+    // Strict separation: ONLY courierNote (or legacy notes) is sent to couriers — NEVER personalNote.
+    const effectiveCourierNote =
+      overrides?.note?.trim() ||
+      (typeof order.courierNote === 'string' ? order.courierNote.trim() : '') ||
+      (typeof order.notes === 'string' ? order.notes.trim() : '') ||
+      `Fulfillio Order ${invoice}`;
 
     return {
       orderId: order.id,
@@ -318,7 +324,7 @@ export class ShippingService {
       recipientPhone: order.customerPhone,
       recipientAddress: order.customerAddress,
       codAmount,
-      note: overrides?.note || order.notes || `Fulfillio Order ${invoice}`,
+      note: effectiveCourierNote,
       alternativePhone: overrides?.alternativePhone,
       recipientEmail: overrides?.recipientEmail,
       itemDescription: itemDescription || undefined,

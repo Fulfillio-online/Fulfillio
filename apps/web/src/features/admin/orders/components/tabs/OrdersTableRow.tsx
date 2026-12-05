@@ -168,7 +168,8 @@ export function OrdersTableRow({
     onPreviewNote?.(order);
   };
 
-  const hasCustomerNote = Boolean(order.notes && order.notes.trim().length > 0);
+  const hasPersonalNote = Boolean(order.personalNote && order.personalNote.trim().length > 0);
+  const hasCourierNote = Boolean(order.courierNote && order.courierNote.trim().length > 0);
 
   const dateDisplay = formatOrderDate(order.createdAt);
   const activeStaffOptions = staffOptions.filter((s) => s.isActive !== false);
@@ -254,14 +255,38 @@ export function OrdersTableRow({
           >
             {order.customerAddress || order.city}
           </div>
-          {hasCustomerNote && (
-            <span
-              className="inline-flex items-center gap-1 mt-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-orange-500/10 text-orange-700 dark:text-orange-300 border border-orange-500/25 select-none max-w-full"
-              title={`Customer Note: ${order.notes}`}
-            >
-              <Feather className="w-2.5 h-2.5 shrink-0" />
-              <span className="truncate">Customer Note</span>
-            </span>
+          {(hasPersonalNote || hasCourierNote) && (
+            <div className="flex flex-wrap items-center gap-1 pt-0.5">
+              {hasPersonalNote &&
+                (onPreviewNote ? (
+                  <button
+                    type="button"
+                    onClick={() => onPreviewNote(order)}
+                    className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-orange-500/10 hover:bg-orange-500/20 text-orange-700 dark:text-orange-300 border border-orange-500/30 transition-colors cursor-pointer max-w-full"
+                    title={`Personal Note (Inside Parcel): ${order.personalNote}`}
+                  >
+                    <Feather className="w-2.5 h-2.5 shrink-0" />
+                    <span className="truncate">Personal Note</span>
+                  </button>
+                ) : (
+                  <span
+                    className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-orange-500/10 text-orange-700 dark:text-orange-300 border border-orange-500/25 select-none max-w-full"
+                    title={`Personal Note (Inside Parcel): ${order.personalNote}`}
+                  >
+                    <Feather className="w-2.5 h-2.5 shrink-0" />
+                    <span className="truncate">Personal Note</span>
+                  </span>
+                ))}
+              {hasCourierNote && (
+                <span
+                  className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/25 select-none max-w-full"
+                  title={`Courier Note (Invoice & Rider): ${order.courierNote}`}
+                >
+                  <Truck className="w-2.5 h-2.5 shrink-0" />
+                  <span className="truncate">Courier Note</span>
+                </span>
+              )}
+            </div>
           )}
         </div>
       </td>
@@ -390,7 +415,19 @@ export function OrdersTableRow({
 
       {/* 9. Actions */}
       <td className="py-3 px-2 sm:px-3 align-top text-right whitespace-nowrap">
-        <div className="relative inline-block text-left" ref={menuRef}>
+        <div className="inline-flex items-center justify-end gap-1.5">
+          {order.stage === 'PACK' && onPreviewNote && hasPersonalNote && (
+            <button
+              type="button"
+              onClick={() => onPreviewNote(order)}
+              title={`Print separate Personal Note card (inside parcel): ${order.personalNote}`}
+              className="px-2.5 py-1 rounded-lg bg-orange-500/15 hover:bg-orange-500/25 text-orange-700 dark:text-orange-300 border border-orange-500/35 text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer shadow-2xs whitespace-nowrap"
+            >
+              <Feather className="w-3.5 h-3.5 shrink-0" />
+              <span>Print Note</span>
+            </button>
+          )}
+          <div className="relative inline-block text-left" ref={menuRef}>
           <button
             type="button"
             onClick={handleToggleMenu}
@@ -434,8 +471,8 @@ export function OrdersTableRow({
                   <span>Print Memo Invoice</span>
                 </button>
 
-                {/* Option 3: Print Customer Handwritten Note */}
-                {onPreviewNote && (
+                {/* Option 3: Print Separate Personal Note Card (ONLY if customer provided one) */}
+                {onPreviewNote && hasPersonalNote && (
                   <button
                     type="button"
                     onClick={handlePrintNote}
@@ -443,13 +480,11 @@ export function OrdersTableRow({
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       <Feather className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" />
-                      <span className="truncate">Print Customer Note</span>
+                      <span className="truncate">Print Personal Note</span>
                     </span>
-                    {hasCustomerNote && (
-                      <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded-full bg-orange-500/15 text-orange-700 dark:text-orange-300 border border-orange-500/30 shrink-0">
-                        Note
-                      </span>
-                    )}
+                    <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded-full bg-orange-500/15 text-orange-700 dark:text-orange-300 border border-orange-500/30 shrink-0">
+                      Parcel
+                    </span>
                   </button>
                 )}
 
@@ -571,6 +606,7 @@ export function OrdersTableRow({
               </div>,
               document.body
             )}
+          </div>
         </div>
       </td>
     </tr>

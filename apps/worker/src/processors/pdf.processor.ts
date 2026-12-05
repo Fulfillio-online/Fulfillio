@@ -213,6 +213,7 @@ export async function processPdfJob(job: Job<PdfJobData>) {
       trackingCode: order.trackingCode || undefined,
       consignmentId: order.consignmentId || undefined,
     },
+    courierNote: order.courierNote?.trim() || undefined,
     compiledAt: new Date().toISOString(),
   };
 

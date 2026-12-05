@@ -31,6 +31,7 @@ import {
   CancelOrderDto,
   CreateOrderDto,
   UpdateOrderCourierDto,
+  UpdateOrderNotesDto,
   UpdateOrderStatusDto,
   VerifyOrderItemDto,
   WavePickDto,
@@ -242,6 +243,27 @@ export class OrderController {
     return this.orderService.updateOrderCourier(
       id,
       body?.courierProvider,
+      this.extractActorFromRequest(req, body),
+    );
+  }
+
+  /**
+   * Update optional personalNote / courierNote on an order (Admin / Warehouse Staff only)
+   */
+  @Patch(':id/notes')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
+  async updateNotes(
+    @Request() req: any,
+    @Param('id') id: string,
+    @Body() body: UpdateOrderNotesDto,
+  ) {
+    return this.orderService.updateOrderNotes(
+      id,
+      {
+        ...(body.personalNote !== undefined ? { personalNote: body.personalNote } : {}),
+        ...(body.courierNote !== undefined ? { courierNote: body.courierNote } : {}),
+      },
       this.extractActorFromRequest(req, body),
     );
   }

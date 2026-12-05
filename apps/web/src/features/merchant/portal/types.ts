@@ -144,6 +144,8 @@ export interface MerchantOrderItem {
   address: string;
   city?: string;
   notes?: string;
+  personalNote?: string;
+  courierNote?: string;
   customerInitials?: string;
   customerEmail?: string;
   productId: string;

@@ -86,7 +86,7 @@ export function IsolatedPrintPortal({
                   `TRK-${courierLabel.slice(0, 3)}-${ord.id.replace(/\D/g, '') || ord.id.slice(-6)}`
                 }
                 items={stickerItems}
-                orderNote={ord.notes}
+                courierNote={ord.courierNote}
               />
             </div>
           );
@@ -128,8 +128,9 @@ export function IsolatedPrintPortal({
         orders.map((ord) => {
           const isSingleCustom = orders.length === 1 && Boolean(customerNoteOptions);
           const resolvedNoteText = isSingleCustom
-            ? customerNoteOptions!.noteText
-            : (ord.notes || '').trim();
+            ? customerNoteOptions!.noteText.trim()
+            : (ord.personalNote || '').trim();
+          if (!resolvedNoteText) return null;
           const orderDate = ord.createdAtIso
             ? new Date(ord.createdAtIso).toLocaleDateString('en-GB', {
                 day: '2-digit',

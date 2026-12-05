@@ -400,6 +400,8 @@ model Order {
   customerAddress   String
   city              String?
   notes             String?
+  personalNote      String?
+  courierNote       String?
   status            OrderStatus      @default(PENDING)
   memoCode          String?          @default("MEMO-DEFAULT")
   isMemoPrinted     Boolean          @default(false)

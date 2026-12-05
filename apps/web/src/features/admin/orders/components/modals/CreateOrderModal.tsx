@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Palette, Layers, Loader2 } from 'lucide-react';
+import { Palette, Layers, Loader2, Feather, Truck } from 'lucide-react';
 import { Modal } from '@/components/admin/AdminModal';
 import { CourierPartner, WarehousePipelineOrder, CatalogProductItem, ResellerMemoItem } from '../../types';
 import { PRODUCT_CATALOG, RESELLER_MEMOS } from '../../mockData';
@@ -80,6 +80,8 @@ export function CreateOrderModal({
   const [newQty, setNewQty] = useState(1);
   const [newMemoCode, setNewMemoCode] = useState(memoList[0]?.code || 'MEMO-DEFAULT');
   const [newCourier, setNewCourier] = useState<CourierPartner>('Steadfast');
+  const [newPersonalNote, setNewPersonalNote] = useState('');
+  const [newCourierNote, setNewCourierNote] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittingRef = useRef(false);
 
@@ -177,6 +179,8 @@ export function CreateOrderModal({
         customerPhone: newCustomerPhone.trim(),
         customerAddress: newCustomerAddress.trim(),
         city: newCity,
+        personalNote: newPersonalNote.trim() || undefined,
+        courierNote: newCourierNote.trim() || undefined,
         productTitle: product.title,
         productImage: product.productImage,
         bin: product.bin,
@@ -198,6 +202,8 @@ export function CreateOrderModal({
       setNewCustomerName('');
       setNewCustomerPhone('');
       setNewCustomerAddress('');
+      setNewPersonalNote('');
+      setNewCourierNote('');
       onClose();
     } finally {
       submittingRef.current = false;
@@ -412,6 +418,40 @@ export function CreateOrderModal({
               <option value="Pathao">Pathao</option>
               <option value="RedX">RedX</option>
             </select>
+          </div>
+        </div>
+
+        {/* Optional Split Notes */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200 mb-1">
+              <Feather className="h-3.5 w-3.5 text-orange-500" />
+              <span>Personal Note (Inside Parcel)</span>
+              <span className="text-[10px] font-normal text-slate-400">Optional</span>
+            </label>
+            <textarea
+              rows={2}
+              maxLength={360}
+              value={newPersonalNote}
+              onChange={(e) => setNewPersonalNote(e.target.value)}
+              placeholder="Printed separately on a card inside the parcel (leave blank if none)..."
+              className="w-full rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 px-3 py-2 text-navy-800 dark:text-white focus:outline-none focus:border-orange-500 shadow-2xs resize-y"
+            />
+          </div>
+          <div>
+            <label className="flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200 mb-1">
+              <Truck className="h-3.5 w-3.5 text-sky-500" />
+              <span>Courier Note (Invoice &amp; Rider)</span>
+              <span className="text-[10px] font-normal text-slate-400">Optional</span>
+            </label>
+            <textarea
+              rows={2}
+              maxLength={400}
+              value={newCourierNote}
+              onChange={(e) => setNewCourierNote(e.target.value)}
+              placeholder="Printed on 4×6 invoice & sent to courier portal (leave blank if none)..."
+              className="w-full rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 px-3 py-2 text-navy-800 dark:text-white focus:outline-none focus:border-sky-500 shadow-2xs resize-y"
+            />
           </div>
         </div>
 

@@ -13,6 +13,7 @@ import {
   PhoneCall,
   Check,
   StickyNote,
+  Feather,
 } from 'lucide-react';
 import { MerchantOrderItem } from '../../../types';
 import { FraudRatioBadge } from '@/components/ui/FraudRatioBadge';
@@ -94,16 +95,54 @@ export function OrderCustomerShippingCard({
         </div>
       </div>
 
-      {/* Order Note / Special Instructions */}
-      {order.notes && order.notes.trim() && (
-        <div className="rounded-xl bg-amber-50/80 dark:bg-amber-950/25 border border-amber-200/90 dark:border-amber-500/30 p-3.5 space-y-1">
-          <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
-            <StickyNote className="h-3.5 w-3.5 shrink-0" />
-            <span>Order Note / Instructions</span>
-          </div>
-          <p className="text-xs text-slate-800 dark:text-slate-200 whitespace-pre-line leading-relaxed">
-            {order.notes}
-          </p>
+      {/* Optional Split Order Notes (only rendered when customer provided them) */}
+      {(order.personalNote?.trim() || order.courierNote?.trim() || order.notes?.trim()) && (
+        <div className="space-y-2.5">
+          {order.personalNote?.trim() && (
+            <div className="rounded-xl bg-orange-50/80 dark:bg-orange-950/25 border border-orange-200/90 dark:border-orange-500/30 p-3.5 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-orange-700 dark:text-orange-400">
+                  <Feather className="h-3.5 w-3.5 shrink-0" />
+                  <span>Personal Note (Inside Parcel)</span>
+                </div>
+                <span className="text-[10px] font-semibold text-orange-600/80 dark:text-orange-300/80">
+                  Separate Card
+                </span>
+              </div>
+              <p className="text-xs text-slate-800 dark:text-slate-200 whitespace-pre-line leading-relaxed">
+                {order.personalNote}
+              </p>
+            </div>
+          )}
+
+          {order.courierNote?.trim() && (
+            <div className="rounded-xl bg-sky-50/80 dark:bg-sky-950/25 border border-sky-200/90 dark:border-sky-500/30 p-3.5 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-400">
+                  <Truck className="h-3.5 w-3.5 shrink-0" />
+                  <span>Courier / Delivery Note</span>
+                </div>
+                <span className="text-[10px] font-semibold text-sky-600/80 dark:text-sky-300/80">
+                  Invoice &amp; Rider
+                </span>
+              </div>
+              <p className="text-xs text-slate-800 dark:text-slate-200 whitespace-pre-line leading-relaxed">
+                {order.courierNote}
+              </p>
+            </div>
+          )}
+
+          {!order.personalNote?.trim() && !order.courierNote?.trim() && order.notes?.trim() && (
+            <div className="rounded-xl bg-amber-50/80 dark:bg-amber-950/25 border border-amber-200/90 dark:border-amber-500/30 p-3.5 space-y-1">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                <StickyNote className="h-3.5 w-3.5 shrink-0" />
+                <span>Order Note (Legacy)</span>
+              </div>
+              <p className="text-xs text-slate-800 dark:text-slate-200 whitespace-pre-line leading-relaxed">
+                {order.notes}
+              </p>
+            </div>
+          )}
         </div>
       )}
 

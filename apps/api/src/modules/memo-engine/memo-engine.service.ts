@@ -144,6 +144,7 @@ export class MemoEngineService {
         address: order.customerAddress,
         city: order.city,
       },
+      courierNote: order.courierNote?.trim() || undefined,
       items: order.items.map((item) => ({
         productTitle:
           item.productTitle || item.variant?.product?.title || item.variant?.title || 'Product Item',

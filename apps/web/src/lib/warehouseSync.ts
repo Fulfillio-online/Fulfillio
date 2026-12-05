@@ -2212,6 +2212,8 @@ export function convertMerchantOrderToWarehouse(
     customerAddress: order.address,
     city,
     notes: order.notes || undefined,
+    personalNote: order.personalNote || undefined,
+    courierNote: order.courierNote || undefined,
     productTitle: cleanPrimaryTitle,
     productImage:
       orderItems[0]?.image || primaryLine?.imageUrl || primaryProduct?.imageUrl || PRESET_THUMBNAILS[0]?.url || '',
@@ -2537,6 +2539,8 @@ export function syncAdminOrdersToMerchant(adminOrders: WarehousePipelineOrder[])
           address: ao.customerAddress,
           city: ao.city,
           notes: ao.notes || undefined,
+          personalNote: ao.personalNote || undefined,
+          courierNote: ao.courierNote || undefined,
           productId: 'p-1',
           items: `${ao.productTitle} (${ao.color} / ${ao.size}) x ${ao.qty}`,
           qty: ao.qty,
@@ -3927,6 +3931,31 @@ export async function cancelOrderInDatabase(
   }
 }
 
+/**
+ * Persist optional personalNote / courierNote edits to PostgreSQL database
+ */
+export async function updateOrderNotesInDatabase(
+  orderId: string,
+  payload: { personalNote?: string | null; courierNote?: string | null }
+): Promise<boolean> {
+  if (!orderId) return false;
+  const cleanId = orderId.replace(/^#/, '').trim();
+  try {
+    const res = await fetch(`${API_BASE}/orders/${encodeURIComponent(cleanId)}/notes`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders(),
+      },
+      body: JSON.stringify(payload),
+    });
+    return res.ok;
+  } catch (err) {
+    console.warn('[Sync] Failed to update order notes in PostgreSQL:', err);
+    return false;
+  }
+}
+
 const DB_STAGE_MAP: Record<string, OrderStage> = {
   ALLOCATED: 'PICK',
   PICKING: 'PICK',
@@ -4156,6 +4185,8 @@ export function mapDbOrderToWarehouseOrder(o: any): WarehousePipelineOrder {
     customerAddress: o.customerAddress || '',
     city: o.city || 'Dhaka',
     notes: o.notes || undefined,
+    personalNote: o.personalNote || undefined,
+    courierNote: o.courierNote || undefined,
     productTitle:
       o.items && o.items.length > 1 ? `${itemTitle} (+${o.items.length - 1} more)` : itemTitle,
     productImage: firstItem.variant?.imageUrl || firstItem.variant?.product?.imageUrl || '',

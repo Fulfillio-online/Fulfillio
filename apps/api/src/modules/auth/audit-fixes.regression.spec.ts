@@ -16,6 +16,7 @@ import { StaffRepository } from '../staff/staff.repository';
 import { computeOrderEarningNumbers } from '../billing/billing-helpers';
 import { validateOutboundWebhookUrl } from '../../common/utils/webhook-url.util';
 import { SubmitStockManageRequestDto } from '../inventory/dto/inventory.dto';
+import { CreateOrderDto } from '../orders/dto/order.dto';
 import { compileInvoiceHtml } from '../../../../worker/src/templates/invoice.html';
 
 function makeExecutionContext(request: any) {
@@ -412,6 +413,116 @@ describe('Codebase Audit Fixes — Regression Suite', () => {
       assert.ok(html.includes('&lt;script&gt;'));
       assert.ok(html.includes('&lt;img src=x'));
       assert.ok(html.includes('#1e3a8a')); // Fallback color when brandColor injection attempted
+    });
+  });
+
+  describe('Split Optional Order Notes (personalNote vs courierNote)', () => {
+    it('validates CreateOrderDto with both optional notes omitted and with both notes provided', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+
+      const withoutNotes = await pipe.transform(
+        {
+          customerName: 'Amina Begum',
+          customerPhone: '01711000111',
+          customerAddress: 'Dhanmondi, Dhaka',
+          memoCode: 'MEMO-DEFAULT',
+          items: [{ sku: 'SKU-1', quantity: 1, unitPrice: 800 }],
+        },
+        { type: 'body', metatype: CreateOrderDto },
+      );
+      assert.equal(withoutNotes.personalNote, undefined);
+      assert.equal(withoutNotes.courierNote, undefined);
+
+      const withSplitNotes = await pipe.transform(
+        {
+          customerName: 'Amina Begum',
+          customerPhone: '01711000111',
+          customerAddress: 'Dhanmondi, Dhaka',
+          memoCode: 'MEMO-DEFAULT',
+          personalNote: 'Happy Birthday Apa! Enjoy the gift.',
+          courierNote: 'Call before delivery, deliver after 5 PM',
+          items: [{ sku: 'SKU-1', quantity: 1, unitPrice: 800 }],
+        },
+        { type: 'body', metatype: CreateOrderDto },
+      );
+      assert.equal(withSplitNotes.personalNote, 'Happy Birthday Apa! Enjoy the gift.');
+      assert.equal(withSplitNotes.courierNote, 'Call before delivery, deliver after 5 PM');
+    });
+
+    it('sends ONLY courierNote to courier portal and NEVER leaks personalNote', () => {
+      const service = new ShippingService({} as any, {} as any, {} as any, {} as any, {} as any);
+      const buildBookInput = (service as any).buildBookInputFromOrder.bind(service);
+
+      // Case 1: Both personalNote and courierNote present -> courier receives courierNote ONLY
+      const bothInput = buildBookInput({
+        id: 'ORD-501',
+        externalOrderId: 'ORD-501',
+        customerName: 'Tanvir',
+        customerPhone: '01700112233',
+        customerAddress: 'Mirpur, Dhaka',
+        codAmount: 1200,
+        personalNote: 'Secret birthday surprise message inside box!',
+        courierNote: 'Call 15 mins before arrival',
+        items: [{ productTitle: 'Hoodie', quantity: 1 }],
+      });
+      assert.equal(bothInput.note, 'Call 15 mins before arrival');
+      assert.equal(bothInput.note.includes('birthday'), false);
+
+      // Case 2: Only personalNote present (no courierNote) -> courier receives generic ref, NEVER personalNote
+      const personalOnlyInput = buildBookInput({
+        id: 'ORD-502',
+        externalOrderId: 'ORD-502',
+        customerName: 'Tanvir',
+        customerPhone: '01700112233',
+        customerAddress: 'Mirpur, Dhaka',
+        codAmount: 1200,
+        personalNote: 'Private personal note for gift recipient',
+        courierNote: null,
+        notes: null,
+        items: [{ productTitle: 'Hoodie', quantity: 1 }],
+      });
+      assert.equal(personalOnlyInput.note, 'Fulfillio Order ORD-502');
+      assert.equal(personalOnlyInput.note.includes('Private personal note'), false);
+    });
+
+    it('renders escaped courierNote on compiled PDF invoice only when present and omits when empty', () => {
+      const baseData = {
+        orderId: 'ORD-701',
+        memoCode: 'MEMO-DEFAULT',
+        template: {
+          paperSize: MemoPaperSize.THERMAL_4X6,
+          header: { showLogo: false, storeName: 'Fulfillio Store', phone: '01700', address: 'Dhaka' },
+          fields: {
+            showBarcode: true,
+            showCourierSlip: true,
+            showCustomerNotes: true,
+            showSKU: true,
+            showUnitPrice: true,
+            showTaxTotal: false,
+          },
+          footer: { thankYouMessage: 'Thanks!' },
+        },
+        merchant: { name: 'Fulfillio Store', phone: '01700', address: 'Dhaka' },
+        customer: { name: 'Rafi', phone: '01800', address: 'Banani, Dhaka', city: 'Dhaka' },
+        items: [{ productTitle: 'Jacket', sku: 'SKU-J1', quantity: 1, unitPrice: 1500, total: 1500 }],
+        financials: { totalAmount: 1500, codAmount: 1500 },
+        compiledAt: '2026-12-05',
+      };
+
+      const htmlWithoutNote = compileInvoiceHtml(baseData);
+      assert.equal(htmlWithoutNote.includes('Courier Delivery Note'), false);
+
+      const htmlWithCourierNote = compileInvoiceHtml({
+        ...baseData,
+        courierNote: 'Call before delivery <script>alert(1)</script>',
+      });
+      assert.ok(htmlWithCourierNote.includes('Courier Delivery Note'));
+      assert.ok(htmlWithCourierNote.includes('Call before delivery &lt;script&gt;alert(1)&lt;/script&gt;'));
+      assert.equal(htmlWithCourierNote.includes('<script>alert(1)</script>'), false);
     });
   });
 });
