@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { PackageCheck } from 'lucide-react';
+import { Feather, PackageCheck } from 'lucide-react';
 import { CourierPartner, OrderStage, WarehousePipelineOrder } from '../../types';
 import { OrdersTableCard } from './OrdersTableCard';
 import type { StaffProfileDto } from '@fulfillio/contracts';
@@ -27,6 +27,7 @@ export interface OrdersPackTabProps {
   // Action callbacks
   onPreviewMemo: (order: WarehousePipelineOrder) => void;
   onPreviewNote?: (order: WarehousePipelineOrder) => void;
+  onOpenNoteDesignStudio?: () => void;
   onInlineCourierChange: (orderId: string, newCourier: CourierPartner) => void;
   onInlineStaffAssign?: (orderId: string, staffId: string | null) => void;
   onAssignStaffModal?: (order: WarehousePipelineOrder) => void;
@@ -65,6 +66,7 @@ export function OrdersPackTab({
   onPageChange,
   onPreviewMemo,
   onPreviewNote,
+  onOpenNoteDesignStudio,
   onInlineCourierChange,
   onInlineStaffAssign,
   onAssignStaffModal,
@@ -83,13 +85,23 @@ export function OrdersPackTab({
     <div className={portalMode === 'worker' ? 'space-y-3' : 'space-y-4'}>
       {/* Banner (Admin only — hidden in compact worker view) */}
       {portalMode !== 'worker' && (
-        <div className="p-4 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 shadow-sm flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
-          <div className="flex items-center gap-2">
+        <div className="p-4 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 shadow-sm flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600 dark:text-slate-300">
+          <div className="flex items-center gap-2 min-w-0">
             <PackageCheck className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" />
             <span>
-              Orders ready at Packing Station. Print 4x6&quot; thermal memo invoices (with optional Courier Note) — and print Personal Note cards separately to place inside parcels when provided — before moving to Courier Dispatch.
+              Orders ready at Packing Station. Print 4x6&quot; thermal invoices — any order with a customer Personal Note automatically prints its 4x6&quot; note card right after the invoice (no manual steps needed).
             </span>
           </div>
+          {onOpenNoteDesignStudio && (
+            <button
+              type="button"
+              onClick={onOpenNoteDesignStudio}
+              className="px-3 py-1.5 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 text-orange-700 dark:text-orange-300 border border-orange-500/30 font-bold flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+            >
+              <Feather className="w-3.5 h-3.5" />
+              <span>Note Card Design</span>
+            </button>
+          )}
         </div>
       )}
 

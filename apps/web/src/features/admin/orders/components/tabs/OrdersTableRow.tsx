@@ -230,13 +230,33 @@ export function OrdersTableRow({
 
       {/* 3. Memo / Invoice */}
       <td className="py-3 px-2 sm:px-3 align-top">
-        <div className="space-y-0.5">
+        <div className="space-y-1">
           <span className="tabular-nums font-bold px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 inline-block font-mono text-[11px]">
             {order.memoCode.replace(/^MEMO-?/i, '')}
           </span>
           <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate max-w-[120px] font-medium leading-tight">
             {order.resellerName}
           </span>
+          {hasPersonalNote &&
+            (onPreviewNote ? (
+              <button
+                type="button"
+                onClick={() => onPreviewNote(order)}
+                className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-orange-500/15 hover:bg-orange-500/25 text-orange-700 dark:text-orange-300 border border-orange-500/35 transition-colors cursor-pointer shadow-2xs max-w-[130px]"
+                title={`Personal Note (Auto-prints with invoice · Inside Parcel): ${order.personalNote}`}
+              >
+                <Feather className="w-2.5 h-2.5 shrink-0" />
+                <span className="truncate">Personal Note</span>
+              </button>
+            ) : (
+              <span
+                className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-orange-500/10 text-orange-700 dark:text-orange-300 border border-orange-500/25 select-none max-w-[130px]"
+                title={`Personal Note (Auto-prints with invoice · Inside Parcel): ${order.personalNote}`}
+              >
+                <Feather className="w-2.5 h-2.5 shrink-0" />
+                <span className="truncate">Personal Note</span>
+              </span>
+            ))}
         </div>
       </td>
 
@@ -255,37 +275,15 @@ export function OrdersTableRow({
           >
             {order.customerAddress || order.city}
           </div>
-          {(hasPersonalNote || hasCourierNote) && (
+          {hasCourierNote && (
             <div className="flex flex-wrap items-center gap-1 pt-0.5">
-              {hasPersonalNote &&
-                (onPreviewNote ? (
-                  <button
-                    type="button"
-                    onClick={() => onPreviewNote(order)}
-                    className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-orange-500/10 hover:bg-orange-500/20 text-orange-700 dark:text-orange-300 border border-orange-500/30 transition-colors cursor-pointer max-w-full"
-                    title={`Personal Note (Inside Parcel): ${order.personalNote}`}
-                  >
-                    <Feather className="w-2.5 h-2.5 shrink-0" />
-                    <span className="truncate">Personal Note</span>
-                  </button>
-                ) : (
-                  <span
-                    className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-orange-500/10 text-orange-700 dark:text-orange-300 border border-orange-500/25 select-none max-w-full"
-                    title={`Personal Note (Inside Parcel): ${order.personalNote}`}
-                  >
-                    <Feather className="w-2.5 h-2.5 shrink-0" />
-                    <span className="truncate">Personal Note</span>
-                  </span>
-                ))}
-              {hasCourierNote && (
-                <span
-                  className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/25 select-none max-w-full"
-                  title={`Courier Note (Invoice & Rider): ${order.courierNote}`}
-                >
-                  <Truck className="w-2.5 h-2.5 shrink-0" />
-                  <span className="truncate">Courier Note</span>
-                </span>
-              )}
+              <span
+                className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/25 select-none max-w-full"
+                title={`Courier Note (Invoice & Rider): ${order.courierNote}`}
+              >
+                <Truck className="w-2.5 h-2.5 shrink-0" />
+                <span className="truncate">Courier Note</span>
+              </span>
             </div>
           )}
         </div>
@@ -416,17 +414,6 @@ export function OrdersTableRow({
       {/* 9. Actions */}
       <td className="py-3 px-2 sm:px-3 align-top text-right whitespace-nowrap">
         <div className="inline-flex items-center justify-end gap-1.5">
-          {order.stage === 'PACK' && onPreviewNote && hasPersonalNote && (
-            <button
-              type="button"
-              onClick={() => onPreviewNote(order)}
-              title={`Print separate Personal Note card (inside parcel): ${order.personalNote}`}
-              className="px-2.5 py-1 rounded-lg bg-orange-500/15 hover:bg-orange-500/25 text-orange-700 dark:text-orange-300 border border-orange-500/35 text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer shadow-2xs whitespace-nowrap"
-            >
-              <Feather className="w-3.5 h-3.5 shrink-0" />
-              <span>Print Note</span>
-            </button>
-          )}
           <div className="relative inline-block text-left" ref={menuRef}>
           <button
             type="button"

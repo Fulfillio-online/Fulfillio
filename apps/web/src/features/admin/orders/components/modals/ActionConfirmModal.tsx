@@ -174,7 +174,15 @@ export function ActionConfirmModal({
               {pendingAction.type === 'RESUME_PICK' &&
                 `Return ${pendingAction.orders.length} waiting order(s) back to Ready to Pick.`}
               {pendingAction.type === 'PRINT_AND_PACK' &&
-                `Print ${pendingAction.orders.length} 4x6" Thermal Sticker(s) and move to 3. Courier Dispatch.`}
+                `Print ${pendingAction.orders.length} 4x6" Thermal Sticker(s)${
+                  pendingAction.orders.some((o) => o.personalNote && o.personalNote.trim())
+                    ? ` + ${
+                        pendingAction.orders.filter(
+                          (o) => o.personalNote && o.personalNote.trim()
+                        ).length
+                      } auto Personal Note Card(s)`
+                    : ''
+                } and move to 3. Courier Dispatch.`}
               {pendingAction.type === 'BOOK_COURIER' &&
                 `Transmit ${pendingAction.orders.length} order(s) to Courier API and generate Tracking IDs.`}
               {pendingAction.type === 'CONFIRM_HANDOVER' &&
@@ -218,20 +226,20 @@ export function ActionConfirmModal({
                     ord.personalNote &&
                     ord.personalNote.trim() && (
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                        <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-orange-500/10 border border-orange-500/25 text-[10px] font-semibold text-orange-700 dark:text-orange-300 max-w-full">
+                        <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 max-w-full">
                           <Feather className="w-3 h-3 shrink-0" />
                           <span className="truncate">
-                            Personal Note (Put Inside Parcel): {ord.personalNote}
+                            Auto-Prints Personal Note (Page 2 · Inside Parcel): {ord.personalNote}
                           </span>
                         </div>
                         {onPreviewNote && (
                           <button
                             type="button"
                             onClick={() => onPreviewNote(ord)}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-orange-600 hover:bg-orange-500 text-white text-[10px] font-bold transition-colors cursor-pointer shrink-0"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-orange-500/10 hover:bg-orange-500/20 text-orange-700 dark:text-orange-300 border border-orange-500/30 text-[10px] font-bold transition-colors cursor-pointer shrink-0"
                           >
                             <Feather className="w-2.5 h-2.5" />
-                            <span>Print Personal Note</span>
+                            <span>Note Design</span>
                           </button>
                         )}
                       </div>

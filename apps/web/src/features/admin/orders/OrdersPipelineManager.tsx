@@ -152,6 +152,7 @@ export function OrdersPipelineManager({
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [previewMemoOrder, setPreviewMemoOrder] = useState<WarehousePipelineOrder | null>(null);
   const [previewNoteOrder, setPreviewNoteOrder] = useState<WarehousePipelineOrder | null>(null);
+  const [isNoteDesignStudioOpen, setIsNoteDesignStudioOpen] = useState<boolean>(false);
   const [printMode, setPrintMode] = useState<IsolatedPrintMode>(null);
   const [printingOrders, setPrintingOrders] = useState<WarehousePipelineOrder[]>([]);
   const [customerNotePrintOptions, setCustomerNotePrintOptions] =
@@ -339,6 +340,7 @@ export function OrdersPipelineManager({
       });
     }
     setPreviewNoteOrder(null);
+    setIsNoteDesignStudioOpen(false);
     triggerIsolatedPrint('CUSTOMER_NOTE', [{ ...targetOrder, personalNote: trimmed }], options);
     showToast(`Printing separate personal note card (inside parcel) for ${targetOrder.id}.`);
   };
@@ -355,13 +357,9 @@ export function OrdersPipelineManager({
       );
       return;
     }
-    if (ordersWithPersonalNotes.length === 1) {
-      setPreviewNoteOrder(ordersWithPersonalNotes[0]);
-      return;
-    }
     triggerIsolatedPrint('CUSTOMER_NOTE', ordersWithPersonalNotes, null);
     showToast(
-      `Printing ${ordersWithPersonalNotes.length} separate personal note card(s) to place inside parcels.`
+      `Auto-printing ${ordersWithPersonalNotes.length} personal note card(s) with your active design.`
     );
   };
 
@@ -961,6 +959,9 @@ export function OrdersPipelineManager({
           )
         );
         setSelectedIds([]);
+        const autoNoteCount = succeededOrders.filter(
+          (o) => o.personalNote && o.personalNote.trim().length > 0
+        ).length;
         if (failedCount > 0) {
           showToast(
             `Packed ${succeededIds.length} order(s), but ${failedCount} failed to update in database.`,
@@ -968,7 +969,9 @@ export function OrdersPipelineManager({
           );
         } else {
           showToast(
-            `Printed ${succeededOrders.length} 4x6" Thermal Invoice(s) & moved to 3. Courier Dispatch!`
+            autoNoteCount > 0
+              ? `Printed ${succeededOrders.length} 4x6" Invoice(s) + ${autoNoteCount} auto Personal Note card(s) & moved to 3. Courier Dispatch!`
+              : `Printed ${succeededOrders.length} 4x6" Thermal Invoice(s) & moved to 3. Courier Dispatch!`
           );
         }
         triggerIsolatedPrint('MEMOS', succeededOrders);
@@ -1569,6 +1572,7 @@ export function OrdersPipelineManager({
           onPageChange={setCurrentPage}
           onPreviewMemo={(ord) => setPreviewMemoOrder(ord)}
           onPreviewNote={(ord) => setPreviewNoteOrder(ord)}
+          onOpenNoteDesignStudio={() => setIsNoteDesignStudioOpen(true)}
           onInlineCourierChange={handleInlineCourierChange}
           onInlineStaffAssign={handleInlineStaffAssign}
           onAssignStaffModal={(ord) =>
@@ -1650,6 +1654,10 @@ export function OrdersPipelineManager({
         isOpen={Boolean(previewMemoOrder)}
         onClose={() => setPreviewMemoOrder(null)}
         order={previewMemoOrder}
+        onCustomizeNoteDesign={(ord) => {
+          setPreviewMemoOrder(null);
+          setPreviewNoteOrder(ord);
+        }}
         onPrint={() => {
           if (!previewMemoOrder) return;
           const targetOrder = previewMemoOrder;
@@ -1663,8 +1671,11 @@ export function OrdersPipelineManager({
       />
 
       <CustomerNotePrintModal
-        isOpen={Boolean(previewNoteOrder)}
-        onClose={() => setPreviewNoteOrder(null)}
+        isOpen={Boolean(previewNoteOrder) || isNoteDesignStudioOpen}
+        onClose={() => {
+          setPreviewNoteOrder(null);
+          setIsNoteDesignStudioOpen(false);
+        }}
         order={previewNoteOrder}
         onPrintNote={handlePrintCustomerNote}
       />

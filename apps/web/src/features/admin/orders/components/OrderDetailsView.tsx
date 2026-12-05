@@ -1934,6 +1934,10 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
         isOpen={!!previewMemo}
         order={previewMemo}
         onClose={() => setPreviewMemo(null)}
+        onCustomizeNoteDesign={(ord) => {
+          setPreviewMemo(null);
+          setPreviewNote(ord);
+        }}
         onPrint={() => {
           const target = previewMemo;
           setPreviewMemo(null);

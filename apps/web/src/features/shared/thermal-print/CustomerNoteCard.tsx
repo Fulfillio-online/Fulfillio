@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import type { CustomerNoteDesignPreset } from './customerNoteDesigns';
 
 export type CustomerNoteTheme = 'botanical' | 'editorial' | 'thermal';
 export type CustomerNoteFont = 'signature' | 'natural' | 'calligraphy';
@@ -14,6 +15,7 @@ export interface CustomerNotePrintOptions {
   showOrderRef?: boolean;
   theme: CustomerNoteTheme;
   font: CustomerNoteFont;
+  design?: CustomerNoteDesignPreset;
 }
 
 export interface CustomerNoteCardProps {
@@ -28,6 +30,7 @@ export interface CustomerNoteCardProps {
   orderDate?: string;
   theme?: CustomerNoteTheme;
   font?: CustomerNoteFont;
+  design?: CustomerNoteDesignPreset;
 }
 
 export const CUSTOMER_NOTE_FONT_STACKS: Record<
@@ -194,20 +197,23 @@ export function CustomerNoteCard({
   orderId,
   noteText,
   recipientName,
-  showRecipient = true,
+  showRecipient,
   senderName,
-  showSender = true,
+  showSender,
   storeName,
-  showOrderRef = true,
+  showOrderRef,
   orderDate,
   theme = 'botanical',
   font = 'signature',
+  design,
 }: CustomerNoteCardProps) {
-  const fontSpec = CUSTOMER_NOTE_FONT_STACKS[font] || CUSTOMER_NOTE_FONT_STACKS.signature;
+  const effectiveFont: CustomerNoteFont = design?.font || font || 'signature';
+  const fontSpec =
+    CUSTOMER_NOTE_FONT_STACKS[effectiveFont] || CUSTOMER_NOTE_FONT_STACKS.signature;
   const trimmedNote = (noteText || '').trim();
   const displayNote =
     trimmedNote || 'Wishing you joy and warmth with this special package.';
-  const bodyFontSize = computeBodyFontSize(displayNote, font);
+  const bodyFontSize = computeBodyFontSize(displayNote, effectiveFont);
   const cleanOrderId = (orderId || '').replace(/^#/, '');
   const displayDate =
     orderDate ||
@@ -217,12 +223,35 @@ export function CustomerNoteCard({
       year: 'numeric',
     });
 
-  const isBotanical = theme === 'botanical';
-  const isEditorial = theme === 'editorial';
-  const isThermal = theme === 'thermal';
+  const resolvedShowRecipient =
+    showRecipient !== undefined ? showRecipient : (design?.showRecipient ?? true);
+  const resolvedShowSender =
+    showSender !== undefined ? showSender : (design?.showSender ?? true);
+  const resolvedShowOrderRef =
+    showOrderRef !== undefined ? showOrderRef : (design?.showOrderRef ?? true);
 
-  // Theme color palette
-  const palette = isBotanical
+  const borderStyle = design?.borderStyle || theme;
+  const isBotanical = borderStyle === 'botanical';
+  const isEditorial = borderStyle === 'editorial';
+  const isThermal = borderStyle === 'thermal';
+  const isMinimal = borderStyle === 'minimal';
+  const isDouble = borderStyle === 'double';
+
+  // Theme color palette (uses custom design colors when provided)
+  const palette = design
+    ? {
+        bg: design.bgColor || '#FFFDF7',
+        outerBorder: design.outerBorderColor || '#C7A27C',
+        innerBorder: design.innerBorderColor || '#DEC4A5',
+        accent: design.accentColor || '#A67346',
+        eyebrow: design.accentColor || '#9A6B41',
+        heading: design.textColor || '#2C221B',
+        ink: design.textColor || '#231B15',
+        muted: design.mutedColor || '#7B6756',
+        sealBg: design.sealBgColor || '#F6ECE0',
+        sealBorder: design.outerBorderColor || '#C7A27C',
+      }
+    : isBotanical
     ? {
         bg: '#FFFDF7',
         outerBorder: '#C7A27C',
@@ -261,6 +290,12 @@ export function CustomerNoteCard({
         sealBorder: '#000000',
       };
 
+  const eyebrowLabel =
+    design?.eyebrowText?.trim() || (isEditorial ? 'Personal Message' : 'With Love & Care');
+  const headingLabel = design?.headingText?.trim() || 'A Note For You';
+  const signoffLabel = design?.signoffLabel?.trim() || 'Warmly,';
+  const backgroundImageUrl = design?.backgroundImageUrl?.trim();
+
   const resolvedSender = (senderName || storeName || '').trim();
   const monogram = getInitials(resolvedSender || recipientName);
 
@@ -277,8 +312,24 @@ export function CustomerNoteCard({
         position: 'relative',
       }}
     >
+      {/* Optional custom card background image */}
+      {backgroundImageUrl && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            backgroundImage: `url(${backgroundImageUrl})`,
+            backgroundSize: 'cover',
+            backgroundPosition: 'center',
+            opacity: 0.24,
+            pointerEvents: 'none',
+          }}
+        />
+      )}
+
       {/* Subtle archival paper grain tint for Botanical Ivory */}
-      {isBotanical && (
+      {isBotanical && !backgroundImageUrl && (
         <div
           aria-hidden="true"
           style={{
@@ -297,10 +348,14 @@ export function CustomerNoteCard({
           position: 'relative',
           width: '100%',
           height: '100%',
-          border: isThermal
+          border: isMinimal
+            ? `1px solid ${palette.outerBorder}`
+            : isDouble
+            ? `3px double ${palette.outerBorder}`
+            : isThermal
             ? `2px solid ${palette.outerBorder}`
             : `1.5px solid ${palette.outerBorder}`,
-          padding: isEditorial ? '10px' : '7px',
+          padding: isEditorial ? '10px' : isMinimal ? '4px' : '7px',
           boxSizing: 'border-box',
           display: 'flex',
           flexDirection: 'column',
@@ -365,7 +420,9 @@ export function CustomerNoteCard({
           style={{
             position: 'relative',
             flex: 1,
-            border: isThermal
+            border: isMinimal
+              ? 'none'
+              : isThermal
               ? `1px dashed ${palette.innerBorder}`
               : `1px solid ${palette.innerBorder}`,
             padding: '22px 24px 18px',
@@ -409,7 +466,7 @@ export function CustomerNoteCard({
                 color: palette.eyebrow,
               }}
             >
-              {isEditorial ? 'Personal Message' : 'With Love & Care'}
+              {eyebrowLabel}
             </p>
             <h2
               style={{
@@ -422,7 +479,7 @@ export function CustomerNoteCard({
                 letterSpacing: '0.01em',
               }}
             >
-              A Note For You
+              {headingLabel}
             </h2>
             <div className="pt-0.5">
               <DividerFlourish color={palette.accent} isThermal={isThermal} />
@@ -431,7 +488,7 @@ export function CustomerNoteCard({
 
           {/* CENTER HANDWRITTEN MESSAGE BODY */}
           <div className="flex-1 flex flex-col justify-center py-3 px-1 relative z-10">
-            {showRecipient && recipientName && recipientName.trim() && (
+            {resolvedShowRecipient && recipientName && recipientName.trim() && (
               <p
                 className="mb-2.5 text-left"
                 style={{
@@ -469,7 +526,7 @@ export function CustomerNoteCard({
                 style={{
                   fontFamily: fontSpec.family,
                   fontSize: `${bodyFontSize}px`,
-                  fontWeight: font === 'calligraphy' ? 400 : 600,
+                  fontWeight: effectiveFont === 'calligraphy' ? 400 : 600,
                   lineHeight: fontSpec.lineHeight,
                   color: palette.ink,
                 }}
@@ -481,7 +538,7 @@ export function CustomerNoteCard({
 
           {/* BOTTOM SIGNATURE & SEAL */}
           <div className="relative z-10 pt-2 space-y-2.5">
-            {showSender && resolvedSender && (
+            {resolvedShowSender && resolvedSender && (
               <div className="text-right pr-2">
                 <p
                   style={{
@@ -492,7 +549,7 @@ export function CustomerNoteCard({
                     color: palette.muted,
                   }}
                 >
-                  Warmly,
+                  {signoffLabel}
                 </p>
                 <p
                   style={{
@@ -516,7 +573,7 @@ export function CustomerNoteCard({
               }}
             >
               <div className="min-w-0">
-                {showOrderRef && cleanOrderId ? (
+                {resolvedShowOrderRef && cleanOrderId ? (
                   <p
                     className="truncate"
                     style={{

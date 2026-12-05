@@ -7,6 +7,8 @@ import {
   UnifiedThermalSticker,
   ThermalStickerItem,
 } from '@/features/shared/thermal-print/UnifiedThermalSticker';
+import { CustomerNoteCard } from '@/features/shared/thermal-print/CustomerNoteCard';
+import { useCustomerNoteDesigns } from '@/features/shared/thermal-print/customerNoteDesigns';
 import { WarehousePipelineOrder } from '@/features/admin/orders/types';
 import { STORAGE_KEY_ORDERS } from '@/features/admin/orders/mockData';
 import {
@@ -68,6 +70,7 @@ export default function DedicatedThermalMemoPrintPage() {
   const [footerTerms, setFooterTerms] = useState<string | undefined>(undefined);
   const [isLoading, setIsLoading] = useState(true);
   const [authRequired, setAuthRequired] = useState(false);
+  const { activeDesign } = useCustomerNoteDesigns();
 
   useEffect(() => {
     let cancelled = false;
@@ -273,38 +276,70 @@ export default function DedicatedThermalMemoPrintPage() {
           </button>
         </div>
       ) : order ? (
-        <UnifiedThermalSticker
-          orderId={displayOrderId}
-          memoCode={order.memoCode || 'MEMO-DEFAULT'}
-          resellerName={order.resellerName || order.merchantName || 'Merchant Store'}
-          resellerPhone={order.resellerPhone || ''}
-          resellerAddress={order.resellerAddress || ''}
-          logoUrl={order.resellerLogo}
-          customerName={order.customerName}
-          customerPhone={order.customerPhone}
-          customerAddress={order.customerAddress}
-          city={order.city || 'Dhaka'}
-          codAmount={order.codAmount}
-          subtotal={order.subtotal}
-          deliveryFee={order.deliveryFee}
-          discount={order.discount}
-          totalAmount={order.totalAmount}
-          advancePayment={order.advancePayment}
-          advancePaymentMethod={order.advancePaymentMethod}
-          paymentStatus={order.paymentStatus}
-          orderDate={
-            order.createdAtIso
-              ? new Date(order.createdAtIso).toLocaleDateString('en-GB')
-              : undefined
-          }
-          courierProvider={courierLabel}
-          consignmentId={order.consignmentId || 'PENDING'}
-          trackingCode={order.trackingCode || 'PENDING'}
-          packagingType="POLY_SMALL"
-          items={buildStickerItemsFromOrder(order)}
-          courierNote={order.courierNote}
-          footerTerms={footerTerms}
-        />
+        <div className="space-y-6 print:space-y-0">
+          <div className="fulfillio-thermal-page-break">
+            <UnifiedThermalSticker
+              orderId={displayOrderId}
+              memoCode={order.memoCode || 'MEMO-DEFAULT'}
+              resellerName={order.resellerName || order.merchantName || 'Merchant Store'}
+              resellerPhone={order.resellerPhone || ''}
+              resellerAddress={order.resellerAddress || ''}
+              logoUrl={order.resellerLogo}
+              customerName={order.customerName}
+              customerPhone={order.customerPhone}
+              customerAddress={order.customerAddress}
+              city={order.city || 'Dhaka'}
+              codAmount={order.codAmount}
+              subtotal={order.subtotal}
+              deliveryFee={order.deliveryFee}
+              discount={order.discount}
+              totalAmount={order.totalAmount}
+              advancePayment={order.advancePayment}
+              advancePaymentMethod={order.advancePaymentMethod}
+              paymentStatus={order.paymentStatus}
+              orderDate={
+                order.createdAtIso
+                  ? new Date(order.createdAtIso).toLocaleDateString('en-GB')
+                  : undefined
+              }
+              courierProvider={courierLabel}
+              consignmentId={order.consignmentId || 'PENDING'}
+              trackingCode={order.trackingCode || 'PENDING'}
+              packagingType="POLY_SMALL"
+              items={buildStickerItemsFromOrder(order)}
+              courierNote={order.courierNote}
+              footerTerms={footerTerms}
+            />
+          </div>
+
+          {order.personalNote && order.personalNote.trim() && (
+            <div className="fulfillio-thermal-page-break">
+              <div className="max-w-sm mx-auto mb-2 text-center text-[11px] font-semibold text-amber-300 print:hidden">
+                Auto-Attached Page 2 · Personal Note Card (Inside Parcel)
+              </div>
+              <CustomerNoteCard
+                orderId={displayOrderId}
+                noteText={order.personalNote.trim()}
+                recipientName={order.customerName}
+                showRecipient={activeDesign.showRecipient && Boolean(order.customerName)}
+                senderName={order.resellerName || order.merchantName}
+                showSender={activeDesign.showSender}
+                storeName={order.resellerName || order.merchantName}
+                showOrderRef={activeDesign.showOrderRef}
+                orderDate={
+                  order.createdAtIso
+                    ? new Date(order.createdAtIso).toLocaleDateString('en-GB', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                      })
+                    : undefined
+                }
+                design={activeDesign}
+              />
+            </div>
+          )}
+        </div>
       ) : (
         <div className="max-w-md mx-auto py-12 px-6 bg-slate-900 border border-slate-800 rounded-2xl text-center space-y-2">
           <ShieldAlert className="w-8 h-8 text-rose-400 mx-auto" />
