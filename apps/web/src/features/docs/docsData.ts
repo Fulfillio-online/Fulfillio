@@ -217,12 +217,19 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
           { name: 'city', in: 'body', type: 'string', required: false, description: 'Delivery city/district (e.g. Dhaka, Chattogram, Sylhet).', example: 'Dhaka' },
           { name: 'memoCode', in: 'body', type: 'string', required: true, description: 'Your custom invoice/memo template code (e.g. MEMO-DEFAULT).', example: 'MEMO-DEFAULT' },
           { name: 'externalOrderId', in: 'body', type: 'string', required: false, description: 'Your website invoice or order reference ID for idempotency & reconciliation.', example: 'WEB-2026-1042' },
+          { name: 'idempotencyKey', in: 'body', type: 'string', required: false, description: 'Optional deduplication key (max 160 chars) to safely retry requests without creating duplicate orders.', example: 'idem_web_2026_1042' },
+          { name: 'personalNote', in: 'body', type: 'string', required: false, description: 'Optional personal/gift message for the customer (max 1000 chars). Printed on a separate note card placed inside the parcel — NOT shown on the invoice or sent to the courier.', example: 'Happy Birthday! Hope you love this gift.' },
+          { name: 'courierNote', in: 'body', type: 'string', required: false, description: 'Optional delivery instruction for the rider/courier (max 500 chars). Printed on the invoice/memo and forwarded to Steadfast, Pathao, or RedX.', example: 'Call before delivery; deliver after 4 PM' },
+          { name: 'notes', in: 'body', type: 'string', required: false, description: 'Legacy general order note (max 1000 chars). Prefer personalNote and courierNote for explicit routing.', example: 'Fragile item' },
           { name: 'courierProvider', in: 'body', type: 'enum', required: false, description: 'Preferred courier: STEADFAST, PATHAO, REDX, PAPERFLY, or CUSTOM.', example: 'STEADFAST' },
           { name: 'codAmount', in: 'body', type: 'number', required: false, description: 'Cash-on-Delivery amount in BDT (৳) to collect from customer. Set 0 for prepaid.', example: '1450' },
           { name: 'deliveryFee', in: 'body', type: 'number', required: false, description: 'Delivery charge included in customer invoice.', example: '70' },
           { name: 'discount', in: 'body', type: 'number', required: false, description: 'Order discount in BDT.', example: '100' },
           { name: 'advancePayment', in: 'body', type: 'number', required: false, description: 'Prepaid / partial advance paid by customer via bKash/SSLCommerz.', example: '200' },
+          { name: 'advancePaymentMethod', in: 'body', type: 'string', required: false, description: 'Payment channel used for advance payment (e.g. BKASH, NAGAD, SSLCOMMERZ).', example: 'BKASH' },
+          { name: 'advanceTrxId', in: 'body', type: 'string', required: false, description: 'Transaction ID for the customer advance payment.', example: 'BKS9X21K88' },
           { name: 'paymentMethod', in: 'body', type: 'string', required: false, description: 'Payment method label (COD, BKASH, SSLCOMMERZ, CARD).', example: 'COD' },
+          { name: 'allowBackorder', in: 'body', type: 'boolean', required: false, description: 'Allow order creation even if stock is currently insufficient (places order in ON_HOLD_STOCK).', example: 'false' },
           { name: 'items', in: 'body', type: 'array', required: true, description: 'Line items array. Each item requires sku (or variantId), quantity, and optional unitPrice.', example: '[{ "sku": "STORE-POLO-BLK-L", "quantity": 2, "unitPrice": 750 }]' },
         ],
         requestBody: {
@@ -232,6 +239,8 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
           customerAddress: 'House 14, Road 7, Dhanmondi, Dhaka',
           city: 'Dhaka',
           memoCode: 'MEMO-DEFAULT',
+          personalNote: 'Happy Birthday Tanvir! Wishing you all the best.',
+          courierNote: 'Call before delivery; deliver after 4 PM',
           courierProvider: 'STEADFAST',
           paymentMethod: 'COD',
           deliveryFee: 70,
@@ -253,6 +262,8 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
           externalOrderId: 'WEB-2026-1042',
           status: 'ALLOCATED',
           memoCode: 'MEMO-DEFAULT',
+          personalNote: 'Happy Birthday Tanvir! Wishing you all the best.',
+          courierNote: 'Call before delivery; deliver after 4 PM',
           courierProvider: 'STEADFAST',
           customerName: 'Tanvir Ahmed',
           customerPhone: '01711223344',
@@ -272,6 +283,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         notes: [
           'If the customer phone has a fraud success ratio below 50%, the order is automatically placed in ON_HOLD_FRAUD so you can call and confirm before dispatch.',
           'Stock is atomically reserved upon creation; if any SKU lacks stock, status becomes ON_HOLD_STOCK.',
+          'personalNote prints on a separate inside-parcel customer note card at the packing station, whereas courierNote prints on the invoice/memo and is sent to the courier portal.',
         ],
       },
       {
@@ -295,6 +307,8 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
               customerAddress: 'Sector 4, Road 12, Uttara, Dhaka',
               city: 'Dhaka',
               memoCode: 'MEMO-DEFAULT',
+              personalNote: 'Thank you for shopping with us!',
+              courierNote: 'Ring bell at 2nd floor gate',
               courierProvider: 'PATHAO',
               codAmount: 980,
               items: [{ sku: 'STORE-BAG-BRN', quantity: 1, unitPrice: 920 }],
@@ -349,6 +363,8 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
               status: 'DISPATCHED',
               customerName: 'Tanvir Ahmed',
               customerPhone: '01711223344',
+              personalNote: 'Happy Birthday Tanvir! Wishing you all the best.',
+              courierNote: 'Call before delivery; deliver after 4 PM',
               courierProvider: 'STEADFAST',
               trackingCode: 'SF-98451230',
               codAmount: 1470,
@@ -379,6 +395,8 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
           externalOrderId: 'WEB-2026-1042',
           status: 'PACKED',
           memoCode: 'MEMO-DEFAULT',
+          personalNote: 'Happy Birthday Tanvir! Wishing you all the best.',
+          courierNote: 'Call before delivery; deliver after 4 PM',
           courierProvider: 'STEADFAST',
           trackingCode: 'SF-98451230',
           customerName: 'Tanvir Ahmed',
@@ -804,7 +822,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
     id: 'memos-returns',
     title: 'Memos & Returns API',
     description:
-      'Retrieve your branded invoice/memo templates for order attribution and monitor returned (RTO) parcels & stock recovery.',
+      'Create, manage, and retrieve branded invoice/memo templates stored in PostgreSQL for order attribution, and monitor returned (RTO) parcels & stock recovery.',
     endpoints: [
       {
         id: 'list-memos',
@@ -813,7 +831,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         path: '/memos',
         title: 'List Custom Memo Templates',
         summary:
-          'Fetch all branded invoice/packing-slip templates and their immutable memoCode values so your checkout can attach the right memo per campaign or brand.',
+          'Fetch all persisted branded invoice/packing-slip templates and their immutable memoCode values so your checkout can attach the right memo per campaign or brand.',
         auth: 'JWT_OR_API_KEY',
         responseExample: {
           templates: [
@@ -823,13 +841,97 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         },
       },
       {
+        id: 'create-memo',
+        category: 'memos-returns',
+        method: 'POST',
+        path: '/memos',
+        title: 'Create Custom Memo Template',
+        summary:
+          'Save a new branded invoice/packing-slip template to PostgreSQL with a unique memoCode (or auto-generated code) for order attribution and warehouse printing.',
+        auth: 'JWT_OR_API_KEY',
+        badge: 'New',
+        params: [
+          { name: 'name', in: 'body', type: 'string', required: true, description: 'Human-readable template name.', example: 'Eid Promo Thermal Slip' },
+          { name: 'memoCode', in: 'body', type: 'string', required: false, description: 'Unique immutable template code (auto-generated as MEMO-XXXXXX if omitted).', example: 'MEMO-EID-PROMO' },
+          { name: 'isDefault', in: 'body', type: 'boolean', required: false, description: 'Set as the default memo template for your store (unsets previous default).', example: 'false' },
+          { name: 'layout', in: 'body', type: 'object', required: true, description: 'JSONB template layout configuration (header, fields, footer, paperSize).' },
+        ],
+        requestBody: {
+          memoCode: 'MEMO-EID-PROMO',
+          name: 'Eid Promo Thermal Slip',
+          isDefault: false,
+          layout: {
+            header: {
+              showLogo: true,
+              storeName: 'Example Store',
+              tagline: 'Eid Mubarak — Thank you for shopping with us!',
+            },
+            fields: {
+              showBarcode: true,
+              showCustomerNotes: true,
+              showSKU: true,
+              showUnitPrice: true,
+              showTaxTotal: false,
+            },
+            footer: {
+              thankYouMessage: 'Enjoy 10% off your next order with code EID10.',
+            },
+            paperSize: 'THERMAL_4X6',
+          },
+        },
+        responseExample: {
+          id: 'memo_2',
+          merchantId: 'mrc_example_001',
+          memoCode: 'MEMO-EID-PROMO',
+          name: 'Eid Promo Thermal Slip',
+          isDefault: false,
+          createdAt: '2026-12-05T10:15:00.000Z',
+        },
+      },
+      {
+        id: 'set-default-memo',
+        category: 'memos-returns',
+        method: 'PATCH',
+        path: '/memos/:id/default',
+        title: 'Set Default Memo Template',
+        summary:
+          'Mark an existing memo template as the default invoice design for your store when orders do not specify a custom memoCode.',
+        auth: 'JWT_OR_API_KEY',
+        params: [
+          { name: 'id', in: 'path', type: 'string', required: true, description: 'Memo Template ID.', example: 'memo_2' },
+        ],
+        responseExample: {
+          id: 'memo_2',
+          memoCode: 'MEMO-EID-PROMO',
+          name: 'Eid Promo Thermal Slip',
+          isDefault: true,
+        },
+      },
+      {
+        id: 'delete-memo',
+        category: 'memos-returns',
+        method: 'DELETE',
+        path: '/memos/:id',
+        title: 'Delete Custom Memo Template',
+        summary:
+          'Permanently delete a custom memo template belonging to your store.',
+        auth: 'JWT_OR_API_KEY',
+        params: [
+          { name: 'id', in: 'path', type: 'string', required: true, description: 'Memo Template ID to delete.', example: 'memo_2' },
+        ],
+        responseExample: {
+          deleted: true,
+          id: 'memo_2',
+        },
+      },
+      {
         id: 'preview-memo',
         category: 'memos-returns',
         method: 'GET',
         path: '/memos/preview/:orderId',
         title: 'Preview Compiled Order Invoice',
         summary:
-          'Compile and return the structured invoice data rendered for one of your store orders. Strictly authenticated and tenant-isolated to protect customer PII.',
+          'Compile and return the structured invoice data rendered for one of your store orders, including courierNote, line items, and financials. Strictly authenticated and tenant-isolated to protect customer PII.',
         auth: 'JWT_OR_API_KEY',
         params: [
           { name: 'orderId', in: 'path', type: 'string', required: true, description: 'Fulfillio Order ID belonging to your store.', example: 'ord_example_001' },
@@ -837,11 +939,38 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         responseExample: {
           orderId: 'ord_example_001',
           memoCode: 'MEMO-DEFAULT',
-          merchant: { name: 'Example Store' },
-          paperSize: 'THERMAL_4X6',
-          codAmount: 1470,
-          barcode: 'ORD-2026-8841',
+          merchant: { name: 'Example Store', phone: '01700000000' },
+          customer: {
+            name: 'Tanvir Ahmed',
+            phone: '01711223344',
+            address: 'House 14, Road 7, Dhanmondi, Dhaka',
+            city: 'Dhaka',
+          },
+          courierNote: 'Call before delivery; deliver after 4 PM',
+          items: [
+            {
+              productTitle: 'Premium Cotton Polo',
+              variantLabel: 'Black / L',
+              sku: 'STORE-POLO-BLK-L',
+              quantity: 2,
+              unitPrice: 750,
+              total: 1500,
+            },
+          ],
+          financials: {
+            subtotal: 1500,
+            deliveryFee: 70,
+            discount: 100,
+            totalAmount: 1470,
+            advancePayment: 0,
+            codAmount: 1470,
+            paymentMethod: 'COD',
+          },
+          compiledAt: '2026-12-05T11:20:00.000Z',
         },
+        notes: [
+          'Only courierNote is included in the compiled invoice payload. Any personalNote on the order is printed separately on an inside-parcel customer note card.',
+        ],
       },
       {
         id: 'list-returns',
