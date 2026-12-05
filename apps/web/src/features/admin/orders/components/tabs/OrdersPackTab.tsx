@@ -26,6 +26,7 @@ export interface OrdersPackTabProps {
   onPageChange: (page: number) => void;
   // Action callbacks
   onPreviewMemo: (order: WarehousePipelineOrder) => void;
+  onPreviewNote?: (order: WarehousePipelineOrder) => void;
   onInlineCourierChange: (orderId: string, newCourier: CourierPartner) => void;
   onInlineStaffAssign?: (orderId: string, staffId: string | null) => void;
   onAssignStaffModal?: (order: WarehousePipelineOrder) => void;
@@ -63,6 +64,7 @@ export function OrdersPackTab({
   onPageSizeChange,
   onPageChange,
   onPreviewMemo,
+  onPreviewNote,
   onInlineCourierChange,
   onInlineStaffAssign,
   onAssignStaffModal,
@@ -85,7 +87,7 @@ export function OrdersPackTab({
           <div className="flex items-center gap-2">
             <PackageCheck className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" />
             <span>
-              Orders ready at Packing Station. Print 4x6&quot; thermal memo invoices and seal poly mailers before moving to Courier Dispatch.
+              Orders ready at Packing Station. Print 4x6&quot; thermal memo invoices — and optional handwritten Customer Note cards — before moving to Courier Dispatch.
             </span>
           </div>
         </div>
@@ -111,6 +113,7 @@ export function OrdersPackTab({
         onPageChange={onPageChange}
         emptyMessage="No orders are currently waiting to be packed."
         onPreviewMemo={onPreviewMemo}
+        onPreviewNote={onPreviewNote}
         onInlineCourierChange={onInlineCourierChange}
         onInlineStaffAssign={onInlineStaffAssign}
         onAssignStaffModal={onAssignStaffModal}

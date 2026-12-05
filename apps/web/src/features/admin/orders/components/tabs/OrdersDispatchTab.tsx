@@ -26,6 +26,7 @@ export interface OrdersDispatchTabProps {
   onPageChange: (page: number) => void;
   // Action callbacks
   onPreviewMemo: (order: WarehousePipelineOrder) => void;
+  onPreviewNote?: (order: WarehousePipelineOrder) => void;
   onInlineCourierChange: (orderId: string, newCourier: CourierPartner) => void;
   onInlineStaffAssign?: (orderId: string, staffId: string | null) => void;
   onAssignStaffModal?: (order: WarehousePipelineOrder) => void;
@@ -63,6 +64,7 @@ export function OrdersDispatchTab({
   onPageSizeChange,
   onPageChange,
   onPreviewMemo,
+  onPreviewNote,
   onInlineCourierChange,
   onInlineStaffAssign,
   onAssignStaffModal,
@@ -111,6 +113,7 @@ export function OrdersDispatchTab({
         onPageChange={onPageChange}
         emptyMessage="No orders are currently waiting for courier dispatch."
         onPreviewMemo={onPreviewMemo}
+        onPreviewNote={onPreviewNote}
         onInlineCourierChange={onInlineCourierChange}
         onInlineStaffAssign={onInlineStaffAssign}
         onAssignStaffModal={onAssignStaffModal}

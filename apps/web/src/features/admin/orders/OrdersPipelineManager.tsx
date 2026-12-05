@@ -36,7 +36,12 @@ import { OrdersPackTab } from './components/tabs/OrdersPackTab';
 import { OrdersDispatchTab } from './components/tabs/OrdersDispatchTab';
 import { ActionConfirmModal } from './components/modals/ActionConfirmModal';
 import { MemoPreviewModal } from './components/modals/MemoPreviewModal';
-import { IsolatedPrintPortal } from './components/print/IsolatedPrintPortal';
+import { CustomerNotePrintModal } from './components/modals/CustomerNotePrintModal';
+import {
+  IsolatedPrintMode,
+  IsolatedPrintPortal,
+} from './components/print/IsolatedPrintPortal';
+import type { CustomerNotePrintOptions } from '@/features/shared/thermal-print/CustomerNoteCard';
 import {
   reconcileAdminOrdersWithMerchant,
   refreshLocalOrderBinsFromCatalog,
@@ -145,8 +150,11 @@ export function OrdersPipelineManager({
   // Modals & Printing State
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [previewMemoOrder, setPreviewMemoOrder] = useState<WarehousePipelineOrder | null>(null);
-  const [printMode, setPrintMode] = useState<'MEMOS' | 'PICK_SHEET' | 'MANIFEST' | null>(null);
+  const [previewNoteOrder, setPreviewNoteOrder] = useState<WarehousePipelineOrder | null>(null);
+  const [printMode, setPrintMode] = useState<IsolatedPrintMode>(null);
   const [printingOrders, setPrintingOrders] = useState<WarehousePipelineOrder[]>([]);
+  const [customerNotePrintOptions, setCustomerNotePrintOptions] =
+    useState<CustomerNotePrintOptions | null>(null);
   const [pendingAction, setPendingAction] = useState<PendingConfirmationAction | null>(null);
 
   // Resolve current actor for local optimistic activity stamps
@@ -297,10 +305,12 @@ export function OrdersPipelineManager({
 
   // Printing trigger
   const triggerIsolatedPrint = (
-    mode: 'MEMOS' | 'PICK_SHEET' | 'MANIFEST',
-    targetOrders: WarehousePipelineOrder[]
+    mode: Exclude<IsolatedPrintMode, null>,
+    targetOrders: WarehousePipelineOrder[],
+    noteOptions?: CustomerNotePrintOptions | null
   ) => {
     if (targetOrders.length === 0) return;
+    setCustomerNotePrintOptions(mode === 'CUSTOMER_NOTE' ? noteOptions ?? null : null);
     setPrintMode(mode);
     setPrintingOrders(targetOrders);
     if (typeof document !== 'undefined') {
@@ -309,8 +319,43 @@ export function OrdersPipelineManager({
         window.print();
         document.body.classList.remove('printing-single-invoice');
         setPrintMode(null);
-      }, 90);
+      }, 110);
     }
+  };
+
+  const handlePrintCustomerNote = (
+    targetOrder: WarehousePipelineOrder,
+    options: CustomerNotePrintOptions
+  ) => {
+    const trimmed = options.noteText.trim();
+    if (trimmed && trimmed !== (targetOrder.notes || '').trim()) {
+      updateOrdersAndPersist((prev) =>
+        prev.map((o) => (o.id === targetOrder.id ? { ...o, notes: trimmed } : o))
+      );
+    }
+    setPreviewNoteOrder(null);
+    triggerIsolatedPrint('CUSTOMER_NOTE', [{ ...targetOrder, notes: trimmed }], options);
+    showToast(`Printing handwritten customer note card for ${targetOrder.id}.`);
+  };
+
+  const handleBulkPrintCustomerNotes = () => {
+    if (selectedOrders.length === 0) return;
+    if (selectedOrders.length === 1) {
+      setPreviewNoteOrder(selectedOrders[0]);
+      return;
+    }
+    const ordersWithNotes = selectedOrders.filter((o) => o.notes && o.notes.trim().length > 0);
+    if (ordersWithNotes.length === 0) {
+      showToast(
+        'None of the selected orders have a customer note attached. Open an order’s Actions → Print Customer Note to write one.',
+        'error'
+      );
+      return;
+    }
+    triggerIsolatedPrint('CUSTOMER_NOTE', ordersWithNotes, null);
+    showToast(
+      `Printing ${ordersWithNotes.length} handwritten customer note card(s).`
+    );
   };
 
   // Helper: check if an order belongs to / was handled by the active worker
@@ -874,13 +919,25 @@ export function OrdersPipelineManager({
         break;
       }
 
-      case 'PRINT_AND_PACK':
-        ids.forEach((id) =>
-          updateOrderStatusInDatabase(id, 'PACKED', { isMemoPrinted: true }).catch(() => {})
+      case 'PRINT_AND_PACK': {
+        const packResults = await Promise.all(
+          ids.map(async (id) => ({
+            id,
+            ok: await updateOrderStatusInDatabase(id, 'PACKED', { isMemoPrinted: true }).catch(
+              () => false
+            ),
+          }))
         );
+        const succeededIds = packResults.filter((r) => r.ok).map((r) => r.id);
+        const failedCount = ids.length - succeededIds.length;
+        if (succeededIds.length === 0) {
+          showToast('Failed to update order status to PACKED in database. Please retry.', 'error');
+          return;
+        }
+        const succeededOrders = action.orders.filter((o) => succeededIds.includes(o.id));
         updateOrdersAndPersist((prev) =>
           prev.map((o) =>
-            ids.includes(o.id)
+            succeededIds.includes(o.id)
               ? {
                   ...o,
                   stage: 'DISPATCH',
@@ -897,11 +954,19 @@ export function OrdersPipelineManager({
           )
         );
         setSelectedIds([]);
-        showToast(
-          `Printed ${action.orders.length} 4x6" Thermal Invoice(s) & moved to 3. Courier Dispatch!`
-        );
-        triggerIsolatedPrint('MEMOS', action.orders);
+        if (failedCount > 0) {
+          showToast(
+            `Packed ${succeededIds.length} order(s), but ${failedCount} failed to update in database.`,
+            'error'
+          );
+        } else {
+          showToast(
+            `Printed ${succeededOrders.length} 4x6" Thermal Invoice(s) & moved to 3. Courier Dispatch!`
+          );
+        }
+        triggerIsolatedPrint('MEMOS', succeededOrders);
         break;
+      }
 
       case 'BOOK_COURIER': {
         const missingCourier = action.orders.some(
@@ -1043,14 +1108,20 @@ export function OrdersPipelineManager({
           return;
         }
         const results = await Promise.all(
-          ids.map((id) => updateOrderStatusInDatabase(id, 'DISPATCHED'))
+          ids.map(async (id) => ({
+            id,
+            ok: await updateOrderStatusInDatabase(id, 'DISPATCHED').catch(() => false),
+          }))
         );
-        if (results.some((ok) => !ok)) {
-          showToast('Some orders failed to update to DISPATCHED in database. Please retry.', 'error');
+        const succeededIds = results.filter((r) => r.ok).map((r) => r.id);
+        const failedCount = ids.length - succeededIds.length;
+        if (succeededIds.length === 0) {
+          showToast('Failed to update orders to DISPATCHED in database. Please retry.', 'error');
+          return;
         }
         updateOrdersAndPersist((prev) =>
           prev.map((o) => {
-            if (!ids.includes(o.id)) return o;
+            if (!succeededIds.includes(o.id)) return o;
             return {
               ...o,
               stage: 'HANDED_OVER',
@@ -1067,20 +1138,36 @@ export function OrdersPipelineManager({
           })
         );
         setSelectedIds([]);
-        showToast(
-          `${ids.length} parcel(s) handed over to courier & moved to Delivery Tracker!`
-        );
+        if (failedCount > 0) {
+          showToast(
+            `${succeededIds.length} parcel(s) handed over, but ${failedCount} failed to update in database.`,
+            'error'
+          );
+        } else {
+          showToast(
+            `${succeededIds.length} parcel(s) handed over to courier & moved to Delivery Tracker!`
+          );
+        }
         break;
       }
 
       case 'CANCEL_ORDER': {
         const cancelReason = holdReasonInput?.trim() || 'Cancelled from Order Pipeline';
-        Promise.all(
-          action.orders.map((ord) => cancelOrderInDatabase(ord.id, cancelReason))
-        ).catch(() => {});
+        const cancelResults = await Promise.all(
+          action.orders.map(async (ord) => ({
+            id: ord.id,
+            ok: await cancelOrderInDatabase(ord.id, cancelReason).catch(() => false),
+          }))
+        );
+        const succeededIds = cancelResults.filter((r) => r.ok).map((r) => r.id);
+        const failedCount = ids.length - succeededIds.length;
+        if (succeededIds.length === 0) {
+          showToast('Failed to cancel order(s) in database. Please retry.', 'error');
+          return;
+        }
         updateOrdersAndPersist((prev) =>
           prev.map((o) =>
-            ids.includes(o.id)
+            succeededIds.includes(o.id)
               ? {
                   ...o,
                   stage: 'CANCELLED',
@@ -1091,9 +1178,16 @@ export function OrdersPipelineManager({
           )
         );
         setSelectedIds([]);
-        showToast(
-          `Order ${ids.join(', ')} cancelled and moved to Returns & Cancellations (Pending Restock).`
-        );
+        if (failedCount > 0) {
+          showToast(
+            `Cancelled ${succeededIds.length} order(s), but ${failedCount} failed to cancel in database.`,
+            'error'
+          );
+        } else {
+          showToast(
+            `Order ${succeededIds.join(', ')} cancelled and moved to Returns & Cancellations (Pending Restock).`
+          );
+        }
         break;
       }
     }
@@ -1374,6 +1468,7 @@ export function OrdersPipelineManager({
           setPendingAction({ type: 'CONFIRM_HANDOVER', orders: selectedOrders })
         }
         onPrintMemos={() => triggerIsolatedPrint('MEMOS', selectedOrders)}
+        onPrintCustomerNotes={handleBulkPrintCustomerNotes}
         onCancelSelected={() => setPendingAction({ type: 'CANCEL_ORDER', orders: selectedOrders })}
         onAssignStaffSelected={() =>
           setPendingAction({ type: 'ASSIGN_STAFF', orders: selectedOrders })
@@ -1424,6 +1519,7 @@ export function OrdersPipelineManager({
           onPageSizeChange={setPageSize}
           onPageChange={setCurrentPage}
           onPreviewMemo={(ord) => setPreviewMemoOrder(ord)}
+          onPreviewNote={(ord) => setPreviewNoteOrder(ord)}
           onInlineCourierChange={handleInlineCourierChange}
           onInlineStaffAssign={handleInlineStaffAssign}
           onAssignStaffModal={(ord) =>
@@ -1465,6 +1561,7 @@ export function OrdersPipelineManager({
           onPageSizeChange={setPageSize}
           onPageChange={setCurrentPage}
           onPreviewMemo={(ord) => setPreviewMemoOrder(ord)}
+          onPreviewNote={(ord) => setPreviewNoteOrder(ord)}
           onInlineCourierChange={handleInlineCourierChange}
           onInlineStaffAssign={handleInlineStaffAssign}
           onAssignStaffModal={(ord) =>
@@ -1506,6 +1603,7 @@ export function OrdersPipelineManager({
           onPageSizeChange={setPageSize}
           onPageChange={setCurrentPage}
           onPreviewMemo={(ord) => setPreviewMemoOrder(ord)}
+          onPreviewNote={(ord) => setPreviewNoteOrder(ord)}
           onInlineCourierChange={handleInlineCourierChange}
           onInlineStaffAssign={handleInlineStaffAssign}
           onAssignStaffModal={(ord) =>
@@ -1553,9 +1651,17 @@ export function OrdersPipelineManager({
         }}
       />
 
+      <CustomerNotePrintModal
+        isOpen={Boolean(previewNoteOrder)}
+        onClose={() => setPreviewNoteOrder(null)}
+        order={previewNoteOrder}
+        onPrintNote={handlePrintCustomerNote}
+      />
+
       <IsolatedPrintPortal
         printMode={printMode}
         orders={printingOrders}
+        customerNoteOptions={customerNotePrintOptions}
       />
     </div>
   );

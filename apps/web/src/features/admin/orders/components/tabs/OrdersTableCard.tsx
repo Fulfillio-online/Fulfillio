@@ -29,6 +29,7 @@ export interface OrdersTableCardProps {
   emptyMessage?: string;
   // Action handlers
   onPreviewMemo: (order: WarehousePipelineOrder) => void;
+  onPreviewNote?: (order: WarehousePipelineOrder) => void;
   onInlineCourierChange: (orderId: string, newCourier: CourierPartner) => void;
   onInlineStaffAssign?: (orderId: string, staffId: string | null) => void;
   onAssignStaffModal?: (order: WarehousePipelineOrder) => void;
@@ -66,6 +67,7 @@ export function OrdersTableCard({
   onPageChange,
   emptyMessage = 'No active warehouse orders found in this stage matching your filter.',
   onPreviewMemo,
+  onPreviewNote,
   onInlineCourierChange,
   onInlineStaffAssign,
   onAssignStaffModal,
@@ -129,6 +131,7 @@ export function OrdersTableCard({
               currentWorkerId={currentWorkerId}
               onToggleSelect={onToggleSelectRow}
               onPreviewMemo={onPreviewMemo}
+              onPreviewNote={onPreviewNote}
               onInlineCourierChange={onInlineCourierChange}
               onInlineStaffAssign={onInlineStaffAssign}
               onClaimOrder={onClaimOrder}
@@ -189,6 +192,7 @@ export function OrdersTableCard({
                   currentWorkerId={currentWorkerId}
                   onToggleSelect={onToggleSelectRow}
                   onPreviewMemo={onPreviewMemo}
+                  onPreviewNote={onPreviewNote}
                   onInlineCourierChange={onInlineCourierChange}
                   onInlineStaffAssign={onInlineStaffAssign}
                   onAssignStaffModal={onAssignStaffModal}

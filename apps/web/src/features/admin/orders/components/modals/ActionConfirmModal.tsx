@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { CheckCircle2, Loader2, ShieldAlert, UserCog } from 'lucide-react';
+import { CheckCircle2, Feather, Loader2, ShieldAlert, UserCog } from 'lucide-react';
 import { Modal } from '@/components/admin/AdminModal';
 import { CourierPartner, PendingConfirmationAction } from '../../types';
 import { HOLD_REASON_PRESETS } from '../../mockData';
@@ -212,6 +212,12 @@ export function ActionConfirmModal({
                   <div className="text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
                     {ord.sku} · Qty: {ord.qty} · Customer: {ord.customerName}
                   </div>
+                  {pendingAction.type === 'PRINT_AND_PACK' && ord.notes && ord.notes.trim() && (
+                    <div className="mt-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-orange-500/10 border border-orange-500/25 text-[10px] font-semibold text-orange-700 dark:text-orange-300 max-w-full">
+                      <Feather className="w-3 h-3 shrink-0" />
+                      <span className="truncate">Customer Note: {ord.notes}</span>
+                    </div>
+                  )}
                 </div>
               </div>
               <div className="text-right shrink-0">

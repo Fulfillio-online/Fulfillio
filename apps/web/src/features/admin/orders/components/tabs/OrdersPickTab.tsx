@@ -32,6 +32,7 @@ export interface OrdersPickTabProps {
   onPageChange: (page: number) => void;
   // Action callbacks
   onPreviewMemo: (order: WarehousePipelineOrder) => void;
+  onPreviewNote?: (order: WarehousePipelineOrder) => void;
   onInlineCourierChange: (orderId: string, newCourier: CourierPartner) => void;
   onInlineStaffAssign?: (orderId: string, staffId: string | null) => void;
   onAssignStaffModal?: (order: WarehousePipelineOrder) => void;
@@ -72,6 +73,7 @@ export function OrdersPickTab({
   onPageSizeChange,
   onPageChange,
   onPreviewMemo,
+  onPreviewNote,
   onInlineCourierChange,
   onInlineStaffAssign,
   onAssignStaffModal,
@@ -200,6 +202,7 @@ export function OrdersPickTab({
             : 'No orders are currently on hold/waiting in bin.'
         }
         onPreviewMemo={onPreviewMemo}
+        onPreviewNote={onPreviewNote}
         onInlineCourierChange={onInlineCourierChange}
         onInlineStaffAssign={onInlineStaffAssign}
         onAssignStaffModal={onAssignStaffModal}

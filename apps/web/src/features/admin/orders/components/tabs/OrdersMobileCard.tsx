@@ -6,6 +6,7 @@ import {
   Eye,
   AlertTriangle,
   Printer,
+  Feather,
   Truck,
   ChevronDown,
   PackageCheck,
@@ -24,6 +25,7 @@ export interface OrdersMobileCardProps {
   currentWorkerId?: string | null;
   onToggleSelect: (id: string) => void;
   onPreviewMemo: (order: WarehousePipelineOrder) => void;
+  onPreviewNote?: (order: WarehousePipelineOrder) => void;
   onInlineCourierChange: (orderId: string, newCourier: CourierPartner) => void;
   onInlineStaffAssign?: (orderId: string, staffId: string | null) => void;
   onClaimOrder?: (order: WarehousePipelineOrder) => void;
@@ -50,6 +52,7 @@ export function OrdersMobileCard({
   currentWorkerId = null,
   onToggleSelect,
   onPreviewMemo,
+  onPreviewNote,
   onInlineCourierChange,
   onInlineStaffAssign,
   onClaimOrder,
@@ -77,6 +80,8 @@ export function OrdersMobileCard({
   const handlePrintMemo = () => {
     onPreviewMemo(order);
   };
+
+  const hasCustomerNote = Boolean(order.notes && order.notes.trim().length > 0);
 
   const dateDisplay = formatOrderDate(order.createdAt);
   const activeStaffOptions = staffOptions.filter((s) => s.isActive !== false);
@@ -137,6 +142,15 @@ export function OrdersMobileCard({
               <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-orange-500/10 text-orange-600 dark:text-orange-400 border border-orange-500/20 tabular-nums">
                 ×{order.qty}
               </span>
+              {hasCustomerNote && (
+                <span
+                  className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-orange-500/10 text-orange-700 dark:text-orange-300 border border-orange-500/25"
+                  title={`Customer Note: ${order.notes}`}
+                >
+                  <Feather className="w-2.5 h-2.5 shrink-0" />
+                  <span>Note</span>
+                </span>
+              )}
             </div>
           </div>
 
@@ -212,14 +226,27 @@ export function OrdersMobileCard({
             </button>
           )}
           {order.stage === 'PACK' && (
-            <button
-              type="button"
-              onClick={() => onPrintAndPack(order)}
-              className="flex-1 h-9 px-3 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition-all cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Print 4x6&quot; &amp; Pack</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => onPrintAndPack(order)}
+                className="flex-1 h-9 px-3 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition-all cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print 4x6&quot; &amp; Pack</span>
+              </button>
+              {onPreviewNote && hasCustomerNote && (
+                <button
+                  type="button"
+                  onClick={() => onPreviewNote(order)}
+                  title="Print Customer Handwritten Note"
+                  className="h-9 px-2.5 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 text-orange-700 dark:text-orange-300 border border-orange-500/30 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer active:scale-[0.98]"
+                >
+                  <Feather className="w-3.5 h-3.5" />
+                  <span>Note</span>
+                </button>
+              )}
+            </>
           )}
           {order.stage === 'DISPATCH' && !order.isCourierBooked && (
             <button
@@ -436,11 +463,22 @@ export function OrdersMobileCard({
             <button
               type="button"
               onClick={handlePrintMemo}
-              className="py-2 px-3 rounded-xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:bg-slate-100 font-bold text-xs flex items-center justify-center gap-1.5"
+              className="py-2 px-3 rounded-xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:bg-slate-100 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               <span>Print Memo</span>
             </button>
+
+            {onPreviewNote && (
+              <button
+                type="button"
+                onClick={() => onPreviewNote(order)}
+                className="py-2 px-3 rounded-xl bg-orange-500/10 dark:bg-orange-500/15 border border-orange-500/30 text-orange-700 dark:text-orange-300 hover:bg-orange-500/20 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Feather className="w-3.5 h-3.5" />
+                <span>Print Note</span>
+              </button>
+            )}
           </div>
         </div>
       )}

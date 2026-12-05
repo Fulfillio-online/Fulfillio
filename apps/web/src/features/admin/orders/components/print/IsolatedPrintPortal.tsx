@@ -3,16 +3,24 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { UnifiedThermalSticker } from '@/features/shared/thermal-print/UnifiedThermalSticker';
+import {
+  CustomerNoteCard,
+  CustomerNotePrintOptions,
+} from '@/features/shared/thermal-print/CustomerNoteCard';
 import { WarehousePipelineOrder } from '../../types';
 
+export type IsolatedPrintMode = 'MEMOS' | 'PICK_SHEET' | 'MANIFEST' | 'CUSTOMER_NOTE' | null;
+
 interface IsolatedPrintPortalProps {
-  printMode: 'MEMOS' | 'PICK_SHEET' | 'MANIFEST' | null;
+  printMode: IsolatedPrintMode;
   orders: WarehousePipelineOrder[];
+  customerNoteOptions?: CustomerNotePrintOptions | null;
 }
 
 export function IsolatedPrintPortal({
   printMode,
   orders,
+  customerNoteOptions,
 }: IsolatedPrintPortalProps) {
   if (!printMode || orders.length === 0 || typeof document === 'undefined') {
     return null;
@@ -78,6 +86,7 @@ export function IsolatedPrintPortal({
                   `TRK-${courierLabel.slice(0, 3)}-${ord.id.replace(/\D/g, '') || ord.id.slice(-6)}`
                 }
                 items={stickerItems}
+                orderNote={ord.notes}
               />
             </div>
           );
@@ -114,6 +123,47 @@ export function IsolatedPrintPortal({
           </table>
         </div>
       )}
+
+      {printMode === 'CUSTOMER_NOTE' &&
+        orders.map((ord) => {
+          const isSingleCustom = orders.length === 1 && Boolean(customerNoteOptions);
+          const resolvedNoteText = isSingleCustom
+            ? customerNoteOptions!.noteText
+            : (ord.notes || '').trim();
+          const orderDate = ord.createdAtIso
+            ? new Date(ord.createdAtIso).toLocaleDateString('en-GB', {
+                day: '2-digit',
+                month: 'short',
+                year: 'numeric',
+              })
+            : undefined;
+
+          return (
+            <div key={ord.id} className="fulfillio-thermal-page-break">
+              <CustomerNoteCard
+                orderId={ord.id}
+                noteText={resolvedNoteText}
+                recipientName={
+                  isSingleCustom ? customerNoteOptions!.recipientName : ord.customerName
+                }
+                showRecipient={
+                  isSingleCustom ? customerNoteOptions!.showRecipient : Boolean(ord.customerName)
+                }
+                senderName={
+                  isSingleCustom
+                    ? customerNoteOptions!.senderName
+                    : ord.resellerName || ord.merchantName
+                }
+                showSender={isSingleCustom ? customerNoteOptions!.showSender : true}
+                storeName={ord.resellerName || ord.merchantName}
+                showOrderRef={isSingleCustom ? customerNoteOptions!.showOrderRef : true}
+                orderDate={orderDate}
+                theme={customerNoteOptions?.theme || 'botanical'}
+                font={customerNoteOptions?.font || 'signature'}
+              />
+            </div>
+          );
+        })}
 
       {printMode === 'MANIFEST' && (
         <div className="bg-white text-black p-6 font-sans text-xs max-w-2xl mx-auto space-y-4">

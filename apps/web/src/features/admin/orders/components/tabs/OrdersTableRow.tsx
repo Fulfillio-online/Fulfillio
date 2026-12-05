@@ -8,6 +8,7 @@ import {
   Eye,
   AlertTriangle,
   Printer,
+  Feather,
   Truck,
   CheckCircle2,
   XCircle,
@@ -28,6 +29,7 @@ export interface OrdersTableRowProps {
   currentWorkerId?: string | null;
   onToggleSelect: (id: string) => void;
   onPreviewMemo: (order: WarehousePipelineOrder) => void;
+  onPreviewNote?: (order: WarehousePipelineOrder) => void;
   onInlineCourierChange: (orderId: string, newCourier: CourierPartner) => void;
   onInlineStaffAssign?: (orderId: string, staffId: string | null) => void;
   onAssignStaffModal?: (order: WarehousePipelineOrder) => void;
@@ -55,6 +57,7 @@ export function OrdersTableRow({
   currentWorkerId = null,
   onToggleSelect,
   onPreviewMemo,
+  onPreviewNote,
   onInlineCourierChange,
   onInlineStaffAssign,
   onAssignStaffModal,
@@ -160,6 +163,13 @@ export function OrdersTableRow({
     onPreviewMemo(order);
   };
 
+  const handlePrintNote = () => {
+    setIsMenuOpen(false);
+    onPreviewNote?.(order);
+  };
+
+  const hasCustomerNote = Boolean(order.notes && order.notes.trim().length > 0);
+
   const dateDisplay = formatOrderDate(order.createdAt);
   const activeStaffOptions = staffOptions.filter((s) => s.isActive !== false);
   const isAssignedToMe = Boolean(
@@ -244,6 +254,15 @@ export function OrdersTableRow({
           >
             {order.customerAddress || order.city}
           </div>
+          {hasCustomerNote && (
+            <span
+              className="inline-flex items-center gap-1 mt-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-orange-500/10 text-orange-700 dark:text-orange-300 border border-orange-500/25 select-none max-w-full"
+              title={`Customer Note: ${order.notes}`}
+            >
+              <Feather className="w-2.5 h-2.5 shrink-0" />
+              <span className="truncate">Customer Note</span>
+            </span>
+          )}
         </div>
       </td>
 
@@ -414,6 +433,25 @@ export function OrdersTableRow({
                   <Printer className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
                   <span>Print Memo Invoice</span>
                 </button>
+
+                {/* Option 3: Print Customer Handwritten Note */}
+                {onPreviewNote && (
+                  <button
+                    type="button"
+                    onClick={handlePrintNote}
+                    className="w-full px-3 py-2 text-left text-navy-900 dark:text-slate-100 hover:bg-orange-50 dark:hover:bg-orange-950/30 flex items-center justify-between gap-2 transition-colors cursor-pointer font-semibold"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Feather className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" />
+                      <span className="truncate">Print Customer Note</span>
+                    </span>
+                    {hasCustomerNote && (
+                      <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded-full bg-orange-500/15 text-orange-700 dark:text-orange-300 border border-orange-500/30 shrink-0">
+                        Note
+                      </span>
+                    )}
+                  </button>
+                )}
 
                 <div className="border-t border-slate-100 dark:border-white/10 my-1" />
 

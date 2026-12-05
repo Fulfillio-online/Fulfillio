@@ -16,13 +16,28 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Atma:wght@400;500;600&family=Caveat:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,600&family=Dancing+Script:wght@500;600;700&family=Galada&family=Great+Vibes&display=swap"
+          rel="stylesheet"
+        />
         <script
           dangerouslySetInnerHTML={{
             __html: `
               (function() {
                 try {
                   var p = location.pathname;
-                  var themed = p === '/' || p === '/admin' || p.indexOf('/admin/') === 0;
+                  var themed =
+                    p === '/' ||
+                    p === '/login' ||
+                    p === '/admin' ||
+                    p.indexOf('/admin/') === 0 ||
+                    p === '/admin-login' ||
+                    p === '/merchant' ||
+                    p.indexOf('/merchant/') === 0 ||
+                    p === '/wms' ||
+                    p.indexOf('/wms/') === 0;
                   var mode = localStorage.getItem('fulfillio-theme');
                   var sysDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
                   var isDark = !themed || mode === 'dark' || ((!mode || mode === 'system') && sysDark);

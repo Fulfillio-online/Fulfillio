@@ -147,6 +147,8 @@ section[id] { scroll-margin-top: 72px; }
     color: #000000 !important;
     margin: 0 !important;
     padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   body.printing-single-invoice > *:not(#fulfillio-print-invoice-root),

@@ -43,6 +43,7 @@ interface PipelineFiltersBarProps {
   onBookCourier: () => void;
   onConfirmHandover: () => void;
   onPrintMemos: () => void;
+  onPrintCustomerNotes?: () => void;
   onCancelSelected: () => void;
   onAssignStaffSelected?: () => void;
   onClaimSelected?: () => void;
@@ -78,6 +79,7 @@ export function PipelineFiltersBar({
   onBookCourier,
   onConfirmHandover,
   onPrintMemos,
+  onPrintCustomerNotes,
   onCancelSelected,
   onAssignStaffSelected,
   onClaimSelected,
@@ -141,6 +143,7 @@ export function PipelineFiltersBar({
       return [
         { value: 'PRINT_AND_PACK', label: 'Print 4x6" & Move to Dispatch' },
         { value: 'PRINT_MEMOS', label: 'Print 4x6" Memos Only' },
+        { value: 'PRINT_CUSTOMER_NOTES', label: 'Print Customer Notes (Handwritten)' },
         { value: 'MARK_WAITING', label: 'Put on Hold' },
         { value: 'CANCEL', label: 'Cancel Orders' },
       ];
@@ -175,6 +178,9 @@ export function PipelineFiltersBar({
         break;
       case 'PRINT_MEMOS':
         onPrintMemos();
+        break;
+      case 'PRINT_CUSTOMER_NOTES':
+        onPrintCustomerNotes?.();
         break;
       case 'PRINT_MANIFEST':
         onPrintManifest();
