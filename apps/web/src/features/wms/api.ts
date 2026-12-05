@@ -1,6 +1,6 @@
 import { WmsOrder, WmsStage } from './types';
 import { INITIAL_WMS_ORDERS } from './mockData';
-import { getAuthHeaders } from '@/lib/warehouseSync';
+import { getAuthHeaders, handleUnauthorizedPortalResponse } from '@/lib/warehouseSync';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
 const STORAGE_KEY_ORDERS = 'fulfillio_wms_orders_v1';
@@ -21,7 +21,10 @@ async function safeFetch<T>(endpoint: string, options: RequestInit = {}): Promis
         ...(options.headers || {}),
       },
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      handleUnauthorizedPortalResponse(res.status);
+      return null;
+    }
     return (await res.json()) as T;
   } catch {
     return null; // Graceful fallback

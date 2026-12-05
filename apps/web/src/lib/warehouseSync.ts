@@ -630,14 +630,17 @@ export async function authenticateStaffLogin(
 const STAFF_PORTAL_ROLES = new Set(['SUPER_ADMIN', 'WAREHOUSE_OPERATOR', 'COURIER_AGENT']);
 const ORDERS_SYNC_TS_KEY = 'fulfillio_orders_sync_ts_v1';
 
-function readJwtRole(token: string): string | null {
+function readJwtPayload(token: string): { role: string | null; isExpired: boolean } | null {
   try {
     const parts = token.split('.');
     if (parts.length < 2) return null;
     const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
     const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
     const decoded = JSON.parse(atob(padded));
-    return typeof decoded?.role === 'string' ? decoded.role.toUpperCase() : null;
+    const role = typeof decoded?.role === 'string' ? decoded.role.toUpperCase() : null;
+    const expSec = typeof decoded?.exp === 'number' ? decoded.exp : null;
+    const isExpired = expSec !== null && expSec * 1000 <= Date.now() + 5_000;
+    return { role, isExpired };
   } catch {
     return null;
   }
@@ -650,13 +653,45 @@ function pickFirstTokenMatchingRoles(
   for (const raw of candidates) {
     const token = (raw || '').trim();
     if (!token) continue;
+    const payload = readJwtPayload(token);
+    if (payload?.isExpired) continue;
     if (!allowedRoles) return token;
-    const role = readJwtRole(token);
-    if (!role || allowedRoles.has(role)) {
+    if (!payload?.role || allowedRoles.has(payload.role)) {
       return token;
     }
   }
   return '';
+}
+
+let isRedirectingFor401 = false;
+
+export function handleUnauthorizedPortalResponse(status: number): void {
+  if (status !== 401 || typeof window === 'undefined' || isRedirectingFor401) return;
+  const pathname = window.location?.pathname || '';
+  if (
+    pathname.startsWith('/admin/login') ||
+    pathname.startsWith('/admin-login') ||
+    pathname.startsWith('/login') ||
+    pathname.startsWith('/wms/login') ||
+    pathname.startsWith('/merchant/login')
+  ) {
+    return;
+  }
+
+  isRedirectingFor401 = true;
+  if (pathname.startsWith('/admin')) {
+    clearActiveAdminSession();
+    window.location.replace('/admin/login?expired=1');
+  } else if (pathname.startsWith('/wms')) {
+    clearActiveWorkerSession();
+    clearActiveAdminSession();
+    window.location.replace('/login?role=staff&expired=1');
+  } else if (pathname.startsWith('/merchant')) {
+    clearActiveMerchantSession();
+    window.location.replace('/login?role=merchant&expired=1');
+  } else {
+    isRedirectingFor401 = false;
+  }
 }
 
 export function notifyOrdersCrossTabSync(source = 'OrdersSync'): void {
@@ -4359,6 +4394,7 @@ export async function fetchOrderByIdFromDatabase(
     });
     if (!res.ok) {
       console.warn(`[Sync] Failed to fetch order ${orderId} (HTTP ${res.status})`);
+      handleUnauthorizedPortalResponse(res.status);
       return null;
     }
     const data = await res.json();
@@ -4412,6 +4448,7 @@ export async function fetchOrdersFromDatabase(params?: {
     });
     if (!res.ok) {
       console.warn(`[Sync] Failed to fetch orders from database (HTTP ${res.status})`);
+      handleUnauthorizedPortalResponse(res.status);
       return [];
     }
     const data = await res.json();

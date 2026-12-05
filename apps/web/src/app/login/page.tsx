@@ -36,7 +36,10 @@ function LoginForm() {
     } else if (initialRoleParam === 'merchant') {
       setSelectedRole('MERCHANT');
     }
-  }, [initialRoleParam]);
+    if (searchParams.get('expired') === '1') {
+      setError('Your session expired. Please sign in again to load live orders.');
+    }
+  }, [initialRoleParam, searchParams]);
 
   const handleRoleSelect = (role: 'MERCHANT' | 'WAREHOUSE_OPERATOR') => {
     setSelectedRole(role);

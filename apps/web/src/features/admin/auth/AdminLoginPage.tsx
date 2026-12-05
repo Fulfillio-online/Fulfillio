@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Lock, Eye, EyeOff, AlertCircle, Sun, Moon } from 'lucide-react';
@@ -14,6 +14,15 @@ export function AdminLoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('expired') === '1') {
+        setError('Your admin session expired. Please sign in again to load live orders.');
+      }
+    }
+  }, []);
 
   const toggleTheme = () => {
     changeTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
