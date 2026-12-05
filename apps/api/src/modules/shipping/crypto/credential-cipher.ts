@@ -4,11 +4,24 @@ const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12;
 const VERSION_PREFIX = 'v1:';
 
+const DEV_FALLBACK_KEY = 'fulfillio-default-dev-courier-key-change-in-production';
+
 function getEncryptionKey(): Buffer {
-  const rawSecret =
+  const configured = (
     process.env.COURIER_ENCRYPTION_KEY ||
+    process.env.JWT_ACCESS_SECRET ||
     process.env.JWT_SECRET ||
-    'fulfillio-default-dev-courier-key-change-in-production';
+    ''
+  ).trim();
+  if (
+    process.env.NODE_ENV === 'production' &&
+    (!configured || configured === DEV_FALLBACK_KEY || configured === 'change-me-in-production' || configured.length < 24)
+  ) {
+    throw new Error(
+      'FATAL: COURIER_ENCRYPTION_KEY (or strong JWT_SECRET >= 24 chars) must be configured in production.',
+    );
+  }
+  const rawSecret = configured || DEV_FALLBACK_KEY;
   return crypto.createHash('sha256').update(rawSecret).digest();
 }
 

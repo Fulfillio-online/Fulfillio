@@ -36,6 +36,10 @@ export class StaffRepository {
     department?: string;
     role?: UserRole;
   }) {
+    if (filters?.role && !STAFF_ROLES.includes(filters.role)) {
+      return [];
+    }
+
     const where: any = {
       role: filters?.role ? filters.role : { in: STAFF_ROLES },
     };
@@ -174,9 +178,12 @@ export class StaffRepository {
   }
 
   async findById(id: string) {
+    const clean = (id || '').trim();
+    if (!clean) return null;
     return this.prisma.user.findFirst({
       where: {
-        OR: [{ id }, { staffCode: id.toUpperCase() }],
+        role: { in: STAFF_ROLES },
+        OR: [{ id: clean }, { staffCode: clean.toUpperCase() }],
       },
     });
   }

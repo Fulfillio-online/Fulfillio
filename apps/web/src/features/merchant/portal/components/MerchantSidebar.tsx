@@ -18,6 +18,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { MerchantProfileData, MerchantTab } from '../types';
+import { clearActiveMerchantSession } from '@/lib/warehouseSync';
 
 interface MerchantSidebarProps {
   activeTab?: MerchantTab;
@@ -202,11 +203,7 @@ export function MerchantSidebar({
             <Link
               href="/login"
               onClick={() => {
-                try {
-                  localStorage.removeItem('fulfillio_active_merchant_session_v1');
-                  localStorage.removeItem('fulfillio_merchant_token');
-                  localStorage.removeItem('fulfillio_token');
-                } catch {}
+                clearActiveMerchantSession();
               }}
               className="text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 font-semibold transition-colors flex items-center gap-1 cursor-pointer py-1 px-2 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/30"
             >

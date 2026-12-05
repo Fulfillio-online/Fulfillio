@@ -1,0 +1,417 @@
+import { describe, it } from 'node:test';
+import * as assert from 'node:assert/strict';
+import * as crypto from 'crypto';
+import * as bcrypt from 'bcrypt';
+import { BadRequestException, ForbiddenException, UnauthorizedException, ValidationPipe } from '@nestjs/common';
+import { CourierProvider, MemoPaperSize, OrderStatus, UserRole } from '@fulfillio/contracts';
+import { SteadfastAdapter } from '../shipping/adapters/steadfast.adapter';
+import { PathaoAdapter } from '../shipping/adapters/pathao.adapter';
+import { RedxAdapter } from '../shipping/adapters/redx.adapter';
+import { ShippingService } from '../shipping/shipping.service';
+import { decryptString, encryptString } from '../shipping/crypto/credential-cipher';
+import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { AuthService } from './auth.service';
+import { StaffService } from '../staff/staff.service';
+import { StaffRepository } from '../staff/staff.repository';
+import { computeOrderEarningNumbers } from '../billing/billing-helpers';
+import { validateOutboundWebhookUrl } from '../../common/utils/webhook-url.util';
+import { SubmitStockManageRequestDto } from '../inventory/dto/inventory.dto';
+import { compileInvoiceHtml } from '../../../../worker/src/templates/invoice.html';
+
+function makeExecutionContext(request: any) {
+  return {
+    getType: () => 'http',
+    getHandler: () => (() => {}),
+    getClass: () => class DummyController {},
+    switchToHttp: () => ({
+      getRequest: () => request,
+      getResponse: () => ({}),
+    }),
+  } as any;
+}
+
+describe('Codebase Audit Fixes — Regression Suite', () => {
+  describe('Courier Webhook Fail-Closed Verification & Secret Preservation', () => {
+    it('fails closed in Steadfast, Pathao, and RedX adapters when webhookSecret is unset', () => {
+      const baseCfg: any = {
+        provider: CourierProvider.STEADFAST,
+        baseUrl: 'https://portal.packzy.com/api/v1',
+        credentials: {},
+        webhookSecret: '',
+      };
+
+      assert.equal(new SteadfastAdapter().verifyWebhook(baseCfg, '{}', {}).valid, false);
+      assert.equal(
+        new PathaoAdapter().verifyWebhook({ ...baseCfg, provider: CourierProvider.PATHAO }, '{}', {}).valid,
+        false,
+      );
+      assert.equal(
+        new RedxAdapter().verifyWebhook({ ...baseCfg, provider: CourierProvider.REDX }, '{}', {}).valid,
+        false,
+      );
+    });
+
+    it('accepts valid HMAC / token signatures with timing-safe comparison', () => {
+      const secret = 'whsec_test_secret_123456';
+      const rawBody = JSON.stringify({ consignment_id: 99, status: 'delivered' });
+      const hmac = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+
+      const steadfast = new SteadfastAdapter();
+      assert.equal(
+        steadfast.verifyWebhook(
+          { provider: CourierProvider.STEADFAST, baseUrl: '', credentials: {}, webhookSecret: secret } as any,
+          rawBody,
+          { 'x-signature': hmac },
+        ).valid,
+        true,
+      );
+      assert.equal(
+        steadfast.verifyWebhook(
+          { provider: CourierProvider.STEADFAST, baseUrl: '', credentials: {}, webhookSecret: secret } as any,
+          rawBody,
+          { 'x-signature': '0'.repeat(hmac.length) },
+        ).valid,
+        false,
+      );
+
+      const pathao = new PathaoAdapter();
+      assert.equal(
+        pathao.verifyWebhook(
+          { provider: CourierProvider.PATHAO, baseUrl: '', credentials: {}, webhookSecret: secret } as any,
+          rawBody,
+          { 'x-pathao-signature': secret },
+        ).valid,
+        true,
+      );
+
+      const redx = new RedxAdapter();
+      assert.equal(
+        redx.verifyWebhook(
+          { provider: CourierProvider.REDX, baseUrl: '', credentials: {}, webhookSecret: secret } as any,
+          rawBody,
+          { 'api-access-token': `Bearer ${secret}` },
+        ).valid,
+        true,
+      );
+    });
+
+    it('rejects invalid webhook signatures WITHOUT poisoning idempotencyKey in webhook logs', async () => {
+      const loggedEntries: any[] = [];
+      const mockRepo: any = {
+        findIntegrationByProvider: async () => ({
+          provider: CourierProvider.STEADFAST,
+          status: 'CONNECTED',
+          isSandbox: false,
+          baseUrl: 'https://portal.packzy.com/api/v1',
+          encryptedCredentials: null,
+          webhookSecret: encryptString('real-secret-token'),
+        }),
+        findWebhookLogByIdempotencyKey: async () => null,
+        createWebhookLog: async (data: any) => {
+          loggedEntries.push(data);
+          return { id: 'log-1', ...data };
+        },
+      };
+
+      const steadfast = new SteadfastAdapter();
+      const service = new ShippingService(
+        mockRepo,
+        { getAdapter: () => steadfast } as any,
+        {} as any,
+      );
+
+      const raw = JSON.stringify({ consignment_id: 123, status: 'delivered' });
+      await assert.rejects(
+        () =>
+          service.processCourierWebhook(
+            CourierProvider.STEADFAST,
+            { consignment_id: 123, status: 'delivered' },
+            raw,
+            { 'x-signature': 'forged', 'idempotency-key': 'idem-key-1' },
+          ),
+        UnauthorizedException,
+      );
+
+      assert.equal(loggedEntries.length, 1);
+      assert.equal(loggedEntries[0].signatureValid, false);
+      assert.equal(loggedEntries[0].idempotencyKey, null);
+    });
+
+    it('preserves saved webhookSecret when upsertIntegration receives blank webhookSecret', async () => {
+      let persistedPayload: any = null;
+      const existingEncryptedSecret = encryptString('existing_secret_abc123');
+      const mockRepo: any = {
+        findIntegrationByProvider: async () => ({
+          provider: CourierProvider.STEADFAST,
+          displayName: 'Steadfast Courier',
+          status: 'CONNECTED',
+          isSandbox: false,
+          baseUrl: 'https://portal.packzy.com/api/v1',
+          encryptedCredentials: null,
+          webhookSecret: existingEncryptedSecret,
+        }),
+        upsertIntegration: async (_provider: any, data: any) => {
+          persistedPayload = data;
+          return {
+            id: 'int-1',
+            provider: CourierProvider.STEADFAST,
+            displayName: 'Steadfast Courier',
+            status: 'CONNECTED',
+            isSandbox: false,
+            baseUrl: 'https://portal.packzy.com/api/v1',
+            webhookSecret: existingEncryptedSecret,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+            ...data,
+          };
+        },
+        countActiveConsignmentsByProvider: async () => ({}),
+      };
+
+      const steadfast = new SteadfastAdapter();
+      const service = new ShippingService(
+        mockRepo,
+        { getAdapter: () => steadfast } as any,
+        {} as any,
+      );
+
+      await service.upsertIntegration(CourierProvider.STEADFAST, {
+        webhookSecret: '',
+        insideDhakaRate: 60,
+      });
+
+      assert.equal(persistedPayload.webhookSecret, undefined);
+    });
+  });
+
+  describe('JwtAuthGuard Live Subject Verification', () => {
+    const mockConfig: any = { get: () => 'dev-secret' };
+
+    it('rejects deactivated staff/users even with a valid unexpired JWT', async () => {
+      const mockJwt: any = {
+        verifyAsync: async () => ({ sub: 'usr-disabled', role: UserRole.WAREHOUSE_OPERATOR }),
+      };
+      const mockPrisma: any = {
+        user: {
+          findUnique: async () => ({ id: 'usr-disabled', isActive: false, role: UserRole.WAREHOUSE_OPERATOR }),
+        },
+      };
+      const guard = new JwtAuthGuard(mockJwt, mockConfig, mockPrisma);
+      await assert.rejects(
+        () => guard.canActivate(makeExecutionContext({ headers: { authorization: 'Bearer tok' } })),
+        UnauthorizedException,
+      );
+    });
+
+    it('rejects suspended merchant accounts even with a valid unexpired JWT', async () => {
+      const mockJwt: any = {
+        verifyAsync: async () => ({
+          sub: 'usr-m1',
+          merchantId: 'mrc-suspended',
+          merchantCode: 'MC-999',
+          role: UserRole.MERCHANT,
+        }),
+      };
+      const mockPrisma: any = {
+        user: {
+          findUnique: async () => ({ id: 'usr-m1', isActive: true, role: UserRole.MERCHANT }),
+        },
+        merchant: {
+          findUnique: async () => ({ status: 'SUSPENDED' }),
+        },
+      };
+      const guard = new JwtAuthGuard(mockJwt, mockConfig, mockPrisma);
+      await assert.rejects(
+        () => guard.canActivate(makeExecutionContext({ headers: { authorization: 'Bearer tok' } })),
+        UnauthorizedException,
+      );
+    });
+  });
+
+  describe('Worker PIN bcrypt Verification & Staff Exposure Protection', () => {
+    it('verifies bcrypt-hashed workerPin in AuthService.loginWithWorkerPin and rejects wrong PIN', async () => {
+      const hashedPin = await bcrypt.hash('4829', 10);
+      const mockAuthRepo: any = {
+        findOperatorByCodeOrEmail: async (code: string) =>
+          code === 'STF-001'
+            ? {
+                id: 'usr-op-1',
+                staffCode: 'STF-001',
+                email: 'op@fulfillio.online',
+                name: 'Operator One',
+                role: UserRole.WAREHOUSE_OPERATOR,
+                isActive: true,
+                workerPin: hashedPin,
+              }
+            : null,
+        touchLastActive: async () => ({}),
+      };
+      const mockJwt: any = { signAsync: async () => 'signed-jwt-token' };
+      const mockConfig: any = { get: () => 'dev-secret' };
+
+      const authService = new AuthService(mockAuthRepo, mockJwt, mockConfig);
+      const ok = await authService.loginWithWorkerPin('STF-001', '4829');
+      assert.equal(ok.accessToken, 'signed-jwt-token');
+      assert.equal(ok.user.staffCode, 'STF-001');
+
+      await assert.rejects(() => authService.loginWithWorkerPin('STF-001', '9999'), UnauthorizedException);
+    });
+
+    it('strips workerPin from StaffService DTO output and scopes StaffRepository.findMany to staff roles', async () => {
+      let queryCalls = 0;
+      let capturedWhere: any = null;
+      const mockPrisma: any = {
+        user: {
+          findMany: async ({ where }: any) => {
+            queryCalls += 1;
+            capturedWhere = where;
+            return [];
+          },
+          count: async () => 0,
+        },
+      };
+      const staffRepo = new StaffRepository(mockPrisma);
+
+      // Explicitly requesting SUPER_ADMIN or MERCHANT must immediately return [] without querying Prisma
+      const blocked = await staffRepo.findMany({ role: UserRole.SUPER_ADMIN });
+      assert.deepEqual(blocked, []);
+      assert.equal(queryCalls, 0);
+
+      // Unfiltered staff listing strictly scopes to WAREHOUSE_OPERATOR + COURIER_AGENT
+      await staffRepo.findMany({});
+      assert.equal(queryCalls, 1);
+      assert.deepEqual(capturedWhere.role, {
+        in: [UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT],
+      });
+
+      const staffService = new StaffService(
+        {
+          findById: async () => ({
+            id: 'stf-1',
+            staffCode: 'STF-001',
+            name: 'Worker',
+            email: 'w@fulfillio.online',
+            role: UserRole.WAREHOUSE_OPERATOR,
+            workerPin: '$2b$10$secretHashValue',
+            isActive: true,
+            assignedBins: [],
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          }),
+          findAssignedOrdersForStaff: async () => [],
+          findHandledOrdersForStaff: async () => [],
+          findRecentActivitiesForStaff: async () => [],
+          getBatchStaffStats: async () => new Map(),
+          findStaffOrdersAndActivities: async () => ({
+            assignedOrders: [],
+            handledOrders: [],
+            activities: [],
+          }),
+          getStaffWorkloadStats: async () => new Map(),
+        } as any,
+      );
+
+      const detail = await staffService.getStaffProfile('stf-1');
+      assert.equal(detail.profile.workerPin, null);
+    });
+  });
+
+  describe('Multi-Tenant Billing Transaction Reference & Inventory DTO Compatibility', () => {
+    it('generates distinct transactionRef values for two merchants sharing externalOrderId #1001', () => {
+      const m1 = computeOrderEarningNumbers(
+        { id: '11111111-aaaa-bbbb-cccc-000000000001', merchantId: 'm-1', externalOrderId: '#1001', totalAmount: 1500, items: [] },
+        { merchantCode: 'MC-101', baseHandlingFee: 50 },
+      );
+      const m2 = computeOrderEarningNumbers(
+        { id: '22222222-dddd-eeee-ffff-000000000002', merchantId: 'm-2', externalOrderId: '#1001', totalAmount: 1500, items: [] },
+        { merchantCode: 'MC-202', baseHandlingFee: 50 },
+      );
+
+      assert.notEqual(m1.transactionRef, m2.transactionRef);
+      assert.ok(m1.transactionRef.includes('MC101'));
+      assert.ok(m2.transactionRef.includes('MC202'));
+    });
+
+    it('accepts StockAdjustmentItemDto with previousQuantity under strict ValidationPipe', async () => {
+      const pipe = new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true });
+      const payload = {
+        operationType: 'ADJUST',
+        adjustments: [{ variantId: 'var-1', newQuantity: 25, previousQuantity: 20 }],
+      };
+      const transformed = await pipe.transform(payload, {
+        type: 'body',
+        metatype: SubmitStockManageRequestDto,
+      });
+      assert.equal(transformed.adjustments[0].previousQuantity, 20);
+      assert.equal(transformed.adjustments[0].newQuantity, 25);
+    });
+  });
+
+  describe('SSRF IPv6-Mapped Address Protection & Invoice HTML XSS Escaping', () => {
+    it('blocks IPv4-mapped IPv6, NAT64, and cloud metadata IPv6 URLs', async () => {
+      const blockedUrls = [
+        'https://[::ffff:127.0.0.1]/webhook',
+        'https://[::ffff:7f00:1]/webhook',
+        'https://[::ffff:169.254.169.254]/latest/meta-data/',
+        'https://[::ffff:a9fe:a9fe]/latest/meta-data/',
+        'https://[64:ff9b::10.0.0.1]/hook',
+        'https://[2002:0a00:0001::1]/hook',
+        'https://[fc00::1]/hook',
+      ];
+      for (const url of blockedUrls) {
+        await assert.rejects(
+          () => validateOutboundWebhookUrl(url),
+          BadRequestException,
+          `Expected ${url} to be blocked`,
+        );
+      }
+    });
+
+    it('escapes HTML/script/style injection payloads in compiled invoice HTML', () => {
+      const html = compileInvoiceHtml({
+        orderId: 'ORD-100<script>alert(1)</script>',
+        memoCode: 'MEMO-DEFAULT',
+        template: {
+          paperSize: MemoPaperSize.THERMAL_4X6,
+          header: {
+            showLogo: false,
+            storeName: '<b>Shop</b>',
+            brandColor: '#123456;}</style><script>alert(2)</script>',
+            phone: '01700',
+            address: 'Dhaka',
+          },
+          fields: {
+            showBarcode: true,
+            showCourierSlip: true,
+            showCustomerNotes: true,
+            showSKU: true,
+            showUnitPrice: true,
+            showTaxTotal: true,
+          },
+          footer: {
+            terms: '<img src=x onerror=alert(3)>',
+            thankYouMessage: 'Thank you <script>x</script>',
+          },
+        },
+        merchant: { name: '<b>Shop</b>', phone: '01700', address: 'Dhaka' },
+        customer: {
+          name: '<script>fetch("http://169.254.169.254")</script>',
+          phone: '01800',
+          address: '<iframe src="file:///etc/passwd"></iframe>',
+          city: 'Dhaka',
+        },
+        items: [{ productTitle: '<svg onload=alert(4)>', sku: 'SKU-1', quantity: 1, unitPrice: 500, total: 500 }],
+        financials: { totalAmount: 500, codAmount: 500 },
+        compiledAt: '2026-12-04',
+      });
+
+      assert.equal(html.includes('<script>'), false);
+      assert.equal(html.includes('<iframe'), false);
+      assert.equal(html.includes('<svg onload'), false);
+      assert.equal(html.includes('<img src=x'), false);
+      assert.ok(html.includes('&lt;script&gt;'));
+      assert.ok(html.includes('&lt;img src=x'));
+      assert.ok(html.includes('#1e3a8a')); // Fallback color when brandColor injection attempted
+    });
+  });
+});

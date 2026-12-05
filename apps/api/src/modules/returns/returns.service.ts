@@ -5,13 +5,30 @@ import { StockMovementReason } from '@fulfillio/contracts';
 
 @Injectable()
 export class ReturnsService {
+  private readonly inFlightReturnOrders = new Set<string>();
+
   constructor(
     private readonly repository: ReturnsRepository,
     private readonly billingService: BillingService,
   ) {}
 
+  private async resolveOptionalScopedMerchantId(
+    merchantIdOrCode?: string,
+  ): Promise<{ matched: boolean; resolvedId?: string }> {
+    const clean = (merchantIdOrCode || '').trim();
+    if (!clean || clean.toUpperCase() === 'ALL') {
+      return { matched: true, resolvedId: undefined };
+    }
+    const resolvedId = await this.repository.resolveMerchantId(clean);
+    if (!resolvedId) {
+      return { matched: false, resolvedId: undefined };
+    }
+    return { matched: true, resolvedId };
+  }
+
   async listReturns(merchantIdOrCode?: string) {
-    const resolvedId = await this.repository.resolveMerchantId(merchantIdOrCode);
+    const { matched, resolvedId } = await this.resolveOptionalScopedMerchantId(merchantIdOrCode);
+    if (!matched) return [];
     const orders = await this.repository.listReturnedOrders(resolvedId);
 
     return orders.map((o) => ({
@@ -38,7 +55,8 @@ export class ReturnsService {
   }
 
   async listCancelledOrders(merchantIdOrCode?: string) {
-    const resolvedId = await this.repository.resolveMerchantId(merchantIdOrCode);
+    const { matched, resolvedId } = await this.resolveOptionalScopedMerchantId(merchantIdOrCode);
+    if (!matched) return [];
     const orders = await this.repository.listCancelledOrders(resolvedId);
 
     return orders.map((o) => {
@@ -117,7 +135,8 @@ export class ReturnsService {
   }
 
   async listRecoveryLedger(merchantIdOrCode?: string) {
-    const resolvedId = await this.repository.resolveMerchantId(merchantIdOrCode);
+    const { matched, resolvedId } = await this.resolveOptionalScopedMerchantId(merchantIdOrCode);
+    if (!matched) return [];
     const logs = await this.repository.listRecoveryLedger(resolvedId);
 
     const runningVariantStock = new Map<string, number>();
@@ -163,7 +182,7 @@ export class ReturnsService {
             ? log.referenceId
             : `#${log.referenceId}`
           : '—',
-        merchantCode: merchant?.merchantCode || 'MC-101',
+        merchantCode: merchant?.merchantCode || '—',
         merchantName: merchant?.businessName || 'Merchant',
         productTitle: product?.title || 'Product',
         fullSku: log.variant?.sku || 'SKU-N/A',
@@ -182,55 +201,91 @@ export class ReturnsService {
   }
 
   async getReturnStats(merchantIdOrCode?: string) {
-    const resolvedId = await this.repository.resolveMerchantId(merchantIdOrCode);
+    const { matched, resolvedId } = await this.resolveOptionalScopedMerchantId(merchantIdOrCode);
+    if (!matched) {
+      return {
+        totalReturnedOrders: 0,
+        totalCancelledOrders: 0,
+        pendingRestockCount: 0,
+        restockedUnits: 0,
+        damagedUnits: 0,
+        returnRate: 0,
+      };
+    }
     return this.repository.getReturnAuditStats(resolvedId);
   }
 
   async processInboundRTO(orderId: string, isUndamaged: boolean, reasonNotes?: string) {
-    const { alreadyProcessed } = await this.repository.findOrderReturnProcessingState(orderId);
+    const { order: stateOrder, alreadyProcessed } =
+      await this.repository.findOrderReturnProcessingState(orderId);
     if (alreadyProcessed) {
       throw new BadRequestException(
         `Return stock for order '${orderId}' has already been processed.`,
       );
     }
 
-    const order = await this.repository.markOrderReturned(orderId);
-    const shouldReleaseReserved = [
-      'ALLOCATED',
-      'PICKING',
-      'PACKED',
-      'ON_HOLD_FRAUD',
-    ].includes((order as any).previousStatus || '');
-
-    for (const item of order.items) {
-      if (!item.variantId) continue;
-      await this.repository.restockOrQuarantineVariant(
-        order.merchantId,
-        order.id,
-        item.variantId,
-        item.quantity,
-        isUndamaged,
-        reasonNotes,
-        shouldReleaseReserved,
+    const disallowedRtoStatuses = ['CANCELLED', 'ON_HOLD_STOCK', 'PENDING'];
+    if (disallowedRtoStatuses.includes(String(stateOrder.status))) {
+      throw new BadRequestException(
+        `Cannot process inbound RTO for order '${orderId}' in status '${stateOrder.status}'.`,
       );
     }
+
+    if (this.inFlightReturnOrders.has(stateOrder.id)) {
+      throw new BadRequestException(
+        `Return intake for order '${stateOrder.id}' is already in progress.`,
+      );
+    }
+    this.inFlightReturnOrders.add(stateOrder.id);
 
     try {
-      await this.billingService.reverseOrderEarning(
-        order.id,
-        reasonNotes || 'Customer returned product (RTO intake) — earning refunded',
-      );
-    } catch (err: any) {
-      console.warn('[ReturnsService] Billing earning reversal notice:', err?.message || err);
-    }
+      const recheck = await this.repository.findOrderReturnProcessingState(stateOrder.id);
+      if (recheck.alreadyProcessed) {
+        throw new BadRequestException(
+          `Return stock for order '${orderId}' has already been processed.`,
+        );
+      }
 
-    return {
-      orderId: order.id,
-      status: 'RETURNED',
-      restockedToSellable: isUndamaged,
-      routedToDamagedQuarantine: !isUndamaged,
-      processedAt: new Date().toISOString(),
-    };
+      const order = await this.repository.markOrderReturned(stateOrder.id);
+      const shouldReleaseReserved = [
+        'ALLOCATED',
+        'PICKING',
+        'PACKED',
+        'ON_HOLD_FRAUD',
+      ].includes((order as any).previousStatus || '');
+
+      for (const item of order.items) {
+        if (!item.variantId) continue;
+        await this.repository.restockOrQuarantineVariant(
+          order.merchantId,
+          order.id,
+          item.variantId,
+          item.quantity,
+          isUndamaged,
+          reasonNotes,
+          shouldReleaseReserved,
+        );
+      }
+
+      try {
+        await this.billingService.reverseOrderEarning(
+          order.id,
+          reasonNotes || 'Customer returned product (RTO intake) — earning refunded',
+        );
+      } catch (err: any) {
+        console.warn('[ReturnsService] Billing earning reversal notice:', err?.message || err);
+      }
+
+      return {
+        orderId: order.id,
+        status: 'RETURNED',
+        restockedToSellable: isUndamaged,
+        routedToDamagedQuarantine: !isUndamaged,
+        processedAt: new Date().toISOString(),
+      };
+    } finally {
+      this.inFlightReturnOrders.delete(stateOrder.id);
+    }
   }
 
   async processDetailedQc(
@@ -242,60 +297,124 @@ export class ReturnsService {
       notes?: string;
     }>,
   ) {
-    const { alreadyProcessed } = await this.repository.findOrderReturnProcessingState(orderId);
+    if (!Array.isArray(decisions) || decisions.length === 0) {
+      throw new BadRequestException('Provide at least one QC decision item.');
+    }
+
+    const { order: stateOrder, alreadyProcessed } =
+      await this.repository.findOrderReturnProcessingState(orderId);
     if (alreadyProcessed) {
       throw new BadRequestException(
         `Return stock for order '${orderId}' has already been processed.`,
       );
     }
 
-    const order = await this.repository.markOrderReturned(orderId);
-    const shouldReleaseReserved = [
-      'ALLOCATED',
-      'PICKING',
-      'PACKED',
-      'ON_HOLD_FRAUD',
-    ].includes((order as any).previousStatus || '');
-
-    for (const d of decisions) {
-      if (d.restockGoodQty > 0) {
-        await this.repository.restockOrQuarantineVariant(
-          order.merchantId,
-          order.id,
-          d.variantId,
-          d.restockGoodQty,
-          true,
-          d.notes || 'QC Passed: Restocked to shelf',
-          shouldReleaseReserved,
-        );
-      }
-      if (d.quarantineDamageQty > 0) {
-        await this.repository.restockOrQuarantineVariant(
-          order.merchantId,
-          order.id,
-          d.variantId,
-          d.quarantineDamageQty,
-          false,
-          d.notes || 'QC Failed: Routed to Quarantine Bin',
-          shouldReleaseReserved && d.restockGoodQty <= 0,
-        );
-      }
+    const disallowedRtoStatuses = ['CANCELLED', 'ON_HOLD_STOCK', 'PENDING'];
+    if (disallowedRtoStatuses.includes(String(stateOrder.status))) {
+      throw new BadRequestException(
+        `Cannot process return QC for order '${orderId}' in status '${stateOrder.status}'.`,
+      );
     }
+
+    // Build expected quantity map per variantId from order.items to prevent phantom restocking
+    const allowedQtyByVariant = new Map<string, number>();
+    for (const item of stateOrder.items || []) {
+      if (!item.variantId) continue;
+      allowedQtyByVariant.set(
+        item.variantId,
+        (allowedQtyByVariant.get(item.variantId) || 0) + Math.max(0, Number(item.quantity) || 0),
+      );
+    }
+
+    const requestedQtyByVariant = new Map<string, number>();
+    for (const d of decisions) {
+      const goodQty = Math.round(Number(d?.restockGoodQty) || 0);
+      const dmgQty = Math.round(Number(d?.quarantineDamageQty) || 0);
+      if (goodQty < 0 || dmgQty < 0) {
+        throw new BadRequestException('QC quantities cannot be negative.');
+      }
+      if (!d?.variantId || !allowedQtyByVariant.has(d.variantId)) {
+        throw new BadRequestException(
+          `Variant '${d?.variantId || ''}' does not belong to order '${stateOrder.id}'.`,
+        );
+      }
+      const cumulative = (requestedQtyByVariant.get(d.variantId) || 0) + goodQty + dmgQty;
+      const maxAllowed = allowedQtyByVariant.get(d.variantId) || 0;
+      if (cumulative > maxAllowed) {
+        throw new BadRequestException(
+          `QC quantities for variant '${d.variantId}' (${cumulative}) exceed ordered quantity (${maxAllowed}).`,
+        );
+      }
+      requestedQtyByVariant.set(d.variantId, cumulative);
+    }
+
+    if (this.inFlightReturnOrders.has(stateOrder.id)) {
+      throw new BadRequestException(
+        `Return QC for order '${stateOrder.id}' is already in progress.`,
+      );
+    }
+    this.inFlightReturnOrders.add(stateOrder.id);
 
     try {
-      await this.billingService.reverseOrderEarning(
-        order.id,
-        'Customer return QC processed — earning refunded',
-      );
-    } catch (err: any) {
-      console.warn('[ReturnsService] Billing earning reversal notice:', err?.message || err);
-    }
+      const recheck = await this.repository.findOrderReturnProcessingState(stateOrder.id);
+      if (recheck.alreadyProcessed) {
+        throw new BadRequestException(
+          `Return stock for order '${orderId}' has already been processed.`,
+        );
+      }
 
-    return {
-      orderId: order.id,
-      status: 'RETURNED',
-      qcCompleted: true,
-      processedAt: new Date().toISOString(),
-    };
+      const order = await this.repository.markOrderReturned(stateOrder.id);
+      const shouldReleaseReserved = [
+        'ALLOCATED',
+        'PICKING',
+        'PACKED',
+        'ON_HOLD_FRAUD',
+      ].includes((order as any).previousStatus || '');
+
+      for (const d of decisions) {
+        const goodQty = Math.round(Number(d.restockGoodQty) || 0);
+        const dmgQty = Math.round(Number(d.quarantineDamageQty) || 0);
+        if (goodQty > 0) {
+          await this.repository.restockOrQuarantineVariant(
+            order.merchantId,
+            order.id,
+            d.variantId,
+            goodQty,
+            true,
+            d.notes || 'QC Passed: Restocked to shelf',
+            shouldReleaseReserved,
+          );
+        }
+        if (dmgQty > 0) {
+          await this.repository.restockOrQuarantineVariant(
+            order.merchantId,
+            order.id,
+            d.variantId,
+            dmgQty,
+            false,
+            d.notes || 'QC Failed: Routed to Quarantine Bin',
+            shouldReleaseReserved,
+          );
+        }
+      }
+
+      try {
+        await this.billingService.reverseOrderEarning(
+          order.id,
+          'Customer return QC processed — earning refunded',
+        );
+      } catch (err: any) {
+        console.warn('[ReturnsService] Billing earning reversal notice:', err?.message || err);
+      }
+
+      return {
+        orderId: order.id,
+        status: 'RETURNED',
+        qcCompleted: true,
+        processedAt: new Date().toISOString(),
+      };
+    } finally {
+      this.inFlightReturnOrders.delete(stateOrder.id);
+    }
   }
 }

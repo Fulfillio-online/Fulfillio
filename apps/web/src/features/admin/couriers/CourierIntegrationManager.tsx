@@ -160,13 +160,16 @@ export function CourierIntegrationManager() {
         if (updatedCourier.secretKey) credentials.secretKey = updatedCourier.secretKey;
       }
 
+      const cleanWebhookSecret = (updatedCourier.webhookSecret || '').trim();
       const saved = await shippingApi.saveIntegration(updatedCourier.code, {
         displayName: updatedCourier.name,
         status: updatedCourier.status,
         isSandbox: updatedCourier.status === 'SANDBOX' || updatedCourier.environment === 'Sandbox Test',
         baseUrl: updatedCourier.baseUrl,
         storeId: updatedCourier.storeId || null,
-        webhookSecret: updatedCourier.webhookSecret,
+        ...(cleanWebhookSecret && !cleanWebhookSecret.includes('••')
+          ? { webhookSecret: cleanWebhookSecret }
+          : {}),
         credentials,
         codChargePercent: updatedCourier.codChargePercent,
         insideDhakaRate: updatedCourier.insideDhakaRate,

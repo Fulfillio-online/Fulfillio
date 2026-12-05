@@ -12,12 +12,12 @@ interface EditProductPageProps {
 
 export default function EditProductPage({ params }: EditProductPageProps) {
   const { id } = use(params);
-  const { products, profile, updateProduct } = useMerchant();
+  const { products, profile, updateProduct, isLoadingProducts } = useMerchant();
 
   const product = products.find((p) => p.id === id || p.sku === id);
 
   if (!product) {
-    if (products.length === 0) {
+    if (isLoadingProducts) {
       return (
         <div className="rounded-2xl border border-slate-200 dark:border-white/10 p-12 text-center max-w-lg mx-auto my-12 bg-white dark:bg-navy-900/40 flex flex-col items-center justify-center">
           <Loader2 className="h-8 w-8 text-orange-500 animate-spin mb-3" />

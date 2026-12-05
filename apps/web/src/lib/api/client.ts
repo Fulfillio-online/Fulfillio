@@ -120,7 +120,20 @@ export async function fetchApi<T = any>(
       );
     }
 
-    return (await res.json()) as T;
+    if (res.status === 204 || res.status === 205) {
+      return undefined as T;
+    }
+
+    const text = await res.text();
+    if (!text) {
+      return undefined as T;
+    }
+
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      return text as unknown as T;
+    }
   } catch (err: any) {
     if (err instanceof ApiError) {
       throw err;

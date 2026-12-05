@@ -2,6 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { json, urlencoded } from 'express';
 import { AppModule } from './app.module';
+import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 
 function buildAllowedCorsOrigins(): Set<string> {
   const isProd = process.env.NODE_ENV === 'production';
@@ -31,10 +32,16 @@ async function bootstrap() {
   // and reliably populates req.rawBody for HMAC-SHA256 webhook signature verification.
   const app = await NestFactory.create(AppModule, { bodyParser: false });
 
-  // Hide Express fingerprint header and set defensive HTTP security headers
+  // Hide Express fingerprint header, configure proxy trust, and set defensive HTTP security headers
   const expressInstance = app.getHttpAdapter().getInstance();
   if (typeof expressInstance?.disable === 'function') {
     expressInstance.disable('x-powered-by');
+  }
+  if (
+    typeof expressInstance?.set === 'function' &&
+    (process.env.TRUST_PROXY === 'true' || process.env.NODE_ENV === 'production')
+  ) {
+    expressInstance.set('trust proxy', 1);
   }
   app.use((_req: any, res: any, next: () => void) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -73,7 +80,7 @@ async function bootstrap() {
       if (allowedOrigins.has(cleanOrigin) || fulfillioSubdomainPattern.test(cleanOrigin)) {
         return callback(null, true);
       }
-      return callback(new Error(`Origin '${origin}' is not allowed by CORS policy`), false);
+      return callback(null, false);
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -99,6 +106,9 @@ async function bootstrap() {
       forbidNonWhitelisted: true,
     }),
   );
+
+  app.useGlobalFilters(new HttpExceptionFilter());
+  app.enableShutdownHooks();
 
   const port = process.env.PORT || 4000;
   await app.listen(port);

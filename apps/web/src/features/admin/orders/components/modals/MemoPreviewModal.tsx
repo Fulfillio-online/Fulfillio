@@ -112,6 +112,7 @@ export function MemoPreviewModal({
               `TRK-${courierLabel.slice(0, 3)}-${order.id.replace(/\D/g, '') || order.id.slice(-6)}`
             }
             items={stickerItems}
+            orderNote={order.notes}
           />
         </div>
       </div>

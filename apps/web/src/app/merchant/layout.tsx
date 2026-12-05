@@ -2,7 +2,8 @@
 
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { CheckCircle2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, RefreshCw } from 'lucide-react';
+import { QueryProvider } from '@/lib/providers/QueryProvider';
 import { MerchantProvider, useMerchant } from '@/features/merchant/portal/MerchantContext';
 import { MerchantSidebar } from '@/features/merchant/portal/components/MerchantSidebar';
 import { MerchantHeader } from '@/features/merchant/portal/components/MerchantHeader';
@@ -17,7 +18,14 @@ function MerchantLayoutInner({ children }: { children: React.ReactNode }) {
     clearToast,
     isMobileSidebarOpen,
     setIsMobileSidebarOpen,
+    ordersError,
+    productsError,
+    memosError,
+    profileError,
+    refetchAll,
   } = useMerchant();
+
+  const activeError = profileError || productsError || ordersError || memosError;
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -54,6 +62,25 @@ function MerchantLayoutInner({ children }: { children: React.ReactNode }) {
         />
 
         <main className="flex-1 p-3.5 sm:p-6 lg:p-8 space-y-6 max-w-7xl w-full mx-auto min-w-0">
+          {activeError && (
+            <div className="p-3.5 sm:p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/80 border border-rose-300 dark:border-rose-500/40 text-rose-950 dark:text-rose-100 text-xs sm:text-sm font-semibold flex items-center justify-between gap-3 shadow-sm">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <AlertCircle className="h-5 w-5 text-rose-600 dark:text-rose-400 shrink-0" />
+                <span className="leading-snug truncate sm:whitespace-normal">
+                  Failed to sync latest data from server: {activeError}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void refetchAll()}
+                className="inline-flex items-center gap-1.5 text-rose-800 dark:text-rose-200 hover:text-rose-950 dark:hover:text-white text-xs font-bold px-3 py-1.5 rounded-lg bg-rose-100 dark:bg-rose-900/60 hover:bg-rose-200 dark:hover:bg-rose-800 transition-colors cursor-pointer shrink-0"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Retry</span>
+              </button>
+            </div>
+          )}
+
           {toastMessage && (
             <div className="p-3.5 sm:p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/90 border border-emerald-300 dark:border-emerald-500/40 text-emerald-950 dark:text-emerald-100 text-xs sm:text-sm font-semibold flex items-center justify-between shadow-md shadow-emerald-950/5 animate-in fade-in slide-in-from-top-2 duration-200">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -78,8 +105,10 @@ function MerchantLayoutInner({ children }: { children: React.ReactNode }) {
 
 export default function MerchantLayout({ children }: { children: React.ReactNode }) {
   return (
-    <MerchantProvider>
-      <MerchantLayoutInner>{children}</MerchantLayoutInner>
-    </MerchantProvider>
+    <QueryProvider>
+      <MerchantProvider>
+        <MerchantLayoutInner>{children}</MerchantLayoutInner>
+      </MerchantProvider>
+    </QueryProvider>
   );
 }

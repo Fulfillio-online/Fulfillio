@@ -1,13 +1,24 @@
-import { Injectable, CanActivate, ExecutionContext, UnauthorizedException } from '@nestjs/common';
+import {
+  Injectable,
+  CanActivate,
+  ExecutionContext,
+  Optional,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { PrismaService } from '../../../prisma/prisma.service';
+import { RedisService } from '../../../redis/redis.service';
 import { getJwtAccessSecret } from '../jwt-secret.util';
+import { verifyActiveJwtSubject } from './jwt-subject-verifier.util';
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
   constructor(
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly redis?: RedisService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -23,21 +34,25 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException('Missing Bearer token');
     }
 
+    let payload: any;
     try {
-      const payload = await this.jwtService.verifyAsync(token, {
+      payload = await this.jwtService.verifyAsync(token, {
         secret: getJwtAccessSecret(this.configService),
       });
-      request.user = payload;
-      request.authMethod = 'JWT';
-      if (payload.merchantId) {
-        request.merchant = {
-          id: payload.merchantId,
-          merchantCode: payload.merchantCode,
-        };
-      }
-      return true;
     } catch {
       throw new UnauthorizedException('Token is expired or invalid');
     }
+
+    await verifyActiveJwtSubject(payload, this.prisma, this.redis);
+
+    request.user = payload;
+    request.authMethod = 'JWT';
+    if (payload.merchantId) {
+      request.merchant = {
+        id: payload.merchantId,
+        merchantCode: payload.merchantCode,
+      };
+    }
+    return true;
   }
 }

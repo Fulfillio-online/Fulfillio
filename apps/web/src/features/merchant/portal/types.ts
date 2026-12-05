@@ -143,6 +143,7 @@ export interface MerchantOrderItem {
   phone: string;
   address: string;
   city?: string;
+  notes?: string;
   customerInitials?: string;
   customerEmail?: string;
   productId: string;
@@ -155,7 +156,19 @@ export interface MerchantOrderItem {
   advancePayment?: number;
   codAmount?: number;
   memoCode: string;
-  status: 'PENDING' | 'ALLOCATED' | 'PICKED' | 'PACKED' | 'DISPATCHED' | 'DELIVERED' | 'CANCELLED';
+  status:
+    | 'PENDING'
+    | 'ALLOCATED'
+    | 'PICKING'
+    | 'PICKED'
+    | 'PACKED'
+    | 'DISPATCHED'
+    | 'DELIVERED'
+    | 'PARTIAL_DELIVERED'
+    | 'RETURNED'
+    | 'ON_HOLD_STOCK'
+    | 'ON_HOLD_FRAUD'
+    | 'CANCELLED';
   courier: string;
   courierStatus?: string;
   trackingId?: string;
@@ -265,6 +278,7 @@ export interface MerchantProductItem {
 }
 
 export interface MerchantAsnItem {
+  variantId?: string;
   sku: string;
   title: string;
   expectedQty: number;

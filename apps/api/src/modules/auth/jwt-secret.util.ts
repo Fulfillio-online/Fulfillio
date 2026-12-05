@@ -40,27 +40,9 @@ export function getJwtAccessSecret(configService?: ConfigService): string {
   }
 
   if (isProd) {
-    if (strict) {
-      throw new Error(
-        '[Security] JWT_ACCESS_SECRET must be configured with a strong secret (>= 24 chars) in production.',
-      );
-    }
-    if (configured) {
-      if (!warnedAccess) {
-        warnedAccess = true;
-        console.error(
-          '[Security CRITICAL] JWT_ACCESS_SECRET is using a weak/placeholder value in production! Rotate it immediately to a strong random 32+ char secret.',
-        );
-      }
-      return configured;
-    }
-    if (!ephemeralProdAccessSecret) {
-      ephemeralProdAccessSecret = crypto.randomBytes(48).toString('hex');
-      console.error(
-        '[Security CRITICAL] JWT_ACCESS_SECRET is unset in production! Generated an ephemeral random secret for this process (sessions will reset on restart). Set JWT_ACCESS_SECRET in your deployment environment.',
-      );
-    }
-    return ephemeralProdAccessSecret;
+    throw new Error(
+      '[Security] JWT_ACCESS_SECRET must be configured with a strong non-placeholder secret (>= 24 chars) in production.',
+    );
   }
 
   if (!warnedAccess) {
@@ -90,27 +72,9 @@ export function getJwtRefreshSecret(configService?: ConfigService): string {
   }
 
   if (isProd) {
-    if (strict) {
-      throw new Error(
-        '[Security] JWT_REFRESH_SECRET must be configured with a strong secret (>= 24 chars) in production.',
-      );
-    }
-    if (configured) {
-      if (!warnedRefresh) {
-        warnedRefresh = true;
-        console.error(
-          '[Security CRITICAL] JWT_REFRESH_SECRET is using a weak/placeholder value in production! Rotate it immediately to a strong random 32+ char secret.',
-        );
-      }
-      return configured;
-    }
-    if (!ephemeralProdRefreshSecret) {
-      ephemeralProdRefreshSecret = crypto.randomBytes(48).toString('hex');
-      console.error(
-        '[Security CRITICAL] JWT_REFRESH_SECRET is unset in production! Generated an ephemeral random secret for this process. Set JWT_REFRESH_SECRET in your deployment environment.',
-      );
-    }
-    return ephemeralProdRefreshSecret;
+    throw new Error(
+      '[Security] JWT_REFRESH_SECRET must be configured with a strong non-placeholder secret (>= 24 chars) in production.',
+    );
   }
 
   if (!warnedRefresh) {

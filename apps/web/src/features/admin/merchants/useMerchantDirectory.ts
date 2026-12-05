@@ -476,18 +476,58 @@ export function useMerchantDirectory() {
     triggerToast(`Status changed to ${nextStatus}`);
   };
 
-  const handleBulkUpdateStatus = (merchantIds: string[], nextStatus: 'Active' | 'Suspended') => {
+  const handleBulkUpdateStatus = async (merchantIds: string[], nextStatus: 'Active' | 'Suspended') => {
+    const targets = merchants.filter(
+      (m) => merchantIds.includes(m.id) || (m.merchantCode && merchantIds.includes(m.merchantCode)),
+    );
+    const dbStatus = nextStatus === 'Active' ? 'APPROVED' : 'SUSPENDED';
+
+    const results = await Promise.all(
+      targets.map(async (m) => {
+        const targetIdentifier = m.merchantCode || m.id;
+        try {
+          const res = await fetch(
+            `${API_BASE}/merchants/${encodeURIComponent(targetIdentifier)}/status`,
+            {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+              body: JSON.stringify({ status: dbStatus }),
+            },
+          );
+          return { id: m.id, code: m.merchantCode, ok: res.ok };
+        } catch {
+          return { id: m.id, code: m.merchantCode, ok: false };
+        }
+      }),
+    );
+
+    const succeededKeys = new Set<string>();
+    for (const r of results) {
+      if (r.ok) {
+        succeededKeys.add(r.id);
+        if (r.code) succeededKeys.add(r.code);
+      }
+    }
+
+    if (succeededKeys.size === 0) {
+      triggerToast('Failed to update merchant status in database. Please retry.');
+      return;
+    }
+
     const updated = merchants.map((m) =>
-      merchantIds.includes(m.id) || (m.merchantCode && merchantIds.includes(m.merchantCode))
+      succeededKeys.has(m.id) || (m.merchantCode && succeededKeys.has(m.merchantCode))
         ? { ...m, status: nextStatus, verified: nextStatus === 'Active' }
         : m,
     );
     setMerchants(updated);
     syncMerchantDirectoryToProfiles(updated);
+
+    const okCount = results.filter((r) => r.ok).length;
+    const failCount = results.length - okCount;
     triggerToast(
-      `${nextStatus === 'Active' ? 'Approved' : 'Suspended'} ${merchantIds.length} merchant${
-        merchantIds.length > 1 ? 's' : ''
-      }`,
+      failCount > 0
+        ? `${nextStatus === 'Active' ? 'Approved' : 'Suspended'} ${okCount} merchant(s), ${failCount} failed.`
+        : `${nextStatus === 'Active' ? 'Approved' : 'Suspended'} ${okCount} merchant${okCount > 1 ? 's' : ''}`,
     );
   };
 

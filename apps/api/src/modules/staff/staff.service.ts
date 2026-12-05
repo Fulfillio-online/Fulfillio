@@ -3,6 +3,7 @@ import {
   BadRequestException,
   ConflictException,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import {
@@ -12,10 +13,14 @@ import {
   UserRole,
 } from '@fulfillio/contracts';
 import { StaffRepository } from './staff.repository';
+import { RedisService } from '../../redis/redis.service';
 
 @Injectable()
 export class StaffService {
-  constructor(private readonly staffRepo: StaffRepository) {}
+  constructor(
+    private readonly staffRepo: StaffRepository,
+    @Optional() private readonly redis?: RedisService,
+  ) {}
 
   private normalizeBins(bins?: string[] | null): string[] {
     if (!Array.isArray(bins)) return [];
@@ -45,7 +50,8 @@ export class StaffService {
       assignedStation: user.assignedStation || 'Pack Station 01',
       assignedZone: user.assignedZone || 'All Zones',
       assignedBins: Array.isArray(user.assignedBins) ? user.assignedBins : [],
-      workerPin: user.workerPin || null,
+      // Never expose plaintext/hashed workerPin in API responses
+      workerPin: null,
       isActive: user.isActive !== false,
       avatarUrl: user.avatarUrl || null,
       notes: user.notes || null,
@@ -140,6 +146,11 @@ export class StaffService {
         : UserRole.WAREHOUSE_OPERATOR;
 
     const passwordHash = await bcrypt.hash(password, 10);
+    const rawPin = dto.workerPin?.trim();
+    if (rawPin && rawPin.length < 4) {
+      throw new BadRequestException('Worker PIN must be at least 4 characters long.');
+    }
+    const workerPinHash = rawPin ? await bcrypt.hash(rawPin, 10) : null;
 
     const created = await this.staffRepo.create({
       staffCode,
@@ -147,7 +158,7 @@ export class StaffService {
       email,
       phone: dto.phone?.trim() || null,
       passwordHash,
-      workerPin: dto.workerPin?.trim() || null,
+      workerPin: workerPinHash,
       role: allowedRole,
       designation: dto.designation?.trim() || 'Warehouse Operator',
       department: dto.department?.trim() || 'Warehouse Operations',
@@ -166,6 +177,9 @@ export class StaffService {
     const existing = await this.staffRepo.findById(id);
     if (!existing) {
       throw new NotFoundException(`Staff member '${id}' not found.`);
+    }
+    if (existing.role === UserRole.SUPER_ADMIN || existing.role === UserRole.MERCHANT) {
+      throw new BadRequestException('Cannot modify non-staff user from Staff Management.');
     }
 
     const updateData: Record<string, any> = {};
@@ -200,7 +214,16 @@ export class StaffService {
     }
 
     if (dto.phone !== undefined) updateData.phone = dto.phone?.trim() || null;
-    if (dto.workerPin !== undefined) updateData.workerPin = dto.workerPin?.trim() || null;
+    if (dto.workerPin !== undefined) {
+      const cleanPin = dto.workerPin?.trim() || '';
+      if (!cleanPin) {
+        updateData.workerPin = null;
+      } else if (cleanPin.length < 4) {
+        throw new BadRequestException('Worker PIN must be at least 4 characters long.');
+      } else {
+        updateData.workerPin = await bcrypt.hash(cleanPin, 10);
+      }
+    }
     if (dto.designation !== undefined) updateData.designation = dto.designation?.trim() || null;
     if (dto.department !== undefined) updateData.department = dto.department?.trim() || null;
     if (dto.shift !== undefined) updateData.shift = dto.shift?.trim() || null;
@@ -218,11 +241,18 @@ export class StaffService {
           : UserRole.WAREHOUSE_OPERATOR;
     }
 
-    if (dto.password && dto.password.trim().length >= 4) {
-      updateData.passwordHash = await bcrypt.hash(dto.password.trim(), 10);
+    if (dto.password !== undefined && dto.password !== '') {
+      const trimmedPass = dto.password.trim();
+      if (trimmedPass.length < 4) {
+        throw new BadRequestException('Password must be at least 4 characters long.');
+      }
+      updateData.passwordHash = await bcrypt.hash(trimmedPass, 10);
     }
 
     const updated = await this.staffRepo.update(existing.id, updateData);
+    if (dto.isActive !== undefined || dto.role !== undefined) {
+      await this.redis?.del(`auth:user:active:${updated.id}`);
+    }
     const statsMap = await this.staffRepo.getStaffWorkloadStats([updated.id]);
     return this.toDto(updated, statsMap.get(updated.id));
   }
@@ -241,6 +271,7 @@ export class StaffService {
     }
 
     await this.staffRepo.delete(existing.id);
+    await this.redis?.del(`auth:user:active:${existing.id}`);
     return { success: true, id: existing.id };
   }
 
@@ -276,7 +307,7 @@ export class StaffService {
         displayOrderId: ord.externalOrderId || ord.id,
         orderStatus: ord.status,
         orderCreatedAt: ord.createdAt ? new Date(ord.createdAt).toISOString() : new Date().toISOString(),
-        merchantCode: ord.merchant?.merchantCode || 'MC-101',
+        merchantCode: ord.merchant?.merchantCode || '—',
         merchantName: ord.merchant?.businessName || 'Merchant',
         customerName: ord.customerName,
         customerPhone: ord.customerPhone,

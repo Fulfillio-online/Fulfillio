@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { X, Check, Warehouse, User } from 'lucide-react';
+import { X, Check, Warehouse, User, Lock, AlertCircle } from 'lucide-react';
 import { useWms } from '../WmsContext';
 import { staffApi, getCachedStaffDirectory } from '@/lib/api/staffApi';
+import { authenticateWorkerPin } from '@/lib/warehouseSync';
 import type { StaffProfileDto } from '@fulfillio/contracts';
 
 interface StationSwitchModalProps {
@@ -32,6 +33,9 @@ export function StationSwitchModal({ onClose }: StationSwitchModalProps) {
       ''
   );
   const [badgeScanInput, setBadgeScanInput] = useState('');
+  const [workerPin, setWorkerPin] = useState('');
+  const [pinError, setPinError] = useState<string | null>(null);
+  const [isVerifying, setIsVerifying] = useState(false);
 
   useEffect(() => {
     staffApi
@@ -43,11 +47,47 @@ export function StationSwitchModal({ onClose }: StationSwitchModalProps) {
       .catch(() => {});
   }, []);
 
-  const handleSave = () => {
+  const targetStaffSelected = staffOptions.find(
+    (s) => s.id === selectedStaffId || s.staffCode === selectedStaffId
+  );
+  const isSwitchingOperator = Boolean(
+    targetStaffSelected &&
+      activeWorker &&
+      targetStaffSelected.id !== activeWorker.id &&
+      targetStaffSelected.staffCode !== activeWorker.staffCode
+  );
+
+  const handleSave = async () => {
+    setPinError(null);
     const targetStation = AVAILABLE_STATIONS.find((s) => s.id === selectedStationId);
-    const targetStaff = staffOptions.find(
-      (s) => s.id === selectedStaffId || s.staffCode === selectedStaffId
-    );
+    const targetStaff = targetStaffSelected;
+
+    if (isSwitchingOperator && targetStaff) {
+      const cleanPin = workerPin.trim();
+      if (!cleanPin) {
+        setPinError(`Enter ${targetStaff.name}'s Worker PIN to switch operator.`);
+        return;
+      }
+      setIsVerifying(true);
+      const authRes = await authenticateWorkerPin(targetStaff.staffCode || targetStaff.email, cleanPin);
+      setIsVerifying(false);
+      if (!authRes.ok || !authRes.session) {
+        setPinError(authRes.error || 'Invalid Worker PIN. Operator switch blocked.');
+        return;
+      }
+
+      if (targetStation) {
+        updateStation(targetStation.name, targetStation.zone);
+      }
+      switchOperator(authRes.session.name, authRes.session.staffCode, {
+        ...authRes.session,
+        assignedStation: targetStation?.name || authRes.session.assignedStation || station.stationName,
+        assignedZone: targetStation?.zone || authRes.session.assignedZone || station.zone,
+        assignedBins: authRes.session.assignedBins || targetStaff.assignedBins || [],
+      });
+      onClose();
+      return;
+    }
 
     if (targetStation) {
       updateStation(targetStation.name, targetStation.zone);
@@ -65,6 +105,7 @@ export function StationSwitchModal({ onClose }: StationSwitchModalProps) {
         shift: targetStaff.shift || 'Morning (08:00 - 16:00)',
         assignedStation: targetStation?.name || targetStaff.assignedStation || station.stationName,
         assignedZone: targetStation?.zone || targetStaff.assignedZone || station.zone,
+        assignedBins: targetStaff.assignedBins || activeWorker?.assignedBins || [],
       });
     }
     onClose();
@@ -194,6 +235,37 @@ export function StationSwitchModal({ onClose }: StationSwitchModalProps) {
               ))}
             </div>
           </div>
+
+          {/* Worker PIN Verification when switching to another staff member */}
+          {isSwitchingOperator && targetStaffSelected && (
+            <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2">
+              <label className="text-xs font-bold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                <Lock className="h-3.5 w-3.5" />
+                <span>Verify Worker PIN for {targetStaffSelected.name} ({targetStaffSelected.staffCode})</span>
+              </label>
+              <input
+                type="password"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                placeholder="Enter 4–6 digit Worker PIN"
+                value={workerPin}
+                onChange={(e) => {
+                  setWorkerPin(e.target.value);
+                  if (pinError) setPinError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleSave();
+                }}
+                className="w-full px-3 py-2 bg-white dark:bg-navy-950 border border-amber-500/40 rounded-xl text-xs text-navy-900 dark:text-slate-100 focus:outline-none focus:border-orange-500 font-mono tracking-widest"
+              />
+              {pinError && (
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{pinError}</span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Footer */}
@@ -207,11 +279,12 @@ export function StationSwitchModal({ onClose }: StationSwitchModalProps) {
           </button>
           <button
             type="button"
+            disabled={isVerifying}
             onClick={handleSave}
-            className="px-5 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold transition-all shadow-md active:scale-95 flex items-center gap-1.5 cursor-pointer"
+            className="px-5 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 disabled:opacity-50 text-white text-xs font-bold transition-all shadow-md active:scale-95 flex items-center gap-1.5 cursor-pointer"
           >
             <Check className="h-4 w-4" />
-            <span>Apply Changes</span>
+            <span>{isVerifying ? 'Verifying PIN...' : 'Apply Changes'}</span>
           </button>
         </div>
       </div>

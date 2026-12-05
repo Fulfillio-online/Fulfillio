@@ -1,6 +1,16 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useRef,
+  useMemo,
+  useCallback,
+  ReactNode,
+} from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   MerchantAsnRecord,
   MerchantOrderItem,
@@ -12,100 +22,140 @@ import {
   MerchantSubcategoryItem,
   isOrderCancellable,
 } from './types';
-import { StockRequestItem } from './products/types';
-import { safeSetLocalStorage } from './products/utils/imageCompressor';
-import { CancelledOrderItemRecord, RecoveryLedgerEntry } from '@/features/admin/returns/types';
-import { STORAGE_KEY_STOCK_LEDGER } from '@/features/admin/products/mockData';
-import {
-  INITIAL_MERCHANT_PROFILE, INITIAL_MERCHANT_PRODUCTS, INITIAL_MERCHANT_ORDERS, INITIAL_MERCHANT_MEMOS,
-} from './mockData';
+import { StockRequestItem, StockManageRequestRecord } from './products/types';
 import { merchantApi } from './api';
 import {
   buildRevisionSnapshotFromMerchantProduct,
   computeRevisionDiff,
-  extractPendingEditFromApiProduct,
-  ProductPendingEditInfo,
 } from '@/lib/productRevision';
 import {
+  ActiveMerchantSession,
   getActiveMerchantSession,
-  getMerchantAsnsKey,
-  getMerchantMemosKey,
-  getMerchantOrdersKey,
-  getMerchantProductsKey,
-  getMerchantProfileKey,
-  getMerchantStockRequestsKey,
-  getStoredMerchantAsnsForCode,
-  getStoredMerchantMemosForCode,
-  getStoredMerchantOrdersForCode,
-  getStoredMerchantProductsForCode,
-  getStoredMerchantProfileForCode,
-  getStoredMerchantStockRequestsForCode,
-  syncMerchantOrderCancelledToAdmin,
-  syncMerchantOrderCreatedToAdmin,
-  syncMerchantProductsAddedToAdmin,
-  syncMerchantProductsDeletedToAdmin,
-  syncMerchantProfileToAdminDirectory,
-  syncMerchantProductUpdatedToAdmin,
-  syncMerchantProductRevisionToAdmin,
-  syncMerchantMemoToAdmin,
-  syncMerchantMemoDeletedToAdmin,
-  syncMerchantStockRequestToAdmin,
   getStoredMerchantCategoriesForCode,
   saveMerchantCategoriesForCode,
-  getMerchantCategoriesKey,
-  updateOrderStatusInDatabase,
-  cancelOrderInDatabase,
   getAuthHeaders,
 } from '@/lib/warehouseSync';
+import { clearMerchantQueryCache, merchantQueryKeys } from '@/lib/query-client';
 
-function getPayoutTimestamp(p?: Partial<PayoutAccount> | null): number {
-  if (!p) return 0;
-  const raw = p.updatedAt || p.submittedAt || p.verifiedAt;
-  if (!raw) return 0;
-  const ms = Date.parse(raw);
-  return Number.isFinite(ms) ? ms : 0;
+function buildEmptyProfile(session?: ActiveMerchantSession | null): MerchantProfileData {
+  return {
+    id: '',
+    merchantCode: session?.merchantCode || '',
+    ownerName: session?.ownerName || '',
+    storeName: session?.storeName || '',
+    email: session?.email || '',
+    phone: '',
+    location: '',
+    personalAddress: '',
+    status: 'PENDING',
+    verified: false,
+    baseHandlingFee: 45,
+    payoutMethod: 'Bank Transfer / bKash',
+    payoutSchedule: 'Weekly',
+    payoutAccount: {
+      provider: '',
+      accountHolder: session?.ownerName || '',
+      accountNumber: '',
+      branchName: '',
+      routingNumber: '',
+      bkashMerchantNumber: '',
+      chequeLeafUrl: '',
+      frequency: 'Weekly',
+      status: 'UNVERIFIED',
+    },
+    kycData: {
+      tradeLicenseNo: '',
+      nidNumber: '',
+      verificationStatus: 'UNVERIFIED',
+    },
+    socialChannels: [],
+  };
 }
 
-function hasPayoutCoordinates(p?: Partial<PayoutAccount> | null): boolean {
-  return Boolean(
-    p &&
-      (String(p.accountNumber || '').trim() ||
-        String(p.bkashMerchantNumber || '').trim())
-  );
+function mapApiStockManageRequest(
+  r: any,
+  fallbackCode: string,
+  fallbackStoreName = ''
+): StockManageRequestRecord {
+  const changes = r?.requestedChanges || {};
+  const origSnap = r?.originalSnapshot || {};
+  return {
+    id: r.id,
+    productId: r.productId,
+    merchantId: r.merchantId,
+    merchantCode: r.product?.merchant?.merchantCode || fallbackCode,
+    merchantName: r.product?.merchant?.businessName || fallbackStoreName,
+    productTitle: r.product?.title || 'Product',
+    productSku: r.product?.baseSku || '',
+    productImageUrl: r.product?.imageUrl || '',
+    currentTotalStock: Number(origSnap.totalStock ?? 0),
+    status: r.status || 'PENDING',
+    operationType: changes.operationType || 'ADJUST',
+    requestedQty:
+      changes.requestedQty !== undefined ? Number(changes.requestedQty) : undefined,
+    variantId: changes.variantId || undefined,
+    variantSku: changes.variantSku || undefined,
+    color: changes.color || undefined,
+    size: changes.size || undefined,
+    destination: changes.destination || undefined,
+    carrier: changes.carrier || undefined,
+    trackingRef: changes.trackingRef || undefined,
+    note: changes.note || undefined,
+    gatePassNo: changes.gatePassNo || undefined,
+    reason: changes.reason || r.reason || '',
+    rejectionReason: r.rejectionReason || undefined,
+    newVariants: Array.isArray(changes.newVariants) ? changes.newVariants : [],
+    adjustments: Array.isArray(changes.adjustments) ? changes.adjustments : [],
+    createdAt: r.createdAt || new Date().toISOString(),
+    reviewedAt: r.reviewedAt || undefined,
+  };
 }
 
-function pickFresherPayout(localPayout: PayoutAccount, serverPayout?: PayoutAccount): PayoutAccount {
-  if (!serverPayout) return localPayout;
-  const localHas = hasPayoutCoordinates(localPayout);
-  const serverHas = hasPayoutCoordinates(serverPayout);
-  if (serverHas && !localHas) return serverPayout;
-  if (localHas && !serverHas) return localPayout;
+type OrderStockItemOp = {
+  productId: string;
+  qty: number;
+  variantId?: string;
+  variantSku?: string;
+  color?: string;
+  size?: string;
+};
 
-  const localTs = getPayoutTimestamp(localPayout);
-  const serverTs = getPayoutTimestamp(serverPayout);
-  if (serverTs > 0 && localTs > 0) {
-    return serverTs >= localTs ? serverPayout : localPayout;
+function resolveVariantForStockOp(p: MerchantProductItem, it: OrderStockItemOp) {
+  const variants = p.variantsList || [];
+  if (variants.length === 0) return undefined;
+  const isGeneric = (s?: string) =>
+    ['', 'standard', 'free size', 'free', 'default', 'one size'].includes(
+      (s || '').trim().toLowerCase()
+    );
+  if (it.variantId) {
+    const byId = variants.find((v) => v.id === it.variantId);
+    if (byId) return byId;
   }
-  if (serverTs > 0 && localTs === 0) return serverPayout;
-  if (localTs > 0 && serverTs === 0) return localPayout;
-  if (serverHas) return serverPayout;
-  return localPayout;
-}
-
-function safeLocalStorageSet(key: string, value: string): void {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(key, value);
-  } catch (err) {
-    console.warn(`[Storage] Quota exceeded for "${key}", cleaning non-critical cache...`, err);
-    try {
-      const purgeKeys = ['fulfillio_temp_cache', 'fulfillio_audit_logs'];
-      purgeKeys.forEach((k) => localStorage.removeItem(k));
-      localStorage.setItem(key, value);
-    } catch {
-      // Gracefully prevent unhandled DOMException quota errors
-    }
+  if (it.variantSku) {
+    const targetSku = it.variantSku.trim().toUpperCase();
+    const bySku = variants.find((v) => v.variantSku?.trim().toUpperCase() === targetSku);
+    if (bySku) return bySku;
   }
+  if (it.color) {
+    const tColor = it.color.trim().toLowerCase();
+    const tSize = (it.size || '').trim().toLowerCase();
+    return (
+      variants.find(
+        (v) =>
+          (v.color || '').trim().toLowerCase() === tColor &&
+          (!tSize || (v.size || '').trim().toLowerCase() === tSize)
+      ) ||
+      variants.find(
+        (v) =>
+          (v.color || '').trim().toLowerCase() === tColor &&
+          isGeneric(tSize) &&
+          isGeneric(v.size)
+      ) ||
+      variants.find((v) => (v.color || '').trim().toLowerCase() === tColor)
+    );
+  }
+  if (variants.length === 1) return variants[0];
+  return undefined;
 }
 
 interface MerchantContextType {
@@ -115,26 +165,40 @@ interface MerchantContextType {
   memoList: ResellerMemo[];
   asns: MerchantAsnRecord[];
   stockRequests: StockRequestItem[];
-  stockManageRequests: import("./products/types").StockManageRequestRecord[];
+  stockManageRequests: StockManageRequestRecord[];
+  isLoadingOrders: boolean;
+  isLoadingProducts: boolean;
+  isLoadingMemos: boolean;
+  isLoadingProfile: boolean;
+  ordersError: string | null;
+  productsError: string | null;
+  memosError: string | null;
+  profileError: string | null;
+  refetchAll: () => Promise<void>;
   refreshStockManageRequests: () => Promise<void>;
   toastMessage: string | null;
   isMobileSidebarOpen: boolean;
   setIsMobileSidebarOpen: (open: boolean) => void;
   showToast: (msg: string) => void;
   clearToast: () => void;
-  updateProfile: (updated: Partial<MerchantProfileData>) => void;
+  updateProfile: (updated: Partial<MerchantProfileData>) => Promise<boolean>;
   adjustStock: (id: string, delta: number) => void;
-  deleteProduct: (id: string) => void;
+  deleteProduct: (id: string) => Promise<void>;
   addProducts: (newItems: MerchantProductItem[]) => Promise<{ ok: boolean; error?: string }>;
-  updateProduct: (id: string, updated: Partial<MerchantProductItem>) => Promise<{ ok: boolean; error?: string }>;
-  toggleProductStatus: (id: string) => void;
-  bulkUpdateStatus: (ids: string[], status: 'PUBLISHED' | 'DRAFT') => void;
-  bulkDeleteProducts: (ids: string[]) => void;
+  updateProduct: (
+    id: string,
+    updated: Partial<MerchantProductItem>
+  ) => Promise<{ ok: boolean; error?: string }>;
+  toggleProductStatus: (id: string) => Promise<void>;
+  bulkUpdateStatus: (ids: string[], status: 'PUBLISHED' | 'DRAFT') => Promise<void>;
+  bulkDeleteProducts: (ids: string[]) => Promise<void>;
   requestStockAdd: (productId: string, requestedQty: number, note?: string) => void;
   requestStockOperation: (
-    payload: import("./products/modals/ManageStockModal").SubmitStockRequestPayload
+    payload: import('./products/modals/ManageStockModal').SubmitStockRequestPayload
   ) => Promise<{ ok: boolean; error?: string }>;
-  manageProductVariantsAndStock: (payload: import("./products/types").ManageVariantsAndStockPayload) => Promise<{ ok: boolean; error?: string }>;
+  manageProductVariantsAndStock: (
+    payload: import('./products/types').ManageVariantsAndStockPayload
+  ) => Promise<{ ok: boolean; error?: string }>;
   cancelStockManageRequest: (requestId: string) => Promise<boolean>;
   requestEditAccess: (productId: string, reason: string) => Promise<boolean>;
   cancelPendingEdit: (productId: string) => Promise<boolean>;
@@ -156,293 +220,176 @@ interface MerchantContextType {
   ) => Promise<{ ok: boolean; error?: string }>;
   syncLocalOrdersToDatabase: () => Promise<{ uploaded: number; failed: number }>;
   cancelOrder: (orderId: string, reason?: string) => Promise<boolean>;
-  updateOrderStatus: (orderId: string, status: MerchantOrderItem['status']) => void;
-  createAsn: (newAsn: MerchantAsnRecord) => void;
-  saveMemo: (newMemo: ResellerMemo) => void;
-  setDefaultMemo: (id: string) => void;
-  deleteMemo: (id: string) => void;
+  updateOrderStatus: (orderId: string, status: MerchantOrderItem['status']) => Promise<void>;
+  createAsn: (newAsn: MerchantAsnRecord) => Promise<boolean>;
+  saveMemo: (newMemo: ResellerMemo) => Promise<void>;
+  setDefaultMemo: (id: string) => Promise<void>;
+  deleteMemo: (id: string) => Promise<void>;
   categories: MerchantCategoryItem[];
   addCategory: (item: { name: string; description?: string; subcategories?: string[] }) => void;
   updateCategory: (id: string, updated: Partial<MerchantCategoryItem>) => void;
   deleteCategory: (id: string) => void;
-  addSubcategory: (categoryId: string, subcategory: { name: string; description?: string }) => void;
-  updateSubcategory: (categoryId: string, subcategoryId: string, updated: Partial<MerchantSubcategoryItem>) => void;
+  addSubcategory: (
+    categoryId: string,
+    subcategory: { name: string; description?: string }
+  ) => void;
+  updateSubcategory: (
+    categoryId: string,
+    subcategoryId: string,
+    updated: Partial<MerchantSubcategoryItem>
+  ) => void;
   deleteSubcategory: (categoryId: string, subcategoryId: string) => void;
 }
 
 const MerchantContext = createContext<MerchantContextType | undefined>(undefined);
 
 export function MerchantProvider({ children }: { children: ReactNode }) {
-  const [profile, setProfile] = useState<MerchantProfileData>(() => {
-    if (typeof window !== 'undefined') {
-      const session = getActiveMerchantSession();
-      const code = session?.merchantCode || 'MC-101';
-      return getStoredMerchantProfileForCode(code);
-    }
-    return INITIAL_MERCHANT_PROFILE;
-  });
-  const [products, setProducts] = useState<MerchantProductItem[]>(() => {
-    if (typeof window !== 'undefined') {
-      const session = getActiveMerchantSession();
-      const code = session?.merchantCode || 'MC-101';
-      return getStoredMerchantProductsForCode(code);
-    }
-    return [];
-  });
-  const [orders, setOrders] = useState<MerchantOrderItem[]>(() => {
-    if (typeof window !== 'undefined') {
-      const session = getActiveMerchantSession();
-      const code = session?.merchantCode || 'MC-101';
-      return getStoredMerchantOrdersForCode(code);
-    }
-    return [];
-  });
-  const [memoList, setMemoList] = useState<ResellerMemo[]>([]);
-  const [asns, setAsns] = useState<MerchantAsnRecord[]>([]);
-  const [stockRequests, setStockRequests] = useState<StockRequestItem[]>([]);
-  const [stockManageRequests, setStockManageRequests] = useState<
-    import("./products/types").StockManageRequestRecord[]
-  >([]);
+  const queryClient = useQueryClient();
+
+  const [session, setSession] = useState<ActiveMerchantSession>(() =>
+    typeof window !== 'undefined'
+      ? getActiveMerchantSession()
+      : { merchantCode: '', email: '', storeName: '', ownerName: '' }
+  );
+  const merchantCode = (session.merchantCode || '').trim().toUpperCase();
+  const prevMerchantCodeRef = useRef<string>(merchantCode);
+
+  const [stockRequests] = useState<StockRequestItem[]>([]);
   const [categories, setCategories] = useState<MerchantCategoryItem[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const isCreatingOrderRef = useRef(false);
 
-  // Load active merchant session & scoped data
+  // Immediately wipe previous merchant's React Query cache on merchant switch or logout
   useEffect(() => {
-    const loadActiveMerchantWorkspace = async () => {
-      const session = getActiveMerchantSession();
-      const code = session.merchantCode || 'MC-101';
-      let resolvedCode = code;
-      const prof = getStoredMerchantProfileForCode(code);
-      let resolvedMerchantId: string | undefined = prof.id;
-      setProfile(prof);
+    const prev = prevMerchantCodeRef.current;
+    if (prev && prev !== merchantCode) {
+      clearMerchantQueryCache(prev);
+    }
+    if (!merchantCode) {
+      clearMerchantQueryCache();
+    }
+    prevMerchantCodeRef.current = merchantCode;
+  }, [merchantCode]);
 
-      try {
-        const [serverProfile, serverProds, serverOrds] = await Promise.all([
-          merchantApi.getProfile(),
-          merchantApi.getProducts(),
-          merchantApi.getOrders(),
-        ]);
-
-        if (serverProfile && serverProfile.merchantCode) {
-          const effectiveCode = serverProfile.merchantCode || code;
-          resolvedCode = effectiveCode;
-          resolvedMerchantId = serverProfile.id || resolvedMerchantId;
-          const reconciledPayout = pickFresherPayout(
-            prof.payoutAccount,
-            serverProfile.payoutAccount
-          );
-          const mergedProfile: MerchantProfileData = {
-            ...prof,
-            ...serverProfile,
-            merchantCode: effectiveCode,
-            storeName: serverProfile.storeName || prof.storeName || session.storeName || '',
-            ownerName: serverProfile.ownerName || prof.ownerName || session.ownerName || '',
-            email: serverProfile.email || prof.email || session.email || '',
-            payoutAccount: reconciledPayout,
-          };
-          setProfile(mergedProfile);
-          if (typeof window !== 'undefined') {
-            safeLocalStorageSet(
-              getMerchantProfileKey(effectiveCode),
-              JSON.stringify(mergedProfile)
-            );
-            if (session.merchantCode !== effectiveCode) {
-              safeLocalStorageSet(
-                'fulfillio_active_merchant_session_v1',
-                JSON.stringify({
-                  ...session,
-                  merchantCode: effectiveCode,
-                  storeName: mergedProfile.storeName,
-                  ownerName: mergedProfile.ownerName,
-                  email: mergedProfile.email,
-                })
-              );
-            }
-          }
-        }
-        if (serverProds && serverProds.length > 0) {
-          const localProds = getStoredMerchantProductsForCode(code);
-          const reconciled = serverProds.map((sp) => {
-            const localMatch = localProds.find((lp) => lp.id === sp.id || lp.sku === sp.sku);
-            if (localMatch) {
-              const serverApproved =
-                (sp.status === 'PUBLISHED' || sp.status === 'STOCK_STORED' || sp.status === 'APPROVED') &&
-                sp.bin &&
-                sp.bin !== 'Pending Approval' &&
-                sp.bin !== 'Assigned on intake';
-
-              const localApproved =
-                (localMatch.status === 'PUBLISHED' || localMatch.status === 'STOCK_STORED' || localMatch.status === 'APPROVED') &&
-                localMatch.bin &&
-                localMatch.bin !== 'Pending Approval' &&
-                localMatch.bin !== 'Assigned on intake';
-
-              const isApproved = serverApproved || localApproved;
-              const isDraft =
-                sp.status === 'DRAFT' ||
-                (localMatch.status === 'DRAFT' && sp.status !== 'STOCK_STORED' && sp.status !== 'APPROVED' && sp.status !== 'REJECTED');
-              const isRejected =
-                !isDraft &&
-                (sp.status === 'REJECTED' ||
-                  (localMatch.status === 'REJECTED' &&
-                    sp.status !== 'STOCK_STORED' &&
-                    sp.status !== 'APPROVED' &&
-                    sp.status !== 'PENDING_APPROVAL'));
-              const effectiveStock = sp.stock !== undefined ? sp.stock : localMatch.stock;
-              const isStockStored =
-                !isDraft &&
-                !isRejected &&
-                isApproved &&
-                (sp.status === 'STOCK_STORED' || localMatch.status === 'STOCK_STORED' || effectiveStock > 0);
-              const finalStatus = isDraft
-                ? ('DRAFT' as const)
-                : isRejected
-                  ? ('REJECTED' as const)
-                  : isStockStored
-                    ? ('STOCK_STORED' as const)
-                    : isApproved
-                      ? ('APPROVED' as const)
-                      : ('PENDING_APPROVAL' as const);
-              const finalBin = isApproved && !isRejected
-                ? (serverApproved ? sp.bin : localMatch.bin)
-                : 'Pending Approval';
-
-              return {
-                ...localMatch,
-                ...sp,
-                status: finalStatus,
-                bin: finalBin,
-                rejectionReason: isRejected
-                  ? (sp.rejectionReason ?? localMatch.rejectionReason)
-                  : undefined,
-                qcInspectionNotes: sp.qcInspectionNotes ?? localMatch.qcInspectionNotes,
-                declaredStock: sp.declaredStock ?? localMatch.declaredStock,
-                acceptedStock: sp.acceptedStock ?? localMatch.acceptedStock,
-                approvedAt: sp.approvedAt ?? localMatch.approvedAt,
-                editState: sp.editState ?? null,
-                pendingEdit: sp.pendingEdit ?? null,
-                lastEditRejectionReason: sp.lastEditRejectionReason,
-                stock: sp.stock !== undefined ? sp.stock : localMatch.stock,
-                imageUrl: (sp.imageUrl && sp.imageUrl.trim()) ? sp.imageUrl : localMatch.imageUrl,
-                images: (sp.images && sp.images.length > 0) ? sp.images : (localMatch.images || []),
-                colors: (sp.colors && sp.colors.length > 0) ? sp.colors : (localMatch.colors || sp.colors),
-              };
-            }
-            return sp;
-          });
-          const withDemoProducts =
-            code === 'MC-101'
-              ? [
-                  ...reconciled,
-                  ...INITIAL_MERCHANT_PRODUCTS.filter(
-                    (dp) => !reconciled.some((sp) => sp.id === dp.id || sp.sku === dp.sku)
-                  ),
-                ]
-              : reconciled;
-          setProducts(withDemoProducts);
-          if (typeof window !== 'undefined') {
-            safeSetLocalStorage(getMerchantProductsKey(code), JSON.stringify(withDemoProducts));
-          }
-        } else {
-          const localProds = getStoredMerchantProductsForCode(code);
-          const withDemoProducts =
-            code === 'MC-101'
-              ? [
-                  ...localProds,
-                  ...INITIAL_MERCHANT_PRODUCTS.filter(
-                    (dp) => !localProds.some((lp) => lp.id === dp.id || lp.sku === dp.sku)
-                  ),
-                ]
-              : localProds;
-          setProducts(withDemoProducts);
-        }
-        if (serverOrds && serverOrds.length > 0) {
-          const withDemoOrders =
-            code === 'MC-101'
-              ? [
-                  ...serverOrds,
-                  ...INITIAL_MERCHANT_ORDERS.filter(
-                    (doItem) =>
-                      !serverOrds.some(
-                        (so) => so.id === doItem.id || so.orderNumber === doItem.orderNumber
-                      )
-                  ),
-                ]
-              : serverOrds;
-          setOrders(withDemoOrders);
-          if (typeof window !== 'undefined') {
-            safeSetLocalStorage(getMerchantOrdersKey(code), JSON.stringify(withDemoOrders));
-          }
-        } else {
-          const localOrds = getStoredMerchantOrdersForCode(code);
-          const withDemoOrders =
-            code === 'MC-101'
-              ? [
-                  ...localOrds,
-                  ...INITIAL_MERCHANT_ORDERS.filter(
-                    (doItem) =>
-                      !localOrds.some(
-                        (lo) => lo.id === doItem.id || lo.orderNumber === doItem.orderNumber
-                      )
-                  ),
-                ]
-              : localOrds;
-          setOrders(withDemoOrders);
-        }
-      } catch {
-        setProducts(getStoredMerchantProductsForCode(code));
-        setOrders(getStoredMerchantOrdersForCode(code));
-      }
-
-      const localMemos = getStoredMerchantMemosForCode(code, prof);
-      setMemoList(localMemos);
-      setAsns(getStoredMerchantAsnsForCode(code));
-      setStockRequests(getStoredMerchantStockRequestsForCode(code));
-      setCategories(getStoredMerchantCategoriesForCode(code));
-      try {
-        const remoteManageReqs = await merchantApi.getStockManageRequests(
-          resolvedMerchantId || resolvedCode
-        );
-        if (Array.isArray(remoteManageReqs)) {
-          const mapped = remoteManageReqs.map((r: any) =>
-            mapApiStockManageRequest(r, resolvedCode, prof?.storeName || '')
-          );
-          setStockManageRequests(mapped);
-        }
-      } catch {}
+  // Listen for session changes (login/logout/switch across tabs)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncSession = () => {
+      const next = getActiveMerchantSession();
+      setSession((curr) =>
+        curr.merchantCode === next.merchantCode && curr.email === next.email ? curr : next
+      );
     };
-
-    loadActiveMerchantWorkspace();
-
-    const handleExternalSync = (e: Event) => {
-      const ce = e as CustomEvent;
-      if (ce.detail?.source === 'MerchantContext') return;
-      loadActiveMerchantWorkspace();
-    };
-
-    window.addEventListener('fulfillio-warehouse-sync', handleExternalSync);
-    window.addEventListener('storage', handleExternalSync);
-
+    window.addEventListener('fulfillio-warehouse-sync', syncSession);
+    window.addEventListener('storage', syncSession);
     return () => {
-      window.removeEventListener('fulfillio-warehouse-sync', handleExternalSync);
-      window.removeEventListener('storage', handleExternalSync);
+      window.removeEventListener('fulfillio-warehouse-sync', syncSession);
+      window.removeEventListener('storage', syncSession);
     };
   }, []);
 
-  const showToast = (msg: string) => {
+  // Load merchant categories when merchantCode changes
+  useEffect(() => {
+    if (!merchantCode) {
+      setCategories([]);
+      return;
+    }
+    setCategories(getStoredMerchantCategoriesForCode(merchantCode));
+  }, [merchantCode]);
+
+  // TanStack React Query — PostgreSQL API as Single Source of Truth
+  const profileQuery = useQuery({
+    queryKey: merchantQueryKeys.profile(merchantCode),
+    queryFn: () => merchantApi.getProfile(merchantCode),
+    enabled: Boolean(merchantCode),
+  });
+
+  const productsQuery = useQuery({
+    queryKey: merchantQueryKeys.products(merchantCode),
+    queryFn: () => merchantApi.getProducts(merchantCode),
+    enabled: Boolean(merchantCode),
+  });
+
+  const ordersQuery = useQuery({
+    queryKey: merchantQueryKeys.orders(merchantCode),
+    queryFn: () => merchantApi.getOrders(merchantCode),
+    enabled: Boolean(merchantCode),
+  });
+
+  const memosQuery = useQuery({
+    queryKey: merchantQueryKeys.memos(merchantCode),
+    queryFn: () => merchantApi.getMemos(merchantCode),
+    enabled: Boolean(merchantCode),
+  });
+
+  const asnsQuery = useQuery({
+    queryKey: merchantQueryKeys.asns(merchantCode),
+    queryFn: () => merchantApi.getInboundAsns(merchantCode),
+    enabled: Boolean(merchantCode),
+  });
+
+  const stockManageRequestsQuery = useQuery({
+    queryKey: merchantQueryKeys.stockManageRequests(merchantCode),
+    queryFn: async () => {
+      const raw = await merchantApi.getStockManageRequests(merchantCode);
+      return raw.map((r: any) =>
+        mapApiStockManageRequest(r, merchantCode, session.storeName || '')
+      );
+    },
+    enabled: Boolean(merchantCode),
+  });
+
+  const profile = useMemo<MerchantProfileData>(
+    () => profileQuery.data || buildEmptyProfile(session),
+    [profileQuery.data, session]
+  );
+
+  const products = useMemo<MerchantProductItem[]>(
+    () => productsQuery.data ?? [],
+    [productsQuery.data]
+  );
+
+  const orders = useMemo<MerchantOrderItem[]>(
+    () => ordersQuery.data ?? [],
+    [ordersQuery.data]
+  );
+
+  const memoList = useMemo<ResellerMemo[]>(
+    () => memosQuery.data ?? [],
+    [memosQuery.data]
+  );
+
+  const asns = useMemo<MerchantAsnRecord[]>(
+    () => asnsQuery.data ?? [],
+    [asnsQuery.data]
+  );
+
+  const stockManageRequests = useMemo<StockManageRequestRecord[]>(
+    () => stockManageRequestsQuery.data ?? [],
+    [stockManageRequestsQuery.data]
+  );
+
+  const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     setTimeout(() => {
       setToastMessage((curr) => (curr === msg ? null : curr));
     }, 4000);
-  };
+  }, []);
 
-  const clearToast = () => setToastMessage(null);
+  const clearToast = useCallback(() => setToastMessage(null), []);
 
-  const updateProfile = (updated: Partial<MerchantProfileData>) => {
-    const session = typeof window !== 'undefined' ? getActiveMerchantSession() : null;
-    const effectiveCode = profile.merchantCode || session?.merchantCode || 'MC-101';
+  const refetchAll = useCallback(async () => {
+    if (!merchantCode) return;
+    await queryClient.invalidateQueries({ queryKey: merchantQueryKeys.scope(merchantCode) });
+  }, [merchantCode, queryClient]);
+
+  const updateProfile = async (updated: Partial<MerchantProfileData>): Promise<boolean> => {
+    const effectiveCode = profile.merchantCode || merchantCode;
+    if (!effectiveCode) {
+      showToast('No active merchant session.');
+      return false;
+    }
     const nowIso = new Date().toISOString();
     const normalizedPayout: PayoutAccount | undefined = updated.payoutAccount
       ? {
@@ -454,53 +401,35 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
         }
       : undefined;
 
-    const nextProfile: MerchantProfileData = {
-      ...profile,
-      ...updated,
-      merchantCode: effectiveCode,
-      ...(normalizedPayout ? { payoutAccount: normalizedPayout } : {}),
-    };
-
-    setProfile(nextProfile);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(getMerchantProfileKey(effectiveCode), JSON.stringify(nextProfile));
-      syncMerchantProfileToAdminDirectory(nextProfile);
-    }
-
-    merchantApi
-      .updateProfile({
-        ...updated,
-        merchantCode: effectiveCode,
-        ...(nextProfile.storeName ? { storeName: nextProfile.storeName } : {}),
-        ...(normalizedPayout ? { payoutAccount: normalizedPayout } : {}),
-      })
-      .catch(() => {});
-  };
-
-  const adjustStock = (id: string, delta: number) => {
-    setProducts((prev) => {
-      let updatedTarget: MerchantProductItem | null = null;
-      const next = prev.map((p) => {
-        if (p.id !== id) return p;
-        updatedTarget = { ...p, stock: Math.max(0, p.stock + delta) };
-        return updatedTarget;
+    try {
+      const saved = await merchantApi.updateProfile(
+        {
+          ...updated,
+          merchantCode: effectiveCode,
+          ...(updated.storeName ? { storeName: updated.storeName } : {}),
+          ...(normalizedPayout ? { payoutAccount: normalizedPayout } : {}),
+        },
+        effectiveCode
+      );
+      queryClient.setQueryData(merchantQueryKeys.profile(effectiveCode), saved);
+      await queryClient.invalidateQueries({
+        queryKey: merchantQueryKeys.profile(effectiveCode),
       });
-      if (typeof window !== 'undefined') {
-        safeLocalStorageSet(getMerchantProductsKey(profile.merchantCode), JSON.stringify(next));
-        if (updatedTarget) {
-          syncMerchantProductUpdatedToAdmin(updatedTarget, profile);
-        }
-      }
-      return next;
-    });
-    showToast('Stock count adjusted.');
+      return true;
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to update merchant profile.');
+      return false;
+    }
   };
 
-  const deleteProduct = (id: string) => {
+  const adjustStock = (_id: string, _delta: number) => {
+    showToast('Use Stock Requests to submit stock adjustments for warehouse approval.');
+  };
+
+  const deleteProduct = async (id: string) => {
     const target = products.find((p) => p.id === id);
     if (!target) return;
 
-    // Strict 0-Stock Rule: If warehouse has even 1 single unit in stock, product CANNOT be deleted!
     if ((target.stock || 0) >= 1) {
       showToast(
         `Cannot delete "${target.title}": Warehouse currently holds ${target.stock} pcs in stock. Product must have 0 stock before it can be deleted.`
@@ -508,18 +437,15 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    // When stock === 0, permanently delete from catalog and PostgreSQL database
-    setProducts((prev) => {
-      const deleted = prev.filter((p) => p.id === id);
-      const next = prev.filter((p) => p.id !== id);
-      if (typeof window !== 'undefined') {
-        safeLocalStorageSet(getMerchantProductsKey(profile.merchantCode), JSON.stringify(next));
-        syncMerchantProductsDeletedToAdmin(deleted);
-      }
-      return next;
-    });
+    const res = await merchantApi.deleteProduct(id, merchantCode);
+    if (!res.ok) {
+      showToast(res.error || `Failed to delete "${target.title}".`);
+      return;
+    }
 
-    merchantApi.deleteProduct(id).catch(() => {});
+    await queryClient.invalidateQueries({
+      queryKey: merchantQueryKeys.products(merchantCode),
+    });
     showToast(
       target.status === 'PENDING_APPROVAL'
         ? `Store request for "${target.title}" cancelled and removed.`
@@ -527,84 +453,43 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
     );
   };
 
-  const addProducts = async (newItems: MerchantProductItem[]): Promise<{ ok: boolean; error?: string }> => {
+  const addProducts = async (
+    newItems: MerchantProductItem[]
+  ): Promise<{ ok: boolean; error?: string }> => {
     const preparedItems: MerchantProductItem[] = newItems.map((item) => {
       const isDraft = item.status === 'DRAFT';
       return {
         ...item,
         status: isDraft ? ('DRAFT' as const) : ('PENDING_APPROVAL' as const),
-        bin: isDraft ? 'Pending Approval' : (item.bin || 'Pending Approval'),
+        bin: isDraft ? 'Pending Approval' : item.bin || 'Pending Approval',
       };
     });
 
-    let savedToDatabase = true;
-
-    // 1. Send directly to PostgreSQL backend (parallelized, no blocking full-catalog refetch)
-    const createdResults = await Promise.all(
-      preparedItems.map(async (it) => {
-        try {
-          const res = await merchantApi.createProduct(it);
-          if (!res.ok) {
-            savedToDatabase = false;
-            console.warn('[MerchantContext] createProduct server failed:', res.error);
-            return it;
-          }
-          const serverData = res.data;
-          if (!serverData?.id) return it;
-          return {
-            ...it,
-            id: serverData.id,
-            sku: serverData.baseSku || it.sku,
-            variantsList:
-              Array.isArray(serverData.variants) && serverData.variants.length > 0 && it.variantsList
-                ? it.variantsList.map((mv, idx) => ({
-                    ...mv,
-                    id: serverData.variants[idx]?.id || mv.id,
-                    variantSku: serverData.variants[idx]?.sku || mv.variantSku,
-                  }))
-                : it.variantsList,
-          };
-        } catch (err: any) {
-          savedToDatabase = false;
-          console.warn('[MerchantContext] createProduct network exception:', err);
-          return it;
-        }
-      })
+    const results = await Promise.all(
+      preparedItems.map((it) => merchantApi.createProduct(it, merchantCode))
     );
 
-    // Only sync submitted (PENDING_APPROVAL) products to Admin! Drafts are strictly private to Merchant.
-    const itemsForAdminSync = createdResults.filter((it) => it.status === 'PENDING_APPROVAL');
+    const firstFailure = results.find((r) => !r.ok);
+    const anySuccess = results.some((r) => r.ok);
 
-    // 2. Optimistic state update & local cache sync (instant UI response)
-    setProducts((prev) => {
-      const filtered = prev.filter(
-        (p) => !createdResults.some((pi) => pi.sku === p.sku || pi.id === p.id)
-      );
-      const next = [...createdResults, ...filtered];
-      if (typeof window !== 'undefined') {
-        safeSetLocalStorage(getMerchantProductsKey(profile.merchantCode), JSON.stringify(next));
-        if (itemsForAdminSync.length > 0) {
-          syncMerchantProductsAddedToAdmin(itemsForAdminSync, profile);
-        }
-      }
-      return next;
-    });
+    if (anySuccess) {
+      await queryClient.invalidateQueries({
+        queryKey: merchantQueryKeys.products(merchantCode),
+      });
+    }
 
-    if (savedToDatabase) {
-      const hasDraft = createdResults.some((it) => it.status === 'DRAFT');
-      const hasPending = createdResults.some((it) => it.status === 'PENDING_APPROVAL');
-      if (hasDraft && !hasPending) {
-        showToast('Product saved as Draft. Visible only in your Merchant Dashboard.');
-      } else {
-        showToast('Product submitted for Admin Approval (Pending Review).');
-      }
+    if (firstFailure && !anySuccess) {
+      const errMsg = firstFailure.error || 'Failed to save product to database.';
+      showToast(errMsg);
+      return { ok: false, error: errMsg };
+    }
+
+    const hasDraft = preparedItems.some((it) => it.status === 'DRAFT');
+    const hasPending = preparedItems.some((it) => it.status === 'PENDING_APPROVAL');
+    if (hasDraft && !hasPending) {
+      showToast('Product saved as Draft. Visible only in your Merchant Dashboard.');
     } else {
-      const hasDraft = createdResults.some((it) => it.status === 'DRAFT');
-      showToast(
-        hasDraft
-          ? 'Product saved as Draft locally in your Merchant Dashboard.'
-          : 'Product saved locally as Pending Approval.'
-      );
+      showToast('Product submitted for Admin Approval (Pending Review).');
     }
 
     return { ok: true };
@@ -612,7 +497,7 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
 
   const updateProduct = async (
     id: string,
-    updated: Partial<MerchantProductItem>,
+    updated: Partial<MerchantProductItem>
   ): Promise<{ ok: boolean; error?: string }> => {
     const targetProduct = products.find((p) => p.id === id || p.sku === id);
 
@@ -645,8 +530,6 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
         targetProduct?.status === 'PUBLISHED' ||
         targetProduct?.stockAccepted === true);
 
-    // Published / Approved Product Edit Flow:
-    // Live published product remains unchanged; edits wait in Pending Approval until Admin approves.
     if (targetProduct && isTargetApprovedOrPublished) {
       const mergedProduct: MerchantProductItem = {
         ...targetProduct,
@@ -668,49 +551,21 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
         return { ok: false, error: msg };
       }
 
-      let pendingEdit: ProductPendingEditInfo = {
-        status: 'PENDING',
-        submittedAt: new Date().toISOString(),
-        changedFields: diff.changedFields,
-        originalSnapshot,
+      const res = await merchantApi.submitProductRevision(
+        targetProduct.id,
         proposedSnapshot,
-      };
-
-      try {
-        const res = await merchantApi.submitProductRevision(targetProduct.id, proposedSnapshot);
-        if (res.ok && res.data) {
-          const extracted = extractPendingEditFromApiProduct(res.data);
-          if (extracted.pendingEdit) {
-            pendingEdit = extracted.pendingEdit;
-          }
-        }
-      } catch (err) {
-        console.warn('[MerchantContext] submitProductRevision network error:', err);
+        undefined,
+        merchantCode
+      );
+      if (!res.ok) {
+        const errMsg = res.error || 'Failed to submit product revision.';
+        showToast(errMsg);
+        return { ok: false, error: errMsg };
       }
 
-      // Strictly preserve all live fields; only attach pendingEdit & editState
-      setProducts((prev) => {
-        const next = prev.map((p) =>
-          p.id === targetProduct.id
-            ? {
-                ...p,
-                editState: 'EDIT_APPROVAL_PENDING' as const,
-                pendingEdit,
-                lastEditRejectionReason: undefined,
-              }
-            : p
-        );
-        if (typeof window !== 'undefined') {
-          safeSetLocalStorage(getMerchantProductsKey(profile.merchantCode), JSON.stringify(next));
-          syncMerchantProductRevisionToAdmin(
-            targetProduct.id,
-            pendingEdit,
-            'EDIT_APPROVAL_PENDING'
-          );
-        }
-        return next;
+      await queryClient.invalidateQueries({
+        queryKey: merchantQueryKeys.products(merchantCode),
       });
-
       showToast(
         'Product edits submitted for Admin Approval! Your published product stays live until approved.'
       );
@@ -723,68 +578,21 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
       id: targetProduct ? targetProduct.id : id,
     };
 
-    let serverError: string | undefined;
-    let serverOk = false;
-
-    // Send update directly to backend API (PostgreSQL database)
-    try {
-      const res = await merchantApi.updateProduct(id, mergedProduct);
-      if (res.ok) {
-        serverOk = true;
-      } else {
-        serverError = res.error;
-        console.warn('[MerchantContext] updateProduct server sync failed:', res.error);
-      }
-    } catch (err: any) {
-      serverError = err?.message || 'Server connection failed';
-      console.warn('[MerchantContext] updateProduct network error:', err);
+    const res = await merchantApi.updateProduct(id, mergedProduct, merchantCode);
+    if (!res.ok) {
+      const errMsg = res.error || 'Failed to update product in database.';
+      showToast(errMsg);
+      return { ok: false, error: errMsg };
     }
 
-    setProducts((prev) => {
-      let updatedTarget: MerchantProductItem | null = null;
-      const next = prev.map((p) => {
-        if (p.id !== id && p.sku !== id) return p;
-        const wasDraft = p.status === 'DRAFT';
-        const isSavingAsDraft = updated.status === 'DRAFT';
-        const isPendingApproval =
-          !isSavingAsDraft &&
-          (wasDraft ||
-            p.status === 'PENDING_APPROVAL' ||
-            !p.bin ||
-            p.bin === 'Pending Approval' ||
-            p.bin === 'Assigned on intake');
-        updatedTarget = {
-          ...p,
-          ...updated,
-          imageUrl: updated.imageUrl !== undefined ? updated.imageUrl : p.imageUrl,
-          images: updated.images !== undefined ? updated.images : (p.images || []),
-          status: isSavingAsDraft
-            ? 'DRAFT'
-            : isPendingApproval
-              ? 'PENDING_APPROVAL'
-              : updated.status ?? p.status,
-        };
-        return updatedTarget;
-      });
-      if (typeof window !== 'undefined') {
-        safeSetLocalStorage(getMerchantProductsKey(profile.merchantCode), JSON.stringify(next));
-        if (updatedTarget) {
-          syncMerchantProductUpdatedToAdmin(updatedTarget, profile);
-        }
-      }
-      return next;
+    await queryClient.invalidateQueries({
+      queryKey: merchantQueryKeys.products(merchantCode),
     });
-
-    if (serverOk) {
-      showToast('প্রোডাক্ট সফলভাবে PostgreSQL ডাটাবেজে আপডেট হয়েছে!');
-      return { ok: true };
-    } else {
-      showToast(`প্রোডাক্ট লোকালি আপডেট হয়েছে (${serverError || 'ডাটাবেজ সিঙ্ক ব্যর্থ'})`);
-      return { ok: true }; // Allow UI transition while noting local update
-    }
+    showToast('প্রোডাক্ট সফলভাবে PostgreSQL ডাটাবেজে আপডেট হয়েছে!');
+    return { ok: true };
   };
 
-  const toggleProductStatus = (id: string) => {
+  const toggleProductStatus = async (id: string) => {
     const target = products.find((p) => p.id === id);
     if (!target) return;
 
@@ -804,7 +612,6 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
       (target.status === 'STOCK_STORED' || target.status === 'PUBLISHED') &&
       hasPhysicalStock;
 
-    // Rule: When physical stock is already stored in warehouse, merchant cannot move to Draft (must request return)
     if (!isTargetDraft && !isTargetRejected && isTargetStockStored) {
       showToast(
         `Action Blocked: "${target.title}" has ${target.stock} units stored in warehouse. Please use "Request to Return" before drafting.`
@@ -812,34 +619,18 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    let newStatus: 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'STOCK_STORED';
-    if (isTargetRejected || isTargetDraft) {
-      // Submitting from draft or re-requesting store from rejected requires admin approval
-      newStatus = 'PENDING_APPROVAL';
-    } else {
-      // Pending Approval or Awaiting Stock can be cancelled / moved back to Draft
-      newStatus = 'DRAFT';
+    const newStatus: 'DRAFT' | 'PENDING_APPROVAL' =
+      isTargetRejected || isTargetDraft ? 'PENDING_APPROVAL' : 'DRAFT';
+
+    const res = await merchantApi.updateProductStatus(id, newStatus, merchantCode);
+    if (!res.ok) {
+      showToast(res.error || 'Failed to update product status.');
+      return;
     }
 
-    const updatedTarget: MerchantProductItem = {
-      ...target,
-      status: newStatus,
-      rejectionReason: newStatus === 'PENDING_APPROVAL' ? undefined : target.rejectionReason,
-      stockAccepted: newStatus === 'DRAFT' ? false : target.stockAccepted,
-      stockStatus: newStatus === 'DRAFT' ? 'AWAITING_STOCK' : target.stockStatus,
-      bin: newStatus === 'DRAFT' || isTargetRejected ? 'Pending Approval' : target.bin,
-    };
-
-    setProducts((prev) => {
-      const next = prev.map((p) => (p.id === id ? updatedTarget : p));
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(getMerchantProductsKey(profile.merchantCode), JSON.stringify(next));
-      }
-      return next;
+    await queryClient.invalidateQueries({
+      queryKey: merchantQueryKeys.products(merchantCode),
     });
-
-    syncMerchantProductUpdatedToAdmin(updatedTarget, profile);
-    merchantApi.updateProductStatus(id, newStatus).catch(() => {});
     showToast(
       newStatus === 'DRAFT'
         ? `"${target.title}" moved to Draft.`
@@ -849,65 +640,65 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
     );
   };
 
-  const bulkUpdateStatus = (ids: string[], status: 'PUBLISHED' | 'DRAFT') => {
+  const bulkUpdateStatus = async (ids: string[], status: 'PUBLISHED' | 'DRAFT') => {
     const idSet = new Set(ids);
     let blockedCount = 0;
+    const updates: Array<{ id: string; nextStage: 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'STOCK_STORED' }> = [];
 
-    setProducts((prev) => {
-      const next = prev.map((p) => {
-        if (!idSet.has(p.id)) return p;
+    for (const p of products) {
+      if (!idSet.has(p.id)) continue;
 
-        if (status === 'DRAFT') {
-          const isTargetDraft = p.status === 'DRAFT';
-          const isTargetFirstTimePending =
-            !isTargetDraft &&
-            (p.status === 'PENDING_APPROVAL' ||
-              !p.bin ||
-              p.bin === 'Pending Approval' ||
-              p.bin === 'Assigned on intake') &&
-            (p.stock || 0) === 0;
-
-          const isAcceptedByAdmin =
-            !isTargetDraft &&
-            !isTargetFirstTimePending &&
-            (p.status === 'APPROVED' ||
-              p.status === 'STOCK_STORED' ||
-              (Boolean(p.bin) &&
-                p.bin !== 'Pending Approval' &&
-                p.bin !== 'Assigned on intake'));
-
-          if (isAcceptedByAdmin) {
-            blockedCount++;
-            return p; // Skip moving accepted product to Draft
-          }
-        }
-
-        let nextStage: 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'STOCK_STORED' = 'DRAFT';
-        if (status !== 'DRAFT') {
-          if (p.status === 'DRAFT') {
-            nextStage = 'PENDING_APPROVAL';
-          } else {
-            const hasApprovedBin =
-              Boolean(p.bin) &&
+      if (status === 'DRAFT') {
+        const isTargetDraft = p.status === 'DRAFT';
+        const isTargetFirstTimePending =
+          !isTargetDraft &&
+          (p.status === 'PENDING_APPROVAL' ||
+            !p.bin ||
+            p.bin === 'Pending Approval' ||
+            p.bin === 'Assigned on intake') &&
+          (p.stock || 0) === 0;
+        const isAcceptedByAdmin =
+          !isTargetDraft &&
+          !isTargetFirstTimePending &&
+          (p.status === 'APPROVED' ||
+            p.status === 'STOCK_STORED' ||
+            (Boolean(p.bin) &&
               p.bin !== 'Pending Approval' &&
-              p.bin !== 'Assigned on intake';
-            nextStage = (p.stock || 0) > 0 && hasApprovedBin
+              p.bin !== 'Assigned on intake'));
+        if (isAcceptedByAdmin) {
+          blockedCount++;
+          continue;
+        }
+      }
+
+      let nextStage: 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'STOCK_STORED' = 'DRAFT';
+      if (status !== 'DRAFT') {
+        if (p.status === 'DRAFT') {
+          nextStage = 'PENDING_APPROVAL';
+        } else {
+          const hasApprovedBin =
+            Boolean(p.bin) &&
+            p.bin !== 'Pending Approval' &&
+            p.bin !== 'Assigned on intake';
+          nextStage =
+            (p.stock || 0) > 0 && hasApprovedBin
               ? 'STOCK_STORED'
               : hasApprovedBin
                 ? 'APPROVED'
                 : 'PENDING_APPROVAL';
-          }
         }
-        const updated: MerchantProductItem = { ...p, status: nextStage };
-        syncMerchantProductUpdatedToAdmin(updated, profile);
-        merchantApi.updateProductStatus(p.id, nextStage).catch(() => {});
-        return updated;
-      });
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(getMerchantProductsKey(profile.merchantCode), JSON.stringify(next));
       }
-      return next;
-    });
+      updates.push({ id: p.id, nextStage });
+    }
+
+    if (updates.length > 0) {
+      await Promise.all(
+        updates.map((u) => merchantApi.updateProductStatus(u.id, u.nextStage, merchantCode))
+      );
+      await queryClient.invalidateQueries({
+        queryKey: merchantQueryKeys.products(merchantCode),
+      });
+    }
 
     if (blockedCount > 0) {
       showToast(
@@ -916,13 +707,13 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
     } else {
       showToast(
         status === 'DRAFT'
-          ? `Moved ${ids.length} product(s) to Draft.`
-          : `Submitted ${ids.length} product(s) for Admin Approval.`
+          ? `Moved ${updates.length} product(s) to Draft.`
+          : `Submitted ${updates.length} product(s) for Admin Approval.`
       );
     }
   };
 
-  const bulkDeleteProducts = (ids: string[]) => {
+  const bulkDeleteProducts = async (ids: string[]) => {
     const selected = products.filter((p) => ids.includes(p.id));
     const withStock = selected.filter((p) => (p.stock || 0) >= 1);
     const deletable = selected.filter((p) => (p.stock || 0) === 0);
@@ -934,19 +725,9 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    const deletableIds = new Set(deletable.map((p) => p.id));
-    setProducts((prev) => {
-      const deleted = prev.filter((p) => deletableIds.has(p.id));
-      const next = prev.filter((p) => !deletableIds.has(p.id));
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(getMerchantProductsKey(profile.merchantCode), JSON.stringify(next));
-        syncMerchantProductsDeletedToAdmin(deleted);
-      }
-      return next;
-    });
-
-    deletable.forEach((p) => {
-      merchantApi.deleteProduct(p.id).catch(() => {});
+    await Promise.all(deletable.map((p) => merchantApi.deleteProduct(p.id, merchantCode)));
+    await queryClient.invalidateQueries({
+      queryKey: merchantQueryKeys.products(merchantCode),
     });
 
     if (withStock.length > 0) {
@@ -958,47 +739,8 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const mapApiStockManageRequest = (
-    r: any,
-    fallbackCode: string,
-    fallbackStoreName = ''
-  ): import("./products/types").StockManageRequestRecord => {
-    const changes = r?.requestedChanges || {};
-    const origSnap = r?.originalSnapshot || {};
-    return {
-      id: r.id,
-      productId: r.productId,
-      merchantId: r.merchantId,
-      merchantCode: r.product?.merchant?.merchantCode || fallbackCode,
-      merchantName: r.product?.merchant?.businessName || fallbackStoreName,
-      productTitle: r.product?.title || 'Product',
-      productSku: r.product?.baseSku || '',
-      productImageUrl: r.product?.imageUrl || '',
-      currentTotalStock: Number(origSnap.totalStock ?? 0),
-      status: r.status || 'PENDING',
-      operationType: changes.operationType || 'ADJUST',
-      requestedQty:
-        changes.requestedQty !== undefined ? Number(changes.requestedQty) : undefined,
-      variantId: changes.variantId || undefined,
-      variantSku: changes.variantSku || undefined,
-      color: changes.color || undefined,
-      size: changes.size || undefined,
-      destination: changes.destination || undefined,
-      carrier: changes.carrier || undefined,
-      trackingRef: changes.trackingRef || undefined,
-      note: changes.note || undefined,
-      gatePassNo: changes.gatePassNo || undefined,
-      reason: changes.reason || r.reason || '',
-      rejectionReason: r.rejectionReason || undefined,
-      newVariants: Array.isArray(changes.newVariants) ? changes.newVariants : [],
-      adjustments: Array.isArray(changes.adjustments) ? changes.adjustments : [],
-      createdAt: r.createdAt || new Date().toISOString(),
-      reviewedAt: r.reviewedAt || undefined,
-    };
-  };
-
   const requestStockOperation = async (
-    payload: import("./products/modals/ManageStockModal").SubmitStockRequestPayload
+    payload: import('./products/modals/ManageStockModal').SubmitStockRequestPayload
   ): Promise<{ ok: boolean; error?: string }> => {
     const product = products.find((p) => p.id === payload.productId);
     if (!product || payload.requestedQty <= 0) {
@@ -1038,20 +780,24 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
       }
     }
 
-    const apiResult = await merchantApi.submitStockManageRequest(payload.productId, {
-      operationType: payload.type,
-      scope: payload.scope,
-      requestedQty: payload.requestedQty,
-      variantId: payload.variantId,
-      variantSku: payload.variantSku,
-      color: payload.color,
-      size: payload.size,
-      destination: payload.destination,
-      carrier: payload.carrier,
-      trackingRef: payload.trackingRef,
-      note: payload.note,
-      reason: payload.reason || payload.note,
-    });
+    const apiResult = await merchantApi.submitStockManageRequest(
+      payload.productId,
+      {
+        operationType: payload.type,
+        scope: payload.scope,
+        requestedQty: payload.requestedQty,
+        variantId: payload.variantId,
+        variantSku: payload.variantSku,
+        color: payload.color,
+        size: payload.size,
+        destination: payload.destination,
+        carrier: payload.carrier,
+        trackingRef: payload.trackingRef,
+        note: payload.note,
+        reason: payload.reason || payload.note,
+      },
+      merchantCode
+    );
 
     if (!apiResult.ok) {
       const errMsg =
@@ -1061,49 +807,14 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
       return { ok: false, error: errMsg };
     }
 
-    const r = apiResult.data;
-    const mapped = r
-      ? mapApiStockManageRequest(r, profile.merchantCode, profile.storeName)
-      : {
-          id: `smr-${Date.now()}`,
-          productId: payload.productId,
-          merchantCode: profile.merchantCode,
-          merchantName: profile.storeName,
-          productTitle: product.title,
-          productSku: product.sku,
-          productImageUrl: product.imageUrl,
-          currentTotalStock: product.stock,
-          status: 'PENDING' as const,
-          operationType: payload.type,
-          requestedQty: payload.requestedQty,
-          variantId: payload.variantId,
-          variantSku: payload.variantSku,
-          color: payload.color,
-          size: payload.size,
-          destination: payload.destination,
-          carrier: payload.carrier,
-          trackingRef: payload.trackingRef,
-          note: payload.note,
-          reason: payload.reason || payload.note || '',
-          newVariants: [],
-          adjustments: [],
-          createdAt: new Date().toISOString(),
-        };
-
-    // Preserve display metadata in case API returned sparse relation fields
-    if (!mapped.productTitle || mapped.productTitle === 'Product') {
-      mapped.productTitle = product.title;
-      mapped.productSku = product.sku;
-      mapped.productImageUrl = product.imageUrl;
-    }
-
-    setStockManageRequests((prev) => [mapped, ...prev.filter((it) => it.id !== mapped.id)]);
-
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'MerchantPortal' } })
-      );
-    }
+    await Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: merchantQueryKeys.stockManageRequests(merchantCode),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: merchantQueryKeys.products(merchantCode),
+      }),
+    ]);
 
     showToast(
       isReturn
@@ -1115,7 +826,7 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
   };
 
   const requestStockAdd = (productId: string, requestedQty: number, note?: string) => {
-    requestStockOperation({
+    void requestStockOperation({
       productId,
       type: 'RESTOCK',
       requestedQty,
@@ -1124,7 +835,7 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
   };
 
   const manageProductVariantsAndStock = async (
-    payload: import("./products/types").ManageVariantsAndStockPayload
+    payload: import('./products/types').ManageVariantsAndStockPayload
   ): Promise<{ ok: boolean; error?: string }> => {
     const targetProduct = products.find((p) => p.id === payload.productId);
     if (!targetProduct) {
@@ -1147,11 +858,15 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
       };
     });
 
-    const apiResult = await merchantApi.submitStockManageRequest(payload.productId, {
-      newVariants: payload.newVariants,
-      adjustments: enrichedAdjustments,
-      reason: payload.reason,
-    });
+    const apiResult = await merchantApi.submitStockManageRequest(
+      payload.productId,
+      {
+        newVariants: payload.newVariants,
+        adjustments: enrichedAdjustments,
+        reason: payload.reason,
+      },
+      merchantCode
+    );
 
     if (!apiResult.ok) {
       const errMsg = apiResult.error || 'Failed to submit stock manage request to server.';
@@ -1159,30 +874,14 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
       return { ok: false, error: errMsg };
     }
 
-    const r = apiResult.data;
-    const newRecord: import("./products/types").StockManageRequestRecord = {
-      id: r?.id || `smr-${Date.now()}`,
-      productId: payload.productId,
-      merchantCode: profile.merchantCode,
-      merchantName: profile.storeName,
-      productTitle: targetProduct.title,
-      productSku: targetProduct.sku,
-      productImageUrl: targetProduct.imageUrl,
-      currentTotalStock: targetProduct.stock,
-      status: 'PENDING',
-      reason: payload.reason || '',
-      newVariants: payload.newVariants,
-      adjustments: enrichedAdjustments,
-      createdAt: r?.createdAt || new Date().toISOString(),
-    };
-
-    setStockManageRequests((prev) => [newRecord, ...prev]);
-
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'MerchantPortal' } })
-      );
-    }
+    await Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: merchantQueryKeys.stockManageRequests(merchantCode),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: merchantQueryKeys.products(merchantCode),
+      }),
+    ]);
 
     const addedCount = payload.newVariants.length;
     const adjCount = payload.adjustments.length;
@@ -1199,305 +898,83 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
   };
 
   const refreshStockManageRequests = async () => {
-    try {
-      const code = profile.merchantCode || 'MC-101';
-      // Auto-migrate any legacy localStorage PENDING_APPROVAL recall/restock items for real DB UUID products
-      const isUuid = (val?: string) =>
-        Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(val.trim()));
-      const localStored = getStoredMerchantStockRequestsForCode(code);
-      const migratedIds = new Set<string>();
-
-      for (const localReq of localStored) {
-        if (localReq.status === 'PENDING_APPROVAL' && isUuid(localReq.productId)) {
-          try {
-            const res = await merchantApi.submitStockManageRequest(localReq.productId, {
-              operationType: localReq.type === 'RETURN' ? 'RETURN' : 'RESTOCK',
-              requestedQty: localReq.requestedQty,
-              variantSku: localReq.variantSku,
-              color: localReq.color,
-              size: localReq.size,
-              destination: localReq.destination,
-              carrier: localReq.carrier,
-              trackingRef: localReq.trackingRef,
-              note: localReq.note,
-              reason: localReq.reason || localReq.note,
-            });
-            if (res.ok) {
-              migratedIds.add(localReq.id);
-            }
-          } catch {}
-        }
-      }
-
-      if (migratedIds.size > 0 && typeof window !== 'undefined') {
-        const remaining = localStored.filter((lr) => !migratedIds.has(lr.id));
-        localStorage.setItem(getMerchantStockRequestsKey(code), JSON.stringify(remaining));
-        setStockRequests(remaining);
-      }
-
-      const identifier = profile.id || code;
-      const [remoteManageReqs, remoteProds] = await Promise.all([
-        merchantApi.getStockManageRequests(identifier),
-        merchantApi.getProducts(),
-      ]);
-      if (Array.isArray(remoteManageReqs)) {
-        const mapped = remoteManageReqs.map((r: any) =>
-          mapApiStockManageRequest(r, code, profile.storeName || '')
-        );
-        setStockManageRequests(mapped);
-      }
-      if (Array.isArray(remoteProds) && remoteProds.length > 0) {
-        setProducts(remoteProds);
-        if (typeof window !== 'undefined') {
-          localStorage.setItem(getMerchantProductsKey(code), JSON.stringify(remoteProds));
-        }
-      }
-    } catch {}
+    if (!merchantCode) return;
+    await Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: merchantQueryKeys.stockManageRequests(merchantCode),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: merchantQueryKeys.products(merchantCode),
+      }),
+    ]);
   };
 
   const cancelStockManageRequest = async (requestId: string): Promise<boolean> => {
-    const res = await merchantApi.cancelStockManageRequest(requestId);
+    const res = await merchantApi.cancelStockManageRequest(requestId, merchantCode);
     if (!res.ok) {
       showToast(res.error || 'Failed to cancel stock request.');
       return false;
     }
-    setStockManageRequests((prev) => prev.filter((r) => r.id !== requestId));
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'MerchantPortal' } })
-      );
-    }
+    await queryClient.invalidateQueries({
+      queryKey: merchantQueryKeys.stockManageRequests(merchantCode),
+    });
     showToast('Stock request cancelled.');
     return true;
   };
 
-  const approveStockRequest = (requestId: string) => {
-    const req = stockRequests.find((r) => r.id === requestId);
-    if (!req || req.status === 'APPROVED') return;
-
-    const isReturn = req.type === 'RETURN';
-    const delta = isReturn ? -req.requestedQty : req.requestedQty;
-
-    // Adjust stock to product
-    setProducts((prev) => {
-      let updatedTarget: MerchantProductItem | null = null;
-      const next = prev.map((p) => {
-        if (p.id !== req.productId) return p;
-        updatedTarget = { ...p, stock: Math.max(0, p.stock + delta) };
-        return updatedTarget;
-      });
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(getMerchantProductsKey(profile.merchantCode), JSON.stringify(next));
-        if (updatedTarget) {
-          syncMerchantProductUpdatedToAdmin(updatedTarget, profile);
-        }
-      }
-      return next;
-    });
-
-    // Mark request as APPROVED
-    setStockRequests((prev) => {
-      const next = prev.map((r) =>
-        r.id === requestId ? { ...r, status: 'APPROVED' as const } : r
-      );
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(getMerchantStockRequestsKey(profile.merchantCode), JSON.stringify(next));
-      }
-      return next;
-    });
-
-    showToast(
-      isReturn
-        ? `Admin approved return: -${req.requestedQty} units withdrawn from ${req.productSku}.`
-        : `Admin approved restock: +${req.requestedQty} units added to ${req.productSku}.`
-    );
+  const approveStockRequest = (_requestId: string) => {
+    showToast('Stock requests are approved by Warehouse Admin.');
   };
 
   const cancelStockRequest = (requestId: string) => {
-    setStockRequests((prev) => {
-      const next = prev.filter((r) => r.id !== requestId);
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(getMerchantStockRequestsKey(profile.merchantCode), JSON.stringify(next));
-      }
-      return next;
-    });
-    showToast('Stock request cancelled.');
+    void cancelStockManageRequest(requestId);
   };
 
   const requestEditAccess = async (productId: string, reason: string): Promise<boolean> => {
     const target = products.find((p) => p.id === productId);
     if (!target) return false;
 
-    const updatedTarget: MerchantProductItem = {
-      ...target,
-      editState: 'EDIT_ACCESS_REQUESTED',
-      editReason: reason,
-    } as any;
-
-    setProducts((prev) => {
-      const next = prev.map((p) => (p.id === productId ? updatedTarget : p));
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(getMerchantProductsKey(profile.merchantCode), JSON.stringify(next));
-      }
-      return next;
-    });
-
-    syncMerchantProductUpdatedToAdmin(updatedTarget, profile);
-
     try {
       const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
-      await fetch(`${apiBase}/inventory/products/${productId}/request-edit`, {
+      const res = await fetch(`${apiBase}/inventory/products/${productId}/request-edit`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-merchant-code': merchantCode,
+          ...getAuthHeaders(),
+        },
         body: JSON.stringify({ reason }),
       });
-    } catch {}
-
-    showToast(`Edit request for "${target.title}" submitted to warehouse admin.`);
-    return true;
+      if (!res.ok) {
+        showToast('Failed to submit edit request.');
+        return false;
+      }
+      await queryClient.invalidateQueries({
+        queryKey: merchantQueryKeys.products(merchantCode),
+      });
+      showToast(`Edit request for "${target.title}" submitted to warehouse admin.`);
+      return true;
+    } catch {
+      showToast('Failed to submit edit request.');
+      return false;
+    }
   };
 
   const cancelPendingEdit = async (productId: string): Promise<boolean> => {
     const target = products.find((p) => p.id === productId);
     if (!target) return false;
 
-    try {
-      await merchantApi.cancelProductRevision(productId);
-    } catch {
-      // Fall back to local clear
+    const res = await merchantApi.cancelProductRevision(productId, merchantCode);
+    if (!res.ok) {
+      showToast(res.error || 'Failed to cancel pending edit.');
+      return false;
     }
 
-    setProducts((prev) => {
-      const next = prev.map((p) =>
-        p.id === productId
-          ? {
-              ...p,
-              editState: null,
-              pendingEdit: null,
-            }
-          : p
-      );
-      if (typeof window !== 'undefined') {
-        safeSetLocalStorage(getMerchantProductsKey(profile.merchantCode), JSON.stringify(next));
-        syncMerchantProductRevisionToAdmin(productId, null, null);
-      }
-      return next;
+    await queryClient.invalidateQueries({
+      queryKey: merchantQueryKeys.products(merchantCode),
     });
-
     showToast('Pending edit cancelled. Published product remains unchanged.');
     return true;
-  };
-
-  type OrderStockItemOp = {
-    productId: string;
-    qty: number;
-    variantId?: string;
-    variantSku?: string;
-    color?: string;
-    size?: string;
-  };
-
-  const resolveVariantForStockOp = (
-    p: MerchantProductItem,
-    it: OrderStockItemOp
-  ) => {
-    const variants = p.variantsList || [];
-    if (variants.length === 0) return undefined;
-    const isGeneric = (s?: string) =>
-      ['', 'standard', 'free size', 'free', 'default', 'one size'].includes(
-        (s || '').trim().toLowerCase()
-      );
-    if (it.variantId) {
-      const byId = variants.find((v) => v.id === it.variantId);
-      if (byId) return byId;
-    }
-    if (it.variantSku) {
-      const targetSku = it.variantSku.trim().toUpperCase();
-      const bySku = variants.find((v) => v.variantSku?.trim().toUpperCase() === targetSku);
-      if (bySku) return bySku;
-    }
-    if (it.color) {
-      const tColor = it.color.trim().toLowerCase();
-      const tSize = (it.size || '').trim().toLowerCase();
-      return (
-        variants.find(
-          (v) =>
-            (v.color || '').trim().toLowerCase() === tColor &&
-            (!tSize || (v.size || '').trim().toLowerCase() === tSize)
-        ) ||
-        variants.find(
-          (v) =>
-            (v.color || '').trim().toLowerCase() === tColor &&
-            isGeneric(tSize) &&
-            isGeneric(v.size)
-        ) ||
-        variants.find((v) => (v.color || '').trim().toLowerCase() === tColor)
-      );
-    }
-    if (variants.length === 1) return variants[0];
-    return undefined;
-  };
-
-  const applyOrderStockOpsToProducts = (
-    prevProducts: MerchantProductItem[],
-    ops: OrderStockItemOp[],
-    direction: -1 | 1
-  ): MerchantProductItem[] => {
-    return prevProducts.map((p) => {
-      const matches = ops.filter(
-        (it) =>
-          it.productId === p.id ||
-          (it.variantId && p.variantsList?.some((v) => v.id === it.variantId)) ||
-          (it.variantSku &&
-            (p.sku?.toUpperCase() === it.variantSku.toUpperCase() ||
-              p.variantsList?.some(
-                (v) => v.variantSku?.toUpperCase() === it.variantSku?.toUpperCase()
-              )))
-      );
-      if (matches.length === 0) return p;
-
-      const deltaByVariantIdx = new Map<number, number>();
-      let unmatchedDelta = 0;
-      let totalQty = 0;
-
-      for (const m of matches) {
-        const q = Math.max(0, Number(m.qty) || 0);
-        totalQty += q;
-        const matchedV = resolveVariantForStockOp(p, m);
-        if (matchedV && p.variantsList) {
-          const vIdx = p.variantsList.indexOf(matchedV);
-          if (vIdx >= 0) {
-            deltaByVariantIdx.set(vIdx, (deltaByVariantIdx.get(vIdx) || 0) + q);
-            continue;
-          }
-        }
-        unmatchedDelta += q;
-      }
-
-      const updatedVariants = (p.variantsList || []).map((v, idx) => {
-        const vQty = (deltaByVariantIdx.get(idx) || 0) + (idx === 0 && !deltaByVariantIdx.size ? unmatchedDelta : 0);
-        if (vQty <= 0) return v;
-        return {
-          ...v,
-          stock: direction === -1 ? Math.max(0, v.stock - vQty) : v.stock + vQty,
-        };
-      });
-
-      const nextStock =
-        direction === -1
-          ? Math.max(0, p.stock - totalQty)
-          : p.stock + totalQty;
-
-      return {
-        ...p,
-        stock: nextStock,
-        reserved:
-          direction === -1
-            ? (p.reserved || 0) + totalQty
-            : Math.max(0, (p.reserved || 0) - totalQty),
-        variantsList: updatedVariants.length > 0 ? updatedVariants : p.variantsList,
-      };
-    });
   };
 
   const createOrder = async (
@@ -1508,7 +985,9 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
     if (isCreatingOrderRef.current) {
       return { ok: false, error: 'Order submission is already in progress. Please wait...' };
     }
-    const cleanId = (rawOrder.id || rawOrder.orderNumber || `ORD-${Date.now()}`).replace(/^#/, '').trim();
+    const cleanId = (rawOrder.id || rawOrder.orderNumber || `ORD-${Date.now()}`)
+      .replace(/^#/, '')
+      .trim();
     const cleanOrderNumber = (rawOrder.orderNumber || cleanId).replace(/^#/, '').trim();
     const order: MerchantOrderItem & { idempotencyKey?: string } = {
       ...rawOrder,
@@ -1538,13 +1017,14 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
 
     // Strict Business Logic: Merchant must create and select a custom memo
     if (!memoList || memoList.length === 0) {
-      const err = `Cannot create order: You must create at least one custom Memo Template before placing orders. Please design your invoice memo in the Memo Designer.`;
+      const err =
+        'Cannot create order: You must create at least one custom Memo Template before placing orders. Please design your invoice memo in the Memo Designer.';
       showToast(err);
       return { ok: false, error: err };
     }
 
     if (!order.memoCode || !order.memoCode.trim()) {
-      const err = `Cannot create order: A custom Memo Template must be selected for every order.`;
+      const err = 'Cannot create order: A custom Memo Template must be selected for every order.';
       showToast(err);
       return { ok: false, error: err };
     }
@@ -1556,9 +1036,12 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
       return { ok: false, error: err };
     }
 
-    // Strict Business Logic: Orders can only be placed for approved products with verified stored stock
+    // Validate product approval & available stock before API call
     const requestedByProduct = new Map<string, { prod: MerchantProductItem; qty: number }>();
-    const requestedByVariant = new Map<string, { label: string; available: number; requested: number }>();
+    const requestedByVariant = new Map<
+      string,
+      { label: string; available: number; requested: number }
+    >();
 
     for (const it of itemsToDeduct) {
       const prod = products.find(
@@ -1596,7 +1079,10 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
 
         const matchedVar = resolveVariantForStockOp(prod, it);
         if (matchedVar) {
-          const varKey = matchedVar.id || matchedVar.variantSku || `${prod.id}:${matchedVar.color}:${matchedVar.size}`;
+          const varKey =
+            matchedVar.id ||
+            matchedVar.variantSku ||
+            `${prod.id}:${matchedVar.color}:${matchedVar.size}`;
           const prevVarReq = requestedByVariant.get(varKey);
           requestedByVariant.set(varKey, {
             label: `${prod.title} (${matchedVar.color || ''} ${matchedVar.size || ''})`.trim(),
@@ -1622,122 +1108,45 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
       }
     }
 
-    // 1. Upload order directly to PostgreSQL backend FIRST before mutating local stock
     isCreatingOrderRef.current = true;
     let res: { ok: boolean; data?: any; error?: string };
     try {
-      res = await merchantApi.createOrder(order);
+      res = await merchantApi.createOrder(order, merchantCode);
     } finally {
       isCreatingOrderRef.current = false;
     }
 
     if (!res.ok) {
-      console.warn('Backend order upload failed:', res.error);
-      const err = res.error || 'অর্ডার তৈরি করা যায়নি। অনুগ্রহ করে পর্যাপ্ত স্টক যাচাই করে আবার চেষ্টা করুন।';
+      const err =
+        res.error || 'অর্ডার তৈরি করা যায়নি। অনুগ্রহ করে পর্যাপ্ত স্টক যাচাই করে আবার চেষ্টা করুন।';
       showToast(err);
       return { ok: false, error: err };
     }
 
-    const createdServerOrder = res.data;
-    const confirmedOrder: MerchantOrderItem = {
-      ...order,
-      id: String(createdServerOrder?.id || order.id).replace(/^#/, '').trim(),
-      orderNumber: String(
-        createdServerOrder?.externalOrderId ||
-          createdServerOrder?.orderNumber ||
-          order.orderNumber ||
-          createdServerOrder?.id ||
-          order.id
-      )
-        .replace(/^#/, '')
-        .trim(),
-      status: createdServerOrder?.status || order.status || 'ALLOCATED',
-    };
+    // Invalidate orders & products so TanStack Query refetches authoritative PostgreSQL stock & orders
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: merchantQueryKeys.orders(merchantCode) }),
+      queryClient.invalidateQueries({ queryKey: merchantQueryKeys.products(merchantCode) }),
+    ]);
 
-    // 2. Apply accurate multi-variant local deduction and insert the confirmed order immediately
-    const latestProducts = applyOrderStockOpsToProducts(products, itemsToDeduct, -1);
-    setProducts(latestProducts);
-    setOrders((prev) => {
-      const deduped = prev.filter(
-        (existing) =>
-          existing.id !== confirmedOrder.id &&
-          existing.orderNumber !== confirmedOrder.orderNumber
-      );
-      const next = [confirmedOrder, ...deduped];
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(getMerchantOrdersKey(profile.merchantCode), JSON.stringify(next));
-      }
-      return next;
-    });
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(getMerchantProductsKey(profile.merchantCode), JSON.stringify(latestProducts));
-    }
-
-    syncMerchantOrderCreatedToAdmin(confirmedOrder, itemsToDeduct, latestProducts, memoList, profile);
-
-    // 3. Reconcile orders & products from PostgreSQL in the background (non-blocking for instant modal close)
-    const activeMerchantCode = profile.merchantCode;
-    void Promise.all([merchantApi.getOrders(), merchantApi.getProducts()])
-      .then(([serverOrds, serverProds]) => {
-        if (serverOrds && serverOrds.length > 0) {
-          setOrders(serverOrds);
-          if (typeof window !== 'undefined') {
-            localStorage.setItem(getMerchantOrdersKey(activeMerchantCode), JSON.stringify(serverOrds));
-          }
-        }
-        if (serverProds && serverProds.length > 0) {
-          setProducts(serverProds);
-          if (typeof window !== 'undefined') {
-            localStorage.setItem(getMerchantProductsKey(activeMerchantCode), JSON.stringify(serverProds));
-          }
-        }
-      })
-      .catch(() => {
-        // Optimistic confirmed state is already applied
-      });
-    showToast(
-      `অর্ডার ${order.orderNumber || order.id} সফলভাবে PostgreSQL ডাটাবেজে সেভ হয়েছে!`
-    );
+    showToast(`অর্ডার ${order.orderNumber || order.id} সফলভাবে PostgreSQL ডাটাবেজে সেভ হয়েছে!`);
     return { ok: true };
   };
 
   const syncLocalOrdersToDatabase = async (): Promise<{ uploaded: number; failed: number }> => {
-    let uploaded = 0;
-    let failed = 0;
-    for (const ord of orders) {
-      try {
-        const res = await merchantApi.createOrder(ord);
-        if (res.ok) {
-          uploaded++;
-        } else {
-          failed++;
-        }
-      } catch {
-        failed++;
-      }
-    }
-    if (uploaded > 0) {
-      const serverOrds = await merchantApi.getOrders();
-      if (serverOrds && serverOrds.length > 0) {
-        setOrders(serverOrds);
-        if (typeof window !== 'undefined') {
-          localStorage.setItem(getMerchantOrdersKey(profile.merchantCode), JSON.stringify(serverOrds));
-        }
-      }
-      showToast(`${uploaded} টি অর্ডার সফলভাবে PostgreSQL ডাটাবেজে আপলোড হয়েছে!`);
-    } else if (failed > 0) {
-      showToast('অর্ডার ডাটাবেজে আপলোড হতে সমস্যা হয়েছে।');
-    } else {
-      showToast('সব অর্ডার ইতিমধ্যে ডাটাবেজে সংরক্ষিত রয়েছে।');
-    }
-    return { uploaded, failed };
+    if (!merchantCode) return { uploaded: 0, failed: 0 };
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: merchantQueryKeys.orders(merchantCode) }),
+      queryClient.invalidateQueries({ queryKey: merchantQueryKeys.products(merchantCode) }),
+    ]);
+    showToast('সব অর্ডার ও স্টক PostgreSQL ডাটাবেজ থেকে রিফ্রেশ করা হয়েছে।');
+    return { uploaded: 0, failed: 0 };
   };
 
-  const cancelOrder = async (orderId: string, reason?: string): Promise<boolean> => {
+  const cancelOrder = async (orderId: string, _reason?: string): Promise<boolean> => {
     if (!orderId) return false;
     const cleanReqId = orderId.replace(/^#/, '').toLowerCase().trim();
 
-    // 1. Find target order in memory (robust lookup)
     const target = orders.find((o) => {
       const oId = (o.id || '').replace(/^#/, '').toLowerCase().trim();
       const oNum = (o.orderNumber || '').replace(/^#/, '').toLowerCase().trim();
@@ -1749,232 +1158,105 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
       );
     });
 
-    const cleanTargetId = target?.orderNumber || target?.id || cleanReqId;
-    const displayOrderNum = cleanTargetId.startsWith('#') ? cleanTargetId : `#${cleanTargetId}`;
+    const cleanTargetId = target?.id || target?.orderNumber || cleanReqId;
+    const displayOrderNum = (target?.orderNumber || cleanTargetId).startsWith('#')
+      ? target?.orderNumber || cleanTargetId
+      : `#${target?.orderNumber || cleanTargetId}`;
 
-    // Strict Rule: Once handed over to courier, order cannot be cancelled
     if (target && !isOrderCancellable(target.status, target.courierStatus)) {
-      showToast(`Cannot cancel order ${displayOrderNum}: Parcel is already handed over to courier (${target.courier || 'partner'}) or in transit.`);
+      showToast(
+        `Cannot cancel order ${displayOrderNum}: Parcel is already handed over to courier (${target.courier || 'partner'}) or in transit.`
+      );
       return false;
     }
 
-    // 2. Identify items to restore from target
-    const itemsToRestore: OrderStockItemOp[] = [];
-    if (target?.lineItems && target.lineItems.length > 0) {
-      target.lineItems.forEach((li) => {
-        const vParts = (li.variant || '').split(/[·\/]/);
-        itemsToRestore.push({
-          productId: li.productId || li.id,
-          variantId: li.variantId,
-          qty: li.quantity,
-          variantSku: li.sku,
-          color: li.color || vParts[0]?.trim(),
-          size: li.size || vParts[1]?.trim(),
-        });
-      });
-    } else if (target?.productId) {
-      itemsToRestore.push({ productId: target.productId, qty: target.qty || 1 });
+    let cancelRes = await merchantApi.cancelOrder(cleanTargetId, merchantCode);
+    if (!cancelRes.ok && target?.orderNumber && target.orderNumber !== cleanTargetId) {
+      cancelRes = await merchantApi.cancelOrder(target.orderNumber, merchantCode);
     }
 
-    // 3. Restore inventory in Merchant products (handles multiple variants per product)
-    let latestProducts = products;
-    if (itemsToRestore.length > 0) {
-      latestProducts = applyOrderStockOpsToProducts(products, itemsToRestore, 1);
-      setProducts(latestProducts);
-      if (typeof window !== 'undefined') {
-        safeLocalStorageSet(getMerchantProductsKey(profile.merchantCode), JSON.stringify(latestProducts));
-      }
+    if (!cancelRes.ok) {
+      showToast(cancelRes.error || `Failed to cancel order ${displayOrderNum}.`);
+      return false;
     }
 
-    // 4. Update orders in Merchant state & localStorage immediately
-    setOrders((prev) => {
-      const next = prev.map((o) => {
-        const oId = (o.id || '').replace(/^#/, '').toLowerCase().trim();
-        const oNum = (o.orderNumber || '').replace(/^#/, '').toLowerCase().trim();
-        if (
-          oId === cleanReqId ||
-          oNum === cleanReqId ||
-          o.id === orderId ||
-          o.orderNumber === orderId
-        ) {
-          return { ...o, status: 'CANCELLED' as const };
-        }
-        return o;
-      });
-      if (typeof window !== 'undefined') {
-        safeLocalStorageSet(getMerchantOrdersKey(profile.merchantCode), JSON.stringify(next));
-      }
-      return next;
-    });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: merchantQueryKeys.orders(merchantCode) }),
+      queryClient.invalidateQueries({ queryKey: merchantQueryKeys.products(merchantCode) }),
+    ]);
 
-    // 5. Update in PostgreSQL Database via API
-    try {
-      await cancelOrderInDatabase(cleanTargetId);
-      if (target?.id && target.id !== cleanTargetId) {
-        await cancelOrderInDatabase(target.id);
-      }
-    } catch (dbErr) {
-      console.warn('[MerchantContext] DB cancellation error:', dbErr);
-    }
-
-    // 6. Sync with Admin Warehouse Pipeline & Stock Recovery Ledger
-    syncMerchantOrderCancelledToAdmin(cleanTargetId, itemsToRestore, latestProducts);
-
-    // 7. Accumulate into Returns & Cancellations Hub (both merchant & admin)
-    try {
-      if (typeof window !== 'undefined') {
-        const now = new Date();
-        const timeStr = `${now.toLocaleDateString('en-CA')} ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-        const newProofId = `PRF-${now.getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-
-        const totalQty = target?.qty || itemsToRestore.reduce((s, it) => s + it.qty, 0) || 1;
-        const newCancelRecord: CancelledOrderItemRecord = {
-          id: cleanReqId,
-          orderId: displayOrderNum,
-          merchantCode: profile.merchantCode || 'MC-101',
-          merchantName: profile.storeName || "Sabbir's Store",
-          customerName: target?.customer || 'Customer',
-          customerPhone: target?.phone || 'N/A',
-          city: target?.address ? target.address.split(',')[0].trim() : 'Dhaka',
-          productTitle: target?.lineItems?.[0]?.title || target?.items || 'Product Item',
-          fullSku: target?.lineItems?.[0]?.sku || 'SKU-001',
-          color: target?.lineItems?.[0]?.variant ? target.lineItems[0].variant.split('·')[0]?.trim() : 'Standard',
-          size: target?.lineItems?.[0]?.variant ? target.lineItems[0].variant.split('·')[1]?.trim() : 'Standard',
-          qty: totalQty,
-          unitPrice: target?.amount ? target.amount / Math.max(1, target.qty || 1) : 1200,
-          codAmount: target?.amount || 1200,
-          targetBin: 'A-01-02',
-          currentStockSnapshot: 15,
-          cancelledAt: 'Just now',
-          cancelReason: reason || 'Cancelled by merchant — restored to available stock',
-          isRestocked: true,
-          restockedAt: 'Just now',
-          restockedBin: 'A-01-02',
-          imageUrl: target?.lineItems?.[0]?.imageUrl || '',
-        };
-
-        const newLedgerItem: RecoveryLedgerEntry = {
-          id: newProofId,
-          timestamp: timeStr,
-          sourceType: 'ORDER_CANCELLED',
-          referenceId: displayOrderNum,
-          merchantCode: profile.merchantCode || 'MC-101',
-          merchantName: profile.storeName || "Sabbir's Store",
-          productTitle: newCancelRecord.productTitle,
-          sku: newCancelRecord.fullSku,
-          deltaQty: totalQty,
-          previousStock: 10,
-          newStock: 10 + totalQty,
-          binCode: 'A-01-02',
-          operator: `${profile.storeName} (Merchant Portal)`,
-          digitalProofHash: `FL-SHA256-${cleanReqId.toUpperCase()}-CAN-REV`,
-          notes: reason || `Order cancelled by merchant. +${totalQty} units restored to stock.`,
-        };
-
-        const rawLedger = localStorage.getItem(STORAGE_KEY_STOCK_LEDGER);
-        let currLedger: any[] = [];
-        if (rawLedger) {
-          try {
-            const parsed = JSON.parse(rawLedger);
-            if (Array.isArray(parsed)) currLedger = parsed;
-          } catch {}
-        }
-        localStorage.setItem(STORAGE_KEY_STOCK_LEDGER, JSON.stringify([newLedgerItem, ...currLedger]));
-      }
-    } catch (ledgerErr) {
-      console.warn('[MerchantContext] Error writing stock ledger entry:', ledgerErr);
-    }
-
-    // 8. Re-fetch latest database orders to ensure full backend reconciliation
-    try {
-      const serverOrds = await merchantApi.getOrders();
-      if (serverOrds && serverOrds.length > 0) {
-        setOrders(serverOrds);
-        safeLocalStorageSet(getMerchantOrdersKey(profile.merchantCode), JSON.stringify(serverOrds));
-      }
-    } catch {}
-
-    window.dispatchEvent(
-      new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'MerchantCancelOrder' } })
+    showToast(
+      `Order ${displayOrderNum} cancelled successfully & stock restored in PostgreSQL database.`
     );
-
-    showToast(`Order ${displayOrderNum} cancelled successfully & stock restored in PostgreSQL database.`);
     return true;
   };
 
-  const updateOrderStatus = (orderId: string, status: MerchantOrderItem['status']) => {
-    setOrders((prev) => {
-      const next = prev.map((o) => (o.id === orderId ? { ...o, status } : o));
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(getMerchantOrdersKey(profile.merchantCode), JSON.stringify(next));
-      }
-      return next;
+  const updateOrderStatus = async (orderId: string, status: MerchantOrderItem['status']) => {
+    const res = await merchantApi.updateOrderStatus(orderId, status, merchantCode);
+    if (!res.ok) {
+      showToast(res.error || `Failed to update order ${orderId} status.`);
+      return;
+    }
+    await queryClient.invalidateQueries({
+      queryKey: merchantQueryKeys.orders(merchantCode),
     });
-    updateOrderStatusInDatabase(orderId, status).catch(() => {});
-    merchantApi.updateOrderStatus?.(orderId, status).catch(() => {});
     showToast(`Order ${orderId} status updated to ${status}.`);
   };
 
-  const createAsn = (newAsn: MerchantAsnRecord) => {
-    setAsns((prev) => {
-      const next = [newAsn, ...prev];
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(getMerchantAsnsKey(profile.merchantCode), JSON.stringify(next));
-      }
-      return next;
+  const createAsn = async (newAsn: MerchantAsnRecord): Promise<boolean> => {
+    const res = await merchantApi.createInboundAsn(newAsn, merchantCode);
+    if (!res.ok) {
+      showToast(res.error || 'Failed to create inbound ASN.');
+      return false;
+    }
+    await queryClient.invalidateQueries({
+      queryKey: merchantQueryKeys.asns(merchantCode),
     });
-    merchantApi.createInboundAsn(newAsn).catch(() => {});
+    showToast(`Inbound ASN ${res.data?.asnCode || newAsn.asnCode} created.`);
+    return true;
   };
 
-  const saveMemo = (newMemo: ResellerMemo) => {
-    const memoWithMerchant: ResellerMemo = {
-      ...newMemo,
-      merchantCode: newMemo.merchantCode || profile.merchantCode || 'MC-101',
-      merchantName: newMemo.merchantName || profile.storeName || "Sabbir's Store",
-    };
-    setMemoList((prev) => {
-      const filtered = prev.filter((m) => m.id !== memoWithMerchant.id && m.code !== memoWithMerchant.code);
-      const next = [memoWithMerchant, ...filtered];
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(getMerchantMemosKey(profile.merchantCode), JSON.stringify(next));
-        syncMerchantMemoToAdmin(memoWithMerchant, profile);
-      }
-      return next;
+  const saveMemo = async (newMemo: ResellerMemo) => {
+    const res = await merchantApi.createMemo(newMemo, merchantCode);
+    if (!res.ok) {
+      showToast(res.error || `Failed to save memo template ${newMemo.code}.`);
+      return;
+    }
+    await queryClient.invalidateQueries({
+      queryKey: merchantQueryKeys.memos(merchantCode),
     });
-    showToast(`Memo template ${newMemo.code} saved!`);
+    showToast(`Memo template ${res.data?.code || newMemo.code} saved!`);
   };
 
-  const setDefaultMemo = (id: string) => {
-    setMemoList((prev) => {
-      const next = prev.map((m) => ({ ...m, isDefault: m.id === id }));
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(getMerchantMemosKey(profile.merchantCode), JSON.stringify(next));
-        const target = next.find((m) => m.id === id);
-        if (target) {
-          syncMerchantMemoToAdmin(target, profile);
-        }
-      }
-      return next;
+  const setDefaultMemo = async (id: string) => {
+    const res = await merchantApi.setDefaultMemo(id, merchantCode);
+    if (!res.ok) {
+      showToast(res.error || 'Failed to update default memo design.');
+      return;
+    }
+    await queryClient.invalidateQueries({
+      queryKey: merchantQueryKeys.memos(merchantCode),
     });
     showToast('Default memo design updated.');
   };
 
-  const deleteMemo = (id: string) => {
-    setMemoList((prev) => {
-      const target = prev.find((m) => m.id === id);
-      const next = prev.filter((m) => m.id !== id);
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(getMerchantMemosKey(profile.merchantCode), JSON.stringify(next));
-        if (target) {
-          syncMerchantMemoDeletedToAdmin(target.id, target.code);
-        }
-      }
-      return next;
+  const deleteMemo = async (id: string) => {
+    const res = await merchantApi.deleteMemo(id, merchantCode);
+    if (!res.ok) {
+      showToast(res.error || 'Failed to delete memo design.');
+      return;
+    }
+    await queryClient.invalidateQueries({
+      queryKey: merchantQueryKeys.memos(merchantCode),
     });
     showToast('Memo design deleted.');
   };
+
   const addCategory = (item: { name: string; description?: string; subcategories?: string[] }) => {
-    const slug = item.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const slug = item.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '');
     const newCat: MerchantCategoryItem = {
       id: `cat-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
       name: item.name.trim(),
@@ -1984,13 +1266,16 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
       subcategories: (item.subcategories || []).map((subName) => ({
         id: `sub-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
         name: subName.trim(),
-        slug: subName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, ''),
+        slug: subName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/(^-|-$)/g, ''),
         createdAt: new Date().toISOString(),
       })),
     };
     setCategories((prev) => {
       const next = [newCat, ...prev];
-      saveMerchantCategoriesForCode(profile.merchantCode, next);
+      if (merchantCode) saveMerchantCategoriesForCode(merchantCode, next);
       return next;
     });
     showToast(`Category "${newCat.name}" added successfully.`);
@@ -1999,7 +1284,7 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
   const updateCategory = (id: string, updated: Partial<MerchantCategoryItem>) => {
     setCategories((prev) => {
       const next = prev.map((c) => (c.id === id ? { ...c, ...updated } : c));
-      saveMerchantCategoriesForCode(profile.merchantCode, next);
+      if (merchantCode) saveMerchantCategoriesForCode(merchantCode, next);
       return next;
     });
     showToast('Category updated.');
@@ -2009,7 +1294,7 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
     setCategories((prev) => {
       const target = prev.find((c) => c.id === id);
       const next = prev.filter((c) => c.id !== id);
-      saveMerchantCategoriesForCode(profile.merchantCode, next);
+      if (merchantCode) saveMerchantCategoriesForCode(merchantCode, next);
       if (target) {
         showToast(`Category "${target.name}" removed.`);
       }
@@ -2017,8 +1302,14 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
     });
   };
 
-  const addSubcategory = (categoryId: string, subcategory: { name: string; description?: string }) => {
-    const slug = subcategory.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+  const addSubcategory = (
+    categoryId: string,
+    subcategory: { name: string; description?: string }
+  ) => {
+    const slug = subcategory.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '');
     const newSub: MerchantSubcategoryItem = {
       id: `sub-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
       name: subcategory.name.trim(),
@@ -2027,29 +1318,32 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
       createdAt: new Date().toISOString(),
     };
     setCategories((prev) => {
-      const next = prev.map((c) => {
-        if (c.id !== categoryId) return c;
-        return {
-          ...c,
-          subcategories: [...c.subcategories, newSub],
-        };
-      });
-      saveMerchantCategoriesForCode(profile.merchantCode, next);
+      const next = prev.map((c) =>
+        c.id === categoryId ? { ...c, subcategories: [...c.subcategories, newSub] } : c
+      );
+      if (merchantCode) saveMerchantCategoriesForCode(merchantCode, next);
       return next;
     });
     showToast(`Sub-category "${newSub.name}" added.`);
   };
 
-  const updateSubcategory = (categoryId: string, subcategoryId: string, updated: Partial<MerchantSubcategoryItem>) => {
+  const updateSubcategory = (
+    categoryId: string,
+    subcategoryId: string,
+    updated: Partial<MerchantSubcategoryItem>
+  ) => {
     setCategories((prev) => {
-      const next = prev.map((c) => {
-        if (c.id !== categoryId) return c;
-        return {
-          ...c,
-          subcategories: c.subcategories.map((s: MerchantSubcategoryItem) => (s.id === subcategoryId ? { ...s, ...updated } : s)),
-        };
-      });
-      saveMerchantCategoriesForCode(profile.merchantCode, next);
+      const next = prev.map((c) =>
+        c.id === categoryId
+          ? {
+              ...c,
+              subcategories: c.subcategories.map((s) =>
+                s.id === subcategoryId ? { ...s, ...updated } : s
+              ),
+            }
+          : c
+      );
+      if (merchantCode) saveMerchantCategoriesForCode(merchantCode, next);
       return next;
     });
     showToast('Sub-category updated.');
@@ -2057,19 +1351,19 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
 
   const deleteSubcategory = (categoryId: string, subcategoryId: string) => {
     setCategories((prev) => {
-      const next = prev.map((c) => {
-        if (c.id !== categoryId) return c;
-        return {
-          ...c,
-          subcategories: c.subcategories.filter((s: MerchantSubcategoryItem) => s.id !== subcategoryId),
-        };
-      });
-      saveMerchantCategoriesForCode(profile.merchantCode, next);
+      const next = prev.map((c) =>
+        c.id === categoryId
+          ? {
+              ...c,
+              subcategories: c.subcategories.filter((s) => s.id !== subcategoryId),
+            }
+          : c
+      );
+      if (merchantCode) saveMerchantCategoriesForCode(merchantCode, next);
       return next;
     });
     showToast('Sub-category removed.');
   };
-
 
   return (
     <MerchantContext.Provider
@@ -2081,6 +1375,15 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
         asns,
         stockRequests,
         stockManageRequests,
+        isLoadingOrders: ordersQuery.isLoading,
+        isLoadingProducts: productsQuery.isLoading,
+        isLoadingMemos: memosQuery.isLoading,
+        isLoadingProfile: profileQuery.isLoading,
+        ordersError: ordersQuery.error ? (ordersQuery.error as Error).message : null,
+        productsError: productsQuery.error ? (productsQuery.error as Error).message : null,
+        memosError: memosQuery.error ? (memosQuery.error as Error).message : null,
+        profileError: profileQuery.error ? (profileQuery.error as Error).message : null,
+        refetchAll,
         refreshStockManageRequests,
         toastMessage,
         isMobileSidebarOpen,

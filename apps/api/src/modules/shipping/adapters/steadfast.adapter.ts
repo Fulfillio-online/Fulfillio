@@ -547,8 +547,10 @@ export class SteadfastAdapter implements CourierAdapter {
   ): CourierWebhookVerification {
     const secret = (config.webhookSecret || '').trim();
     if (!secret) {
-      // No webhook secret configured on integration -> allow (matches Steadfast's optional auth token)
-      return { valid: true };
+      return {
+        valid: false,
+        reason: 'Webhook secret is not configured for Steadfast. Configure a webhook secret in Admin > Couriers.',
+      };
     }
 
     const getHeader = (name: string): string => {

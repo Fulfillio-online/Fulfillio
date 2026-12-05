@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { InboundShipmentStatus, StockMovementReason } from '@fulfillio/contracts';
 
@@ -17,6 +17,40 @@ export class InboundRepository {
       items: Array<{ variantId: string; expectedQuantity: number; assignedBinCode?: string }>;
     },
   ) {
+    if (!merchantId) {
+      throw new BadRequestException('A valid merchant account is required to create an Inbound ASN.');
+    }
+
+    // Resolve and strictly verify that every variant belongs to this merchant (accepting UUID or SKU/baseSku)
+    const resolvedItems: Array<{ variantId: string; expectedQuantity: number; assignedBinCode: string }> = [];
+    for (const item of data.items) {
+      const ref = String(item.variantId || '').trim();
+      const qty = Math.round(Number(item.expectedQuantity) || 0);
+      if (!ref || qty < 1) {
+        throw new BadRequestException('Each inbound ASN item must specify a valid variant and expectedQuantity >= 1.');
+      }
+
+      const variant = await this.prisma.productVariant.findFirst({
+        where: {
+          product: { merchantId },
+          OR: [{ id: ref }, { sku: ref }, { product: { id: ref, merchantId } }, { product: { baseSku: ref, merchantId } }],
+        },
+        select: { id: true },
+      });
+
+      if (!variant) {
+        throw new BadRequestException(
+          `Variant or SKU '${ref}' was not found for your merchant catalog.`,
+        );
+      }
+
+      resolvedItems.push({
+        variantId: variant.id,
+        expectedQuantity: qty,
+        assignedBinCode: item.assignedBinCode || 'A-01-01',
+      });
+    }
+
     return this.prisma.inboundShipment.create({
       data: {
         merchantId,
@@ -27,11 +61,7 @@ export class InboundRepository {
         expectedArrivalDate: data.expectedArrivalDate,
         notes: data.notes,
         items: {
-          create: data.items.map((item) => ({
-            variantId: item.variantId,
-            expectedQuantity: item.expectedQuantity,
-            assignedBinCode: item.assignedBinCode || 'A-01-01',
-          })),
+          create: resolvedItems,
         },
       },
       include: {
@@ -101,8 +131,28 @@ export class InboundRepository {
       assignedBinCode?: string;
     }>,
   ) {
+    if (!Array.isArray(receivedItems) || receivedItems.length === 0) {
+      throw new BadRequestException('Provide at least one received item.');
+    }
+
     return this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await (tx as any).$queryRaw`SELECT id FROM inbound_shipments WHERE id = ${shipmentId} FOR UPDATE`;
+      }
+      const current = await tx.inboundShipment.findUnique({ where: { id: shipmentId } });
+      if (!current) {
+        throw new BadRequestException(`Inbound shipment '${shipmentId}' not found.`);
+      }
+      if (current.status === InboundShipmentStatus.COMPLETED) {
+        throw new BadRequestException('This Inbound ASN has already been received and put away.');
+      }
+
       for (const item of receivedItems) {
+        const goodQty = Math.round(Number(item.receivedGoodQuantity) || 0);
+        const dmgQty = Math.round(Number(item.receivedDamagedQuantity) || 0);
+        if (goodQty < 0 || dmgQty < 0) {
+          throw new BadRequestException('Received quantities cannot be negative.');
+        }
         const binCode = (item.assignedBinCode || 'A-01-01').toUpperCase();
 
         const location = await tx.inventoryLocation.upsert({

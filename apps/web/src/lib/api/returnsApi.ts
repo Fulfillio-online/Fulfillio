@@ -18,7 +18,7 @@ export const returnsApi = {
   /**
    * Warehouse dock return parcel intake
    */
-  intake: (data: { trackingOrConsignment: string; courierProvider?: string }) => {
+  intake: (data: { orderId: string; isUndamaged: boolean; reasonNotes?: string }) => {
     return fetchApi('/returns/intake', {
       method: 'POST',
       body: JSON.stringify(data),
@@ -30,10 +30,12 @@ export const returnsApi = {
    */
   qcInspect: (data: {
     orderId: string;
-    variantId: string;
-    quantity: number;
-    isUndamaged: boolean;
-    reasonNotes?: string;
+    decisions: Array<{
+      variantId: string;
+      restockQty: number;
+      damagedQty: number;
+      notes?: string;
+    }>;
   }) => {
     return fetchApi('/returns/qc-inspect', {
       method: 'POST',

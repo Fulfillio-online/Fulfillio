@@ -4,6 +4,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { UserRole } from '@fulfillio/contracts';
+import { CreateLocationDto } from '../inventory/dto/inventory.dto';
 
 @Controller('warehouses')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -12,16 +13,7 @@ export class WarehousesController {
 
   @Post('locations')
   @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
-  async createLocation(
-    @Body()
-    body: {
-      zone: string;
-      aisle: string;
-      rack: string;
-      shelf: string;
-      binCode: string;
-    },
-  ) {
+  async createLocation(@Body() body: CreateLocationDto) {
     return this.warehousesService.addBinLocation(body);
   }
 

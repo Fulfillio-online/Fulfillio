@@ -145,7 +145,21 @@ export function MerchantMemoDesignerTab({
       String(val || '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    const safeLogoUrl = (() => {
+      const trimmed = String(memoData.logoUrl || '').trim();
+      if (
+        trimmed.startsWith('https://') ||
+        trimmed.startsWith('http://') ||
+        trimmed.startsWith('/uploads/') ||
+        /^data:image\/(?:png|jpe?g|webp|gif);base64,/i.test(trimmed)
+      ) {
+        return safeHtml(trimmed);
+      }
+      return '';
+    })();
     printWin.document.write(`<!DOCTYPE html>
 <html>
 <head>
@@ -174,7 +188,7 @@ export function MerchantMemoDesignerTab({
 <body>
   <div class="slip">
     <div class="center">
-      ${memoData.logoUrl ? `<img src="${memoData.logoUrl}" alt="Logo" style="max-height:48px;max-width:160px;object-fit:contain;margin-bottom:6px;" />` : ''}
+      ${safeLogoUrl ? `<img src="${safeLogoUrl}" alt="Logo" style="max-height:48px;max-width:160px;object-fit:contain;margin-bottom:6px;" />` : ''}
       <div class="brand">${safeHtml(memoData.storeName || 'STORE NAME')}</div>
       <div class="muted">${safeHtml(memoData.phone)}</div>
       <div class="muted">Return: ${safeHtml(memoData.address)}</div>

@@ -223,18 +223,19 @@ export class ReturnsRepository {
       throw new BadRequestException(`Order '${orderId}' is not in CANCELLED status.`);
     }
 
-    const metaRows = await this.prisma.$queryRaw<Array<{ isRestocked: boolean | null }>>`
-      SELECT "isRestocked" FROM "orders" WHERE "id" = ${order.id}
-    `;
-    if (metaRows[0]?.isRestocked) {
-      return {
-        orderId: order.id,
-        alreadyRestocked: true,
-        restockedBin: cleanBin,
-      };
-    }
-
     return this.prisma.$transaction(async (tx) => {
+      // Lock order row inside transaction to prevent concurrent double-restock races
+      const metaRows = await tx.$queryRaw<Array<{ isRestocked: boolean | null }>>`
+        SELECT "isRestocked" FROM "orders" WHERE "id" = ${order.id} FOR UPDATE
+      `;
+      if (metaRows[0]?.isRestocked) {
+        return {
+          orderId: order.id,
+          alreadyRestocked: true,
+          restockedBin: cleanBin,
+        };
+      }
+
       // 1. Ensure target bin location exists
       const parts = cleanBin.split('-');
       const location = await tx.inventoryLocation.upsert({
@@ -314,13 +315,13 @@ export class ReturnsRepository {
         });
       }
 
-      // 3. Mark order as restocked
+      // 3. Atomically mark order as restocked (guarded by COALESCE(isRestocked, false) = false)
       await tx.$executeRaw`
         UPDATE "orders"
         SET "isRestocked" = true,
             "restockedAt" = NOW(),
             "restockedBin" = ${cleanBin}
-        WHERE "id" = ${order.id}
+        WHERE "id" = ${order.id} AND COALESCE("isRestocked", false) = false
       `;
 
       return {

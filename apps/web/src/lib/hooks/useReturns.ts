@@ -40,7 +40,7 @@ export function useReturnStats(merchantId?: string) {
 export function useIntakeReturn() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (data: { trackingOrConsignment: string; courierProvider?: string }) =>
+    mutationFn: (data: { orderId: string; isUndamaged: boolean; reasonNotes?: string }) =>
       returnsApi.intake(data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['returns'] });
@@ -54,10 +54,12 @@ export function useQcInspectReturn() {
   return useMutation({
     mutationFn: (data: {
       orderId: string;
-      variantId: string;
-      quantity: number;
-      isUndamaged: boolean;
-      reasonNotes?: string;
+      decisions: Array<{
+        variantId: string;
+        restockQty: number;
+        damagedQty: number;
+        notes?: string;
+      }>;
     }) => returnsApi.qcInspect(data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['returns'] });

@@ -1,17 +1,13 @@
 import { WmsOrder, WmsStage } from './types';
 import { INITIAL_WMS_ORDERS } from './mockData';
+import { getAuthHeaders } from '@/lib/warehouseSync';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
 const STORAGE_KEY_ORDERS = 'fulfillio_wms_orders_v1';
 
 function getAuthHeader(): Record<string, string> {
   if (typeof window === 'undefined') return {};
-  const token =
-    localStorage.getItem('fulfillio_admin_token') ||
-    localStorage.getItem('fulfillio_token') ||
-    localStorage.getItem('token') ||
-    localStorage.getItem('auth_token');
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  return getAuthHeaders();
 }
 
 async function safeFetch<T>(endpoint: string, options: RequestInit = {}): Promise<T | null> {
@@ -101,7 +97,9 @@ export function mapBackendOrderToWms(order: BackendOrder): WmsOrder {
   // Stage mapping (aligned with OrdersPipelineManager / warehouseSync.ts)
   let stage: WmsStage = 'READY_TO_PICK';
   const statusUpper = (order.status || '').toUpperCase();
-  if (statusUpper === 'PACKED') {
+  if (statusUpper === 'PICKING' || statusUpper === 'PICKED') {
+    stage = 'PICKED';
+  } else if (statusUpper === 'PACKED') {
     if (order.trackingCode || order.consignmentId) {
       stage = 'BOOKED';
     } else if (order.isMemoPrinted) {

@@ -1,4 +1,5 @@
 import { Injectable, NotImplementedException } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { CourierProvider, OrderStatus } from '@fulfillio/contracts';
 import {
   CourierAdapter,
@@ -77,9 +78,22 @@ export class PathaoAdapter implements CourierAdapter {
     headers: Record<string, string | string[] | undefined>,
   ): CourierWebhookVerification {
     const secret = (config.webhookSecret || '').trim();
-    if (!secret) return { valid: true };
-    const provided = String(headers['x-pathao-signature'] || headers['authorization'] || '').trim();
-    return { valid: provided === secret || provided === `Bearer ${secret}` };
+    if (!secret) {
+      return {
+        valid: false,
+        reason: 'Webhook secret is not configured for Pathao. Configure a webhook secret in Admin > Couriers.',
+      };
+    }
+    const rawHeader = headers['x-pathao-signature'] || headers['authorization'];
+    const provided = (Array.isArray(rawHeader) ? rawHeader[0] : String(rawHeader || '')).trim();
+    const candidate = provided.startsWith('Bearer ') ? provided.slice('Bearer '.length).trim() : provided;
+    if (!candidate) {
+      return { valid: false, reason: 'Missing Pathao webhook signature header.' };
+    }
+    const candBuf = Buffer.from(candidate, 'utf8');
+    const secBuf = Buffer.from(secret, 'utf8');
+    const valid = candBuf.length === secBuf.length && crypto.timingSafeEqual(candBuf, secBuf);
+    return valid ? { valid: true } : { valid: false, reason: 'Invalid Pathao webhook signature.' };
   }
 
   parseWebhook(payload: any): ParsedCourierWebhookEvent {

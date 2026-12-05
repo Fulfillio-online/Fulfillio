@@ -4,6 +4,7 @@ import {
   ExecutionContext,
   HttpException,
   HttpStatus,
+  Optional,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import * as crypto from 'crypto';
@@ -12,6 +13,7 @@ import {
   RateLimitOptions,
   SKIP_RATE_LIMIT_KEY,
 } from '../decorators/rate-limit.decorator';
+import { RedisService } from '../../redis/redis.service';
 
 interface BucketEntry {
   count: number;
@@ -28,15 +30,22 @@ const DEFAULT_RATE_LIMIT: RateLimitOptions = {
  * Global API rate-limiting guard.
  * Enforces 120 req/min default per API key / authenticated user / IP,
  * with tighter per-route overrides (e.g. auth login brute-force protection).
+ *
+ * Uses Redis (INCR + PEXPIRE) so counters survive restarts and are shared
+ * across horizontally scaled instances, with graceful in-memory fallback
+ * if Redis is temporarily unreachable.
  */
 @Injectable()
 export class RateLimitGuard implements CanActivate {
-  private readonly buckets = new Map<string, BucketEntry>();
+  private readonly fallbackBuckets = new Map<string, BucketEntry>();
   private lastCleanupAt = Date.now();
 
-  constructor(private readonly reflector: Reflector) {}
+  constructor(
+    private readonly reflector: Reflector,
+    @Optional() private readonly redis?: RedisService,
+  ) {}
 
-  canActivate(context: ExecutionContext): boolean {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     if (context.getType() !== 'http') {
       return true;
     }
@@ -60,29 +69,40 @@ export class RateLimitGuard implements CanActivate {
     const response = http.getResponse();
 
     const now = Date.now();
-    this.cleanupExpiredBuckets(now);
-
     const identifier = this.extractClientIdentifier(request);
     const scope = options.scope || `${request.method}:${request.route?.path || request.path || 'global'}`;
     const bucketKey = `${scope}:${identifier}`;
 
-    let entry = this.buckets.get(bucketKey);
-    if (!entry || entry.resetAt <= now) {
-      entry = { count: 0, resetAt: now + options.windowMs };
-      this.buckets.set(bucketKey, entry);
+    let count: number;
+    let resetAt: number;
+
+    const redisResult = await this.redis?.incrWithPexpire(`ratelimit:${bucketKey}`, options.windowMs);
+    if (redisResult) {
+      count = redisResult.count;
+      resetAt = now + redisResult.ttlMs;
+    } else {
+      // Graceful local fallback when Redis is temporarily unreachable
+      this.cleanupExpiredFallbackBuckets(now);
+      let entry = this.fallbackBuckets.get(bucketKey);
+      if (!entry || entry.resetAt <= now) {
+        entry = { count: 0, resetAt: now + options.windowMs };
+        this.fallbackBuckets.set(bucketKey, entry);
+      }
+      entry.count += 1;
+      count = entry.count;
+      resetAt = entry.resetAt;
     }
 
-    entry.count += 1;
-    const remaining = Math.max(0, options.limit - entry.count);
-    const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+    const remaining = Math.max(0, options.limit - count);
+    const retryAfterSec = Math.max(1, Math.ceil((resetAt - now) / 1000));
 
     if (typeof response?.setHeader === 'function') {
       response.setHeader('X-RateLimit-Limit', String(options.limit));
       response.setHeader('X-RateLimit-Remaining', String(remaining));
-      response.setHeader('X-RateLimit-Reset', String(Math.ceil(entry.resetAt / 1000)));
+      response.setHeader('X-RateLimit-Reset', String(Math.ceil(resetAt / 1000)));
     }
 
-    if (entry.count > options.limit) {
+    if (count > options.limit) {
       if (typeof response?.setHeader === 'function') {
         response.setHeader('Retry-After', String(retryAfterSec));
       }
@@ -99,6 +119,8 @@ export class RateLimitGuard implements CanActivate {
     return true;
   }
 
+  private static readonly MAX_FALLBACK_BUCKETS = 10_000;
+
   private extractClientIdentifier(request: any): string {
     const rawApiKey = request?.headers?.['x-fulfillio-api-key'] || request?.headers?.['x-api-key'];
     const apiKey = Array.isArray(rawApiKey) ? rawApiKey[0] : rawApiKey;
@@ -114,25 +136,34 @@ export class RateLimitGuard implements CanActivate {
       return `mrc:${request.merchant.id}`;
     }
 
-    const forwarded = request?.headers?.['x-forwarded-for'];
-    const realIp = request?.headers?.['x-real-ip'];
+    // Rely on Express's req.ip (respects configured `trust proxy`) rather than raw spoofable headers
     const ip =
-      (typeof realIp === 'string' && realIp.trim()) ||
-      (typeof forwarded === 'string' && forwarded.split(',')[0]?.trim()) ||
-      request?.ip ||
+      (typeof request?.ip === 'string' && request.ip.trim()) ||
       request?.socket?.remoteAddress ||
       'unknown';
     return `ip:${ip}`;
   }
 
-  private cleanupExpiredBuckets(now: number): void {
-    if (now - this.lastCleanupAt < 60_000 && this.buckets.size < 5000) {
+  private cleanupExpiredFallbackBuckets(now: number): void {
+    const needsPeriodicSweep = now - this.lastCleanupAt >= 60_000;
+    const overCapacity = this.fallbackBuckets.size >= RateLimitGuard.MAX_FALLBACK_BUCKETS;
+    if (!needsPeriodicSweep && !overCapacity) {
       return;
     }
     this.lastCleanupAt = now;
-    for (const [key, entry] of this.buckets.entries()) {
+    for (const [key, entry] of this.fallbackBuckets.entries()) {
       if (entry.resetAt <= now) {
-        this.buckets.delete(key);
+        this.fallbackBuckets.delete(key);
+      }
+    }
+    // Hard cap to prevent unbounded memory growth under IP-flooding when Redis is offline
+    if (this.fallbackBuckets.size >= RateLimitGuard.MAX_FALLBACK_BUCKETS) {
+      const excess = this.fallbackBuckets.size - Math.floor(RateLimitGuard.MAX_FALLBACK_BUCKETS * 0.8);
+      let evicted = 0;
+      for (const key of this.fallbackBuckets.keys()) {
+        this.fallbackBuckets.delete(key);
+        evicted += 1;
+        if (evicted >= excess) break;
       }
     }
   }

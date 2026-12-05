@@ -37,6 +37,11 @@ export default function StaffPortalDashboardPage() {
     INITIAL_PIPELINE_ORDERS
   );
   const [isSwitchModalOpen, setIsSwitchModalOpen] = useState(false);
+  const [greeting, setGreeting] = useState('Welcome');
+
+  useEffect(() => {
+    setGreeting(getTimeGreeting());
+  }, []);
 
   useEffect(() => {
     const load = async () => {
@@ -181,7 +186,7 @@ export default function StaffPortalDashboardPage() {
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-[11px] font-semibold text-slate-300">
-                  {getTimeGreeting()},
+                  {greeting},
                 </span>
                 <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-500/20 text-orange-300 border border-orange-400/30">
                   {staffCode}

@@ -12,6 +12,7 @@ import {
   CheckCircle2,
   PhoneCall,
   Check,
+  StickyNote,
 } from 'lucide-react';
 import { MerchantOrderItem } from '../../../types';
 import { FraudRatioBadge } from '@/components/ui/FraudRatioBadge';
@@ -92,6 +93,19 @@ export function OrderCustomerShippingCard({
           </div>
         </div>
       </div>
+
+      {/* Order Note / Special Instructions */}
+      {order.notes && order.notes.trim() && (
+        <div className="rounded-xl bg-amber-50/80 dark:bg-amber-950/25 border border-amber-200/90 dark:border-amber-500/30 p-3.5 space-y-1">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+            <StickyNote className="h-3.5 w-3.5 shrink-0" />
+            <span>Order Note / Instructions</span>
+          </div>
+          <p className="text-xs text-slate-800 dark:text-slate-200 whitespace-pre-line leading-relaxed">
+            {order.notes}
+          </p>
+        </div>
+      )}
 
       {/* Fraud Ratio / Customer Risk Assessment */}
       <div className="pt-1">

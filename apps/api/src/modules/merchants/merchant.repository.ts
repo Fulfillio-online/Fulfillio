@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MerchantStatus } from '@fulfillio/contracts';
 
@@ -130,15 +130,15 @@ export class MerchantRepository {
       where: {
         OR: [
           { id: clean },
-          { merchantCode: codeCandidate },
-          { merchantCode: codeFromLocalId },
+          { merchantCode: { equals: codeCandidate, mode: 'insensitive' } },
+          { merchantCode: { equals: codeFromLocalId, mode: 'insensitive' } },
           { email: clean.toLowerCase() },
         ],
       },
     });
 
     if (!existing) {
-      throw new Error(`Merchant '${idOrCode}' not found to update.`);
+      throw new NotFoundException(`Merchant '${idOrCode}' not found.`);
     }
 
     return this.prisma.merchant.update({

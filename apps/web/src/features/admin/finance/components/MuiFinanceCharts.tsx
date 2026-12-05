@@ -1,10 +1,21 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { ThemeProvider, createTheme } from '@mui/material/styles';
-import { LineChart } from '@mui/x-charts/LineChart';
-import { BarChart } from '@mui/x-charts/BarChart';
-import { PieChart } from '@mui/x-charts/PieChart';
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Legend,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { FinanceTimeSeriesBucketDto } from '@fulfillio/contracts';
 
 function useIsDarkMode(): boolean {
@@ -24,31 +35,6 @@ function useIsDarkMode(): boolean {
   return isDark;
 }
 
-function useFulfillioMuiTheme() {
-  const isDark = useIsDarkMode();
-  return useMemo(
-    () =>
-      createTheme({
-        palette: {
-          mode: isDark ? 'dark' : 'light',
-          primary: { main: '#f97316' },
-          background: {
-            paper: isDark ? '#0f1f3d' : '#ffffff',
-            default: isDark ? '#091428' : '#ffffff',
-          },
-          text: {
-            primary: isDark ? '#f8fafc' : '#0f172a',
-            secondary: isDark ? '#94a3b8' : '#64748b',
-          },
-        },
-        typography: {
-          fontFamily: 'inherit',
-        },
-      }),
-    [isDark],
-  );
-}
-
 function formatTaka(val: number | null | undefined): string {
   return `৳${Math.round(Number(val) || 0).toLocaleString('en-US')}`;
 }
@@ -56,7 +42,7 @@ function formatTaka(val: number | null | undefined): string {
 function formatCompactTaka(val: number): string {
   const abs = Math.abs(val || 0);
   if (abs >= 1_000_000) return `৳${(val / 1_000_000).toFixed(1)}M`;
-  if (abs >= 1_000) return `৳${(val / 1_000).toFixed(abs >= 10_000 ? 1 : 1)}K`;
+  if (abs >= 1_000) return `৳${(val / 1_000).toFixed(1)}K`;
   return `৳${Math.round(val || 0)}`;
 }
 
@@ -134,9 +120,26 @@ export function MuiPerformanceChart({
   buckets,
   chartMode,
 }: MuiPerformanceChartProps) {
-  const theme = useFulfillioMuiTheme();
   const isDark = useIsDarkMode();
-  const labels = useMemo(() => buckets.map((b) => b.label), [buckets]);
+  const tickFill = isDark ? '#94a3b8' : '#64748b';
+  const gridStroke = isDark ? 'rgba(148, 163, 184, 0.16)' : 'rgba(148, 163, 184, 0.35)';
+  const tooltipStyle: React.CSSProperties = {
+    backgroundColor: isDark ? '#0f1f3d' : '#ffffff',
+    borderColor: isDark ? 'rgba(255,255,255,0.12)' : '#e2e8f0',
+    borderRadius: 12,
+    fontSize: 12,
+    color: isDark ? '#f8fafc' : '#0f172a',
+    boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.18)',
+  };
+
+  const chartRows = useMemo(
+    () =>
+      buckets.map((b) => ({
+        ...b,
+        rtoAndCancel: b.returnedOrders + b.cancelledOrders,
+      })),
+    [buckets],
+  );
 
   if (buckets.length === 0) {
     return (
@@ -148,153 +151,147 @@ export function MuiPerformanceChart({
 
   // 1. Quantro-style Smooth Curved Area Chart (Revenue & COD)
   if (chartMode === 'revenue') {
-    const revData = buckets.map((b) => b.revenue3pl);
+    const maxRev = Math.max(...buckets.map((b) => b.revenue3pl), 0);
+
     return (
-      <ThemeProvider theme={theme}>
-        <div className="w-full h-[270px]">
-          <LineChart
-            height={270}
-            grid={{ horizontal: true }}
-            xAxis={[
-              {
-                scaleType: 'point',
-                data: labels,
-                tickLabelStyle: { fontSize: 11, fontWeight: 500 },
-              },
-            ]}
-            yAxis={[
-              {
-                width: 54,
-                valueFormatter: (val: number) => formatAxisTick(val, true),
-                tickLabelStyle: { fontSize: 11 },
-              },
-            ]}
-            series={[
-              {
-                id: 'rev-area',
-                label: '3PL Revenue',
-                data: revData,
-                color: '#f97316',
-                area: true,
-                curve: 'catmullRom',
-                showMark: ({ index }) => index === revData.length - 1 || revData[index] === Math.max(...revData),
-                valueFormatter: (v: number | null) => formatTaka(v),
-              },
-            ]}
-            margin={{ top: 18, right: 20, bottom: 26, left: 4 }}
-            hideLegend
-            sx={{
-              '& .MuiAreaElement-series-rev-area': {
-                fill: 'url(#quantroAreaGrad)',
-              },
-              '& .MuiLineElement-series-rev-area': {
-                strokeWidth: 2.8,
-              },
-              '& .MuiChartsGrid-line': {
-                strokeDasharray: '4 4',
-                strokeOpacity: 0.45,
-              },
-            }}
-          >
+      <div className="w-full h-[270px]">
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={chartRows} margin={{ top: 14, right: 20, bottom: 6, left: 0 }}>
             <defs>
               <linearGradient id="quantroAreaGrad" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#f97316" stopOpacity={isDark ? 0.35 : 0.28} />
                 <stop offset="100%" stopColor="#f97316" stopOpacity={0.01} />
               </linearGradient>
             </defs>
-          </LineChart>
-        </div>
-      </ThemeProvider>
+            <CartesianGrid vertical={false} strokeDasharray="4 4" stroke={gridStroke} />
+            <XAxis
+              dataKey="label"
+              tick={{ fontSize: 11, fontWeight: 500, fill: tickFill }}
+              axisLine={false}
+              tickLine={false}
+            />
+            <YAxis
+              width={54}
+              tickFormatter={(val: number) => formatAxisTick(val, true)}
+              tick={{ fontSize: 11, fill: tickFill }}
+              axisLine={false}
+              tickLine={false}
+            />
+            <Tooltip
+              contentStyle={tooltipStyle}
+              formatter={(value: unknown) => [formatTaka(Number(value ?? 0)), '3PL Revenue']}
+            />
+            <Area
+              type="monotone"
+              dataKey="revenue3pl"
+              name="3PL Revenue"
+              stroke="#f97316"
+              strokeWidth={2.8}
+              fill="url(#quantroAreaGrad)"
+              dot={(props: any) => {
+                const isHighlight =
+                  props.index === chartRows.length - 1 ||
+                  (maxRev > 0 && props.payload?.revenue3pl === maxRev);
+                if (!isHighlight) return <g key={`rev-dot-${props.index}`} />;
+                return (
+                  <circle
+                    key={`rev-dot-${props.index}`}
+                    cx={props.cx}
+                    cy={props.cy}
+                    r={4}
+                    fill="#f97316"
+                    stroke={isDark ? '#0f1f3d' : '#ffffff'}
+                    strokeWidth={2}
+                  />
+                );
+              }}
+              activeDot={{ r: 5, fill: '#f97316' }}
+            />
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
     );
   }
 
   // 2. Finexy-style Bold Rounded Pillar Bar Chart (Profit & Loss or Orders)
-  const series =
-    chartMode === 'pnl'
-      ? [
-          {
-            id: 'revenue',
-            label: '3PL Revenue',
-            data: buckets.map((b) => b.revenue3pl),
-            color: '#f97316',
-            valueFormatter: (v: number | null) => formatTaka(v),
-            highlightScope: { highlight: 'item' as const, fade: 'global' as const },
-          },
-          {
-            id: 'expenses',
-            label: 'Expenses',
-            data: buckets.map((b) => b.expenses),
-            color: isDark ? '#334155' : '#1e293b',
-            valueFormatter: (v: number | null) => formatTaka(v),
-            highlightScope: { highlight: 'item' as const, fade: 'global' as const },
-          },
-        ]
-      : [
-          {
-            id: 'total',
-            label: 'Total Orders',
-            data: buckets.map((b) => b.totalOrders),
-            color: '#f97316',
-            valueFormatter: (v: number | null) => `${v ?? 0} orders`,
-            highlightScope: { highlight: 'item' as const, fade: 'global' as const },
-          },
-          {
-            id: 'delivered',
-            label: 'Delivered',
-            data: buckets.map((b) => b.deliveredOrders),
-            color: '#10b981',
-            valueFormatter: (v: number | null) => `${v ?? 0} delivered`,
-            highlightScope: { highlight: 'item' as const, fade: 'global' as const },
-          },
-          {
-            id: 'rto',
-            label: 'RTO / Cancel',
-            data: buckets.map((b) => b.returnedOrders + b.cancelledOrders),
-            color: '#f43f5e',
-            valueFormatter: (v: number | null) => `${v ?? 0} RTO/Cancel`,
-            highlightScope: { highlight: 'item' as const, fade: 'global' as const },
-          },
-        ];
-
   return (
-    <ThemeProvider theme={theme}>
-      <div className="w-full h-[270px]">
-        <BarChart
-          height={270}
-          borderRadius={9}
-          grid={{ horizontal: true }}
-          xAxis={[
-            {
-              scaleType: 'band',
-              data: labels,
-              tickLabelStyle: { fontSize: 11, fontWeight: 500 },
-            },
-          ]}
-          yAxis={[
-            {
-              width: 54,
-              valueFormatter: (val: number) =>
-                formatAxisTick(val, chartMode === 'pnl'),
-              tickLabelStyle: { fontSize: 11 },
-            },
-          ]}
-          series={series}
-          margin={{ top: 18, right: 16, bottom: 26, left: 4 }}
-          slotProps={{
-            legend: {
-              direction: 'horizontal',
-              position: { vertical: 'top', horizontal: 'center' },
-            },
-          }}
-          sx={{
-            '& .MuiChartsGrid-line': {
-              strokeDasharray: '4 4',
-              strokeOpacity: 0.45,
-            },
-          }}
-        />
-      </div>
-    </ThemeProvider>
+    <div className="w-full h-[270px]">
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={chartRows} margin={{ top: 10, right: 16, bottom: 6, left: 0 }}>
+          <CartesianGrid vertical={false} strokeDasharray="4 4" stroke={gridStroke} />
+          <XAxis
+            dataKey="label"
+            tick={{ fontSize: 11, fontWeight: 500, fill: tickFill }}
+            axisLine={false}
+            tickLine={false}
+          />
+          <YAxis
+            width={54}
+            tickFormatter={(val: number) => formatAxisTick(val, chartMode === 'pnl')}
+            tick={{ fontSize: 11, fill: tickFill }}
+            axisLine={false}
+            tickLine={false}
+          />
+          <Tooltip
+            cursor={{ fill: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(15,23,42,0.04)' }}
+            contentStyle={tooltipStyle}
+            formatter={(value: unknown, name: unknown) => {
+              const num = Number(value ?? 0);
+              if (chartMode === 'pnl') return [formatTaka(num), String(name ?? '')];
+              return [`${num} ${String(name ?? '').toLowerCase()}`, String(name ?? '')];
+            }}
+          />
+          <Legend
+            verticalAlign="top"
+            align="center"
+            iconType="circle"
+            wrapperStyle={{ fontSize: 11, paddingBottom: 8 }}
+          />
+          {chartMode === 'pnl' ? (
+            <>
+              <Bar
+                dataKey="revenue3pl"
+                name="3PL Revenue"
+                fill="#f97316"
+                radius={[8, 8, 0, 0]}
+                maxBarSize={28}
+              />
+              <Bar
+                dataKey="expenses"
+                name="Expenses"
+                fill={isDark ? '#334155' : '#1e293b'}
+                radius={[8, 8, 0, 0]}
+                maxBarSize={28}
+              />
+            </>
+          ) : (
+            <>
+              <Bar
+                dataKey="totalOrders"
+                name="Total Orders"
+                fill="#f97316"
+                radius={[6, 6, 0, 0]}
+                maxBarSize={22}
+              />
+              <Bar
+                dataKey="deliveredOrders"
+                name="Delivered"
+                fill="#10b981"
+                radius={[6, 6, 0, 0]}
+                maxBarSize={22}
+              />
+              <Bar
+                dataKey="rtoAndCancel"
+                name="RTO / Cancel"
+                fill="#f43f5e"
+                radius={[6, 6, 0, 0]}
+                maxBarSize={22}
+              />
+            </>
+          )}
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
   );
 }
 
@@ -311,7 +308,6 @@ export function MuiCodSplitChart({
   handlingAndPack,
   totalCod,
 }: MuiCodSplitChartProps) {
-  const theme = useFulfillioMuiTheme();
   const isDark = useIsDarkMode();
 
   const rawData = useMemo(
@@ -343,46 +339,53 @@ export function MuiCodSplitChart({
     : rawData.filter((d) => d.value > 0);
 
   return (
-    <ThemeProvider theme={theme}>
-      <div className="relative flex items-center justify-center w-[210px] h-[210px] mx-auto">
-        <div className={isEmpty ? 'opacity-20 pointer-events-none' : ''}>
-          <PieChart
-            width={210}
-            height={210}
-            series={[
-              {
-                data: chartData,
-                innerRadius: 62,
-                outerRadius: 94,
-                paddingAngle: 3,
-                cornerRadius: 6,
-                cx: 100,
-                cy: 100,
-                highlightScope: { fade: 'global', highlight: 'item' },
-                highlighted: { additionalRadius: 5 },
-                faded: { innerRadius: 62, additionalRadius: -4, color: 'gray' },
-                valueFormatter: (item) => {
-                  if (isEmpty || total <= 0) return '৳0';
-                  const pct = ((item.value / total) * 100).toFixed(1);
-                  return `${formatTaka(item.value)} (${pct}%)`;
-                },
-              },
-            ]}
-            hideLegend
-            margin={{ top: 5, right: 5, bottom: 5, left: 5 }}
-          />
-        </div>
-
-        {/* Center Total Overlay (Quantro style) */}
-        <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none select-none">
-          <span className="text-xl font-black tracking-tight text-navy-900 dark:text-white font-mono">
-            {formatCompactTaka(totalCod)}
-          </span>
-          <span className="text-[11px] font-medium text-slate-400 mt-0.5">
-            Total COD
-          </span>
-        </div>
+    <div className="relative flex items-center justify-center w-[210px] h-[210px] mx-auto">
+      <div className={isEmpty ? 'opacity-20 pointer-events-none' : ''}>
+        <PieChart width={210} height={210}>
+          <Pie
+            data={chartData}
+            dataKey="value"
+            nameKey="label"
+            cx="50%"
+            cy="50%"
+            innerRadius={62}
+            outerRadius={94}
+            paddingAngle={3}
+            cornerRadius={6}
+            stroke="none"
+          >
+            {chartData.map((entry) => (
+              <Cell key={entry.id} fill={entry.color} />
+            ))}
+          </Pie>
+          {!isEmpty && (
+            <Tooltip
+              contentStyle={{
+                backgroundColor: isDark ? '#0f1f3d' : '#ffffff',
+                borderColor: isDark ? 'rgba(255,255,255,0.12)' : '#e2e8f0',
+                borderRadius: 12,
+                fontSize: 12,
+                color: isDark ? '#f8fafc' : '#0f172a',
+              }}
+              formatter={(value: unknown, name: unknown) => {
+                const num = Number(value ?? 0);
+                const pct = total > 0 ? ((num / total) * 100).toFixed(1) : '0.0';
+                return [`${formatTaka(num)} (${pct}%)`, String(name ?? '')];
+              }}
+            />
+          )}
+        </PieChart>
       </div>
-    </ThemeProvider>
+
+      {/* Center Total Overlay (Quantro style) */}
+      <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none select-none">
+        <span className="text-xl font-black tracking-tight text-navy-900 dark:text-white font-mono">
+          {formatCompactTaka(totalCod)}
+        </span>
+        <span className="text-[11px] font-medium text-slate-400 mt-0.5">
+          Total COD
+        </span>
+      </div>
+    </div>
   );
 }

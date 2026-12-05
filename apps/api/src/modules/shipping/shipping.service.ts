@@ -2,11 +2,14 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ConflictException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ShippingRepository } from './shipping.repository';
 import { BillingService } from '../billing/billing.service';
 import { InventoryService } from '../inventory/inventory.service';
+import { RedisService } from '../../redis/redis.service';
 import {
   CourierBookingResultDto,
   CourierBulkBookingItemDto,
@@ -29,13 +32,32 @@ import {
   maskSecret,
 } from './crypto/credential-cipher';
 
+const NON_BOOKABLE_ORDER_STATUSES = new Set<OrderStatus>([
+  OrderStatus.CANCELLED,
+  OrderStatus.RETURNED,
+  OrderStatus.DELIVERED,
+  OrderStatus.PARTIAL_DELIVERED,
+  OrderStatus.ON_HOLD_STOCK,
+  OrderStatus.ON_HOLD_FRAUD,
+]);
+
+const WEBHOOK_DISALLOWED_SOURCE_FOR_DELIVERY = new Set<OrderStatus>([
+  OrderStatus.CANCELLED,
+  OrderStatus.RETURNED,
+  OrderStatus.ON_HOLD_STOCK,
+  OrderStatus.ON_HOLD_FRAUD,
+]);
+
 @Injectable()
 export class ShippingService {
+  private readonly inFlightBookings = new Set<string>();
+
   constructor(
     private readonly repository: ShippingRepository,
     private readonly adapterRegistry: CourierAdapterRegistry,
     private readonly billingService: BillingService,
-    private readonly inventoryService?: InventoryService,
+    @Optional() private readonly inventoryService?: InventoryService,
+    @Optional() private readonly redis?: RedisService,
   ) {}
 
   private normalizeProvider(provider: string | CourierProvider): CourierProvider {
@@ -183,9 +205,8 @@ export class ShippingService {
 
     if (body.webhookSecret !== undefined) {
       const trimmed = (body.webhookSecret || '').trim();
-      if (!trimmed) {
-        updateData.webhookSecret = null;
-      } else if (!trimmed.includes('••')) {
+      // Leave existing encrypted secret untouched when blank or masked placeholder is submitted
+      if (trimmed && !trimmed.includes('••')) {
         updateData.webhookSecret = encryptString(trimmed);
       }
     }
@@ -297,7 +318,7 @@ export class ShippingService {
       recipientPhone: order.customerPhone,
       recipientAddress: order.customerAddress,
       codAmount,
-      note: overrides?.note || `Fulfillio Order ${invoice}`,
+      note: overrides?.note || order.notes || `Fulfillio Order ${invoice}`,
       alternativePhone: overrides?.alternativePhone,
       recipientEmail: overrides?.recipientEmail,
       itemDescription: itemDescription || undefined,
@@ -310,7 +331,7 @@ export class ShippingService {
 
   async bookConsignment(
     orderId: string,
-    rawProvider: CourierProvider | string,
+    rawProvider?: CourierProvider | string,
     options?: {
       note?: string;
       deliveryType?: 0 | 1;
@@ -321,17 +342,29 @@ export class ShippingService {
       actor?: { staffId?: string | null; staffCode?: string | null; staffName?: string | null };
     },
   ): Promise<CourierBookingResultDto> {
-    const provider = this.normalizeProvider(rawProvider);
-    const [order, integration] = await Promise.all([
-      this.repository.findOrderForBooking(orderId),
-      this.repository.findIntegrationByProvider(provider),
-    ]);
-
+    const order = await this.repository.findOrderForBooking(orderId);
     if (!order) {
       throw new NotFoundException(`Order ${orderId} not found.`);
     }
+
+    const effectiveRawProvider = rawProvider || order.courierProvider;
+    if (!effectiveRawProvider) {
+      throw new BadRequestException(
+        `No courier provider specified and order ${order.id} has no assigned courierProvider.`,
+      );
+    }
+    const provider = this.normalizeProvider(effectiveRawProvider);
+    const integration = await this.repository.findIntegrationByProvider(provider);
+
     if (!integration) {
       throw new NotFoundException(`Courier integration ${provider} not found.`);
+    }
+
+    const orderStatus = order.status as unknown as OrderStatus;
+    if (NON_BOOKABLE_ORDER_STATUSES.has(orderStatus)) {
+      throw new BadRequestException(
+        `Cannot book courier consignment for order ${order.id} in status '${orderStatus}'.`,
+      );
     }
 
     if (order.consignmentId && order.trackingCode && !options?.forceRebook) {
@@ -346,57 +379,71 @@ export class ShippingService {
       );
     }
 
-    const isSandbox =
-      integration.status === CourierConnectionStatus.SANDBOX || integration.isSandbox;
+    const lockKey = `shipping:book:lock:${order.id}`;
+    const redisLock = await this.redis?.setNx(lockKey, '1', 30_000);
+    if (redisLock === false || this.inFlightBookings.has(order.id)) {
+      throw new ConflictException(`Order ${order.id} is already being booked with a courier. Please wait.`);
+    }
+    this.inFlightBookings.add(order.id);
 
-    if (isSandbox) {
-      const trackingCode = `SBX-${provider.slice(0, 3)}-${Date.now().toString().slice(-6)}`;
-      const consignmentId = `SBX-CN-${Math.floor(100000 + Math.random() * 900000)}`;
+    try {
+      const isSandbox =
+        integration.status === CourierConnectionStatus.SANDBOX || integration.isSandbox;
+
+      if (isSandbox) {
+        const trackingCode = `SBX-${provider.slice(0, 3)}-${Date.now().toString().slice(-6)}`;
+        const consignmentId = `SBX-CN-${Math.floor(100000 + Math.random() * 900000)}`;
+        await this.repository.assignCourier(
+          order.id,
+          provider,
+          trackingCode,
+          consignmentId,
+          null,
+          'in_review',
+          options?.actor,
+        );
+        return {
+          orderId: order.id,
+          provider,
+          consignmentId,
+          trackingCode,
+          trackingLink: null,
+          deliveryStatus: 'in_review',
+          isSimulated: true,
+        };
+      }
+
+      // Strict Real Mode: call official courier API directly, surface real errors
+      const adapter = this.adapterRegistry.getAdapter(provider);
+      const runtimeConfig = this.buildRuntimeConfig(integration);
+      const bookInput = this.buildBookInputFromOrder(order, options);
+      const booked = await adapter.bookOrder(runtimeConfig, bookInput);
+
       await this.repository.assignCourier(
         order.id,
         provider,
-        trackingCode,
-        consignmentId,
-        null,
-        'in_review',
+        booked.trackingCode,
+        booked.consignmentId,
+        booked.trackingLink ?? null,
+        booked.deliveryStatus ?? 'in_review',
         options?.actor,
       );
+
       return {
         orderId: order.id,
         provider,
-        consignmentId,
-        trackingCode,
-        trackingLink: null,
-        deliveryStatus: 'in_review',
-        isSimulated: true,
+        consignmentId: booked.consignmentId,
+        trackingCode: booked.trackingCode,
+        trackingLink: booked.trackingLink ?? null,
+        deliveryStatus: booked.deliveryStatus ?? 'in_review',
+        isSimulated: false,
       };
+    } finally {
+      this.inFlightBookings.delete(order.id);
+      if (redisLock === true) {
+        await this.redis?.del(lockKey);
+      }
     }
-
-    // Strict Real Mode: call official courier API directly, surface real errors
-    const adapter = this.adapterRegistry.getAdapter(provider);
-    const runtimeConfig = this.buildRuntimeConfig(integration);
-    const bookInput = this.buildBookInputFromOrder(order, options);
-    const booked = await adapter.bookOrder(runtimeConfig, bookInput);
-
-    await this.repository.assignCourier(
-      order.id,
-      provider,
-      booked.trackingCode,
-      booked.consignmentId,
-      booked.trackingLink ?? null,
-      booked.deliveryStatus ?? 'in_review',
-      options?.actor,
-    );
-
-    return {
-      orderId: order.id,
-      provider,
-      consignmentId: booked.consignmentId,
-      trackingCode: booked.trackingCode,
-      trackingLink: booked.trackingLink ?? null,
-      deliveryStatus: booked.deliveryStatus ?? 'in_review',
-      isSimulated: false,
-    };
   }
 
   async bookBulkConsignments(
@@ -443,7 +490,14 @@ export class ShippingService {
         continue;
       } else {
         seenOrderIds.add(ord.id);
-        if (ord.consignmentId && ord.trackingCode) {
+        if (NON_BOOKABLE_ORDER_STATUSES.has(ord.status as unknown as OrderStatus)) {
+          results.push({
+            orderId: ord.id,
+            invoice: ord.externalOrderId || ord.id,
+            success: false,
+            error: `Cannot book order in status '${ord.status}'`,
+          });
+        } else if (ord.consignmentId && ord.trackingCode) {
           results.push({
             orderId: ord.id,
             invoice: ord.externalOrderId || ord.id,
@@ -727,6 +781,12 @@ export class ShippingService {
     const adapter = this.adapterRegistry.getAdapter(provider);
     const integration = await this.repository.findIntegrationByProvider(provider);
 
+    if (!integration || integration.status === CourierConnectionStatus.DISCONNECTED) {
+      throw new UnauthorizedException(
+        `Courier integration '${provider}' is not active for inbound webhooks.`,
+      );
+    }
+
     const idempotencyHeader =
       headers['idempotency-key'] || headers['Idempotency-Key'] || headers['x-idempotency-key'];
     const idempotencyKey = Array.isArray(idempotencyHeader)
@@ -735,36 +795,16 @@ export class ShippingService {
       ? String(idempotencyHeader).trim()
       : null;
 
-    // 1. Deduplicate retries via Idempotency-Key (per Steadfast webhook guide)
-    if (idempotencyKey) {
-      const existingLog = await this.repository.findWebhookLogByIdempotencyKey(idempotencyKey);
-      if (existingLog) {
-        return {
-          status: 'success',
-          duplicate: true,
-          provider,
-        };
-      }
-    }
-
-    // 2. Verify X-Signature (HMAC-SHA256) / Authorization Bearer token
-    const runtimeConfig = integration
-      ? this.buildRuntimeConfig(integration)
-      : {
-          provider,
-          baseUrl: adapter.defaultBaseUrl,
-          isSandbox: false,
-          credentials: {},
-          webhookSecret: null,
-        };
-
+    // 1. Verify X-Signature (HMAC-SHA256) / Authorization Bearer token FIRST
+    //    (Never check or persist idempotencyKey before authentication to prevent poisoning DoS)
+    const runtimeConfig = this.buildRuntimeConfig(integration);
     const verification = adapter.verifyWebhook(runtimeConfig, rawBody, headers);
     const parsed = adapter.parseWebhook(payload);
 
     if (!verification.valid) {
       await this.repository.createWebhookLog({
         provider,
-        idempotencyKey,
+        idempotencyKey: null,
         notificationType: parsed.notificationType,
         consignmentId: parsed.consignmentId,
         invoice: parsed.invoice,
@@ -778,57 +818,131 @@ export class ShippingService {
       throw new UnauthorizedException(verification.reason || 'Invalid webhook signature');
     }
 
-    // 3. Match order & apply updates
+    // 2. Atomically claim Idempotency-Key after signature verification
+    let claimedLogId: string | null = null;
+    if (idempotencyKey) {
+      const existingLog = await this.repository.findWebhookLogByIdempotencyKey(idempotencyKey);
+      if (existingLog) {
+        return {
+          status: 'success',
+          duplicate: true,
+          provider,
+        };
+      }
+      try {
+        const claimed = await this.repository.createWebhookLog({
+          provider,
+          idempotencyKey,
+          notificationType: parsed.notificationType,
+          consignmentId: parsed.consignmentId,
+          invoice: parsed.invoice,
+          rawStatus: parsed.rawStatus,
+          mappedOrderStatus: parsed.mappedOrderStatus,
+          signatureValid: true,
+          processed: false,
+          errorMessage: null,
+          payload,
+        });
+        claimedLogId = claimed.id;
+      } catch (err: any) {
+        if (err?.code === 'P2002') {
+          return {
+            status: 'success',
+            duplicate: true,
+            provider,
+          };
+        }
+        throw err;
+      }
+    }
+
+    // 3. Match order strictly scoped to this courier provider & validate status transition
     const order = await this.repository.findOrderByCourierRefs({
+      provider,
       consignmentId: parsed.consignmentId,
       trackingCode: parsed.trackingCode,
       invoice: parsed.invoice,
     });
 
     let updatedOrderId: string | null = order?.id || null;
+    let appliedNewStatus: OrderStatus | null = null;
+    let rejectionNote: string | null = order ? null : 'No matching order found for consignment/invoice';
+
     if (order) {
-      const shouldChangeStatus =
-        Boolean(parsed.mappedOrderStatus) &&
-        parsed.mappedOrderStatus !== (order.status as unknown as OrderStatus);
+      const currentStatus = order.status as unknown as OrderStatus;
+      const targetStatus = parsed.mappedOrderStatus;
+      let canTransition = Boolean(targetStatus) && targetStatus !== currentStatus;
+
+      if (canTransition && targetStatus) {
+        // Prevent webhooks from resurrecting cancelled/returned/hold orders into delivered/dispatched
+        if (
+          WEBHOOK_DISALLOWED_SOURCE_FOR_DELIVERY.has(currentStatus) &&
+          (targetStatus === OrderStatus.DISPATCHED ||
+            targetStatus === OrderStatus.DELIVERED ||
+            targetStatus === OrderStatus.PARTIAL_DELIVERED)
+        ) {
+          canTransition = false;
+          rejectionNote = `Blocked invalid webhook transition ${currentStatus} -> ${targetStatus}`;
+        }
+        // Prevent downgrading already-delivered orders back to dispatched
+        if (
+          (currentStatus === OrderStatus.DELIVERED ||
+            currentStatus === OrderStatus.PARTIAL_DELIVERED) &&
+          targetStatus === OrderStatus.DISPATCHED
+        ) {
+          canTransition = false;
+          rejectionNote = `Ignored stale webhook transition ${currentStatus} -> ${targetStatus}`;
+        }
+      }
 
       const updated = await this.repository.updateOrderFromCourierEvent(order.id, {
         courierDeliveryStatus: parsed.rawStatus || undefined,
-        status: shouldChangeStatus ? parsed.mappedOrderStatus : null,
+        status: canTransition ? targetStatus : null,
         timelineEntry: {
           status: parsed.notificationType.toUpperCase(),
           provider,
           rawStatus: parsed.rawStatus,
           message:
+            rejectionNote ||
             parsed.trackingMessage ||
             `Courier ${provider} webhook (${parsed.notificationType}): ${parsed.rawStatus || 'update'}`,
           timestamp: parsed.updatedAt || new Date().toISOString(),
         },
       });
 
-      if (updated && shouldChangeStatus && parsed.mappedOrderStatus) {
+      if (updated && canTransition && targetStatus) {
+        appliedNewStatus = targetStatus;
         await this.applyOrderStatusSideEffects(
           updated,
           provider,
-          parsed.mappedOrderStatus,
+          targetStatus,
           parsed.isFinalSettlementStatus,
         );
       }
     }
 
-    await this.repository.createWebhookLog({
-      provider,
-      idempotencyKey,
-      notificationType: parsed.notificationType,
-      consignmentId: parsed.consignmentId,
-      invoice: parsed.invoice,
-      orderId: updatedOrderId,
-      rawStatus: parsed.rawStatus,
-      mappedOrderStatus: parsed.mappedOrderStatus,
-      signatureValid: true,
-      processed: Boolean(order),
-      errorMessage: order ? null : 'No matching order found for consignment/invoice',
-      payload,
-    });
+    if (claimedLogId) {
+      await this.repository.updateWebhookLog(claimedLogId, {
+        orderId: updatedOrderId,
+        processed: Boolean(order),
+        errorMessage: rejectionNote,
+      });
+    } else {
+      await this.repository.createWebhookLog({
+        provider,
+        idempotencyKey: null,
+        notificationType: parsed.notificationType,
+        consignmentId: parsed.consignmentId,
+        invoice: parsed.invoice,
+        orderId: updatedOrderId,
+        rawStatus: parsed.rawStatus,
+        mappedOrderStatus: parsed.mappedOrderStatus,
+        signatureValid: true,
+        processed: Boolean(order),
+        errorMessage: rejectionNote,
+        payload,
+      });
+    }
 
     // Steadfast expects HTTP 200 with { status: 'success' }
     return {
@@ -837,7 +951,7 @@ export class ShippingService {
       provider,
       orderId: updatedOrderId,
       notificationType: parsed.notificationType,
-      newStatus: parsed.mappedOrderStatus,
+      newStatus: appliedNewStatus,
     };
   }
 
@@ -886,7 +1000,7 @@ export class ShippingService {
     } else if (
       prev &&
       preDispatchStatuses.includes(prev) &&
-      orderStatus === OrderStatus.CANCELLED &&
+      (orderStatus === OrderStatus.CANCELLED || orderStatus === OrderStatus.RETURNED) &&
       typeof this.inventoryService?.releaseReservedStock === 'function'
     ) {
       const items = (updated.items || [])

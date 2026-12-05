@@ -13,7 +13,7 @@ export const packingApi = {
    * Verify an order item barcode at the packing station
    */
   verifyItem: (orderId: string, barcode: string) => {
-    return fetchApi('/packing/verify-item', {
+    return fetchApi('/packing/verify', {
       method: 'POST',
       body: JSON.stringify({ orderId, barcode }),
     });

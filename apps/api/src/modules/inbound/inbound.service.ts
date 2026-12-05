@@ -32,8 +32,11 @@ export class InboundService {
   }
 
   async listInboundShipments(merchantId?: string, isWarehouseStaff = false) {
-    if (isWarehouseStaff || !merchantId) {
+    if (isWarehouseStaff) {
       return this.repository.findAllForWarehouse();
+    }
+    if (!merchantId) {
+      return [];
     }
     return this.repository.findByMerchant(merchantId);
   }

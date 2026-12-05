@@ -26,6 +26,7 @@ import {
 import { MerchantMemoItem } from '@/features/admin/merchants/types';
 import { ALL_MEMOS, STORAGE_KEY as STORAGE_KEY_MERCHANTS_DIRECTORY } from '@/features/admin/merchants/mockData';
 import type { ProductPendingEditInfo } from '@/lib/productRevision';
+import { clearMerchantQueryCache, clearAllPortalQueryCaches } from '@/lib/query-client';
 
 export const STORAGE_KEY_ADMIN_MEMOS = 'fulfillio_admin_memos_v1';
 import { StockMovementRecord, WarehouseProductItem, InboundStockReplenishment, StockWithdrawalRequest } from '@/features/admin/products/types';
@@ -403,10 +404,10 @@ export function getActiveMerchantSession(): ActiveMerchantSession {
     }
   }
   return {
-    merchantCode: INITIAL_MERCHANT_PROFILE.merchantCode,
-    email: INITIAL_MERCHANT_PROFILE.email,
-    storeName: INITIAL_MERCHANT_PROFILE.storeName,
-    ownerName: INITIAL_MERCHANT_PROFILE.ownerName,
+    merchantCode: '',
+    email: '',
+    storeName: '',
+    ownerName: '',
   };
 }
 
@@ -474,11 +475,73 @@ export function clearActiveWorkerSession(): void {
   try {
     localStorage.removeItem(STORAGE_KEY_ACTIVE_WORKER_SESSION);
     localStorage.removeItem('fulfillio_worker_token');
+    localStorage.removeItem('fulfillio_token');
+    localStorage.removeItem('token');
+    clearAllPortalQueryCaches();
     window.dispatchEvent(
       new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'WorkerSession' } })
     );
   } catch {
     // ignore
+  }
+}
+
+export async function authenticateWorkerPin(
+  operatorCode: string,
+  pin: string
+): Promise<{ ok: boolean; session?: ActiveWorkerSession; error?: string }> {
+  const cleanCode = operatorCode.trim();
+  const cleanPin = pin.trim();
+  if (!cleanCode || !cleanPin) {
+    return { ok: false, error: 'Please provide both Staff Code and Worker PIN.' };
+  }
+
+  try {
+    const res = await fetch(`${API_BASE}/auth/worker-pin-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operatorCode: cleanCode, pin: cleanPin }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.accessToken || !data?.user) {
+      return {
+        ok: false,
+        error: data?.message || 'Invalid Staff Code or Worker PIN.',
+      };
+    }
+
+    const role = String(data.user.role || 'WAREHOUSE_OPERATOR').toUpperCase();
+    const session: ActiveWorkerSession = {
+      id: data.user.id,
+      staffCode: data.user.staffCode || cleanCode,
+      name: data.user.name || 'Warehouse Staff',
+      email: data.user.email || '',
+      phone: data.user.phone || '',
+      role,
+      designation: data.user.designation || 'Warehouse Operator',
+      department: data.user.department || 'Warehouse Operations',
+      shift: data.user.shift || 'Morning (08:00 - 16:00)',
+      assignedStation: data.user.assignedStation || 'Pack Station 01 (Central Hub)',
+      assignedZone: data.user.assignedZone || 'Zone A',
+      assignedBins: Array.isArray(data.user.assignedBins) ? data.user.assignedBins : [],
+      authenticatedAt: new Date().toISOString(),
+    };
+
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('fulfillio_worker_token', data.accessToken);
+      localStorage.setItem('fulfillio_token', data.accessToken);
+      if (role === 'SUPER_ADMIN') {
+        localStorage.setItem('fulfillio_admin_token', data.accessToken);
+      }
+      setActiveWorkerSession(session);
+    }
+
+    return { ok: true, session };
+  } catch {
+    return {
+      ok: false,
+      error: 'Unable to reach Fulfillio authentication server. Please try again.',
+    };
   }
 }
 
@@ -657,6 +720,35 @@ export function isMerchantLoggedIn(): boolean {
   }
 }
 
+export function isWorkerLoggedIn(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_ACTIVE_WORKER_SESSION);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    if (!parsed || (!parsed.email && !parsed.staffCode && !parsed.id)) return false;
+    const token =
+      localStorage.getItem('fulfillio_worker_token') ||
+      localStorage.getItem('fulfillio_admin_token') ||
+      localStorage.getItem('fulfillio_token');
+    return Boolean(token);
+  } catch {
+    return false;
+  }
+}
+
+export function getActiveAdminSession(): { id?: string; name?: string; email?: string; role?: string } | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem('fulfillio_active_admin_session_v1');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export function isAdminLoggedIn(): boolean {
   if (typeof window === 'undefined') return false;
   try {
@@ -676,6 +768,19 @@ export function isAdminLoggedIn(): boolean {
 export function setActiveMerchantSession(session: ActiveMerchantSession): void {
   if (typeof window === 'undefined') return;
   try {
+    const prevRaw = localStorage.getItem(STORAGE_KEY_ACTIVE_MERCHANT_SESSION);
+    let prevCode = '';
+    if (prevRaw) {
+      try {
+        prevCode = String(JSON.parse(prevRaw)?.merchantCode || '').trim().toUpperCase();
+      } catch {
+        // ignore
+      }
+    }
+    const nextCode = String(session.merchantCode || '').trim().toUpperCase();
+    if (prevCode && prevCode !== nextCode) {
+      clearMerchantQueryCache();
+    }
     localStorage.setItem(STORAGE_KEY_ACTIVE_MERCHANT_SESSION, JSON.stringify(session));
     window.dispatchEvent(
       new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'AuthSession' } })
@@ -692,6 +797,7 @@ export function clearActiveMerchantSession(): void {
     localStorage.removeItem('fulfillio_merchant_token');
     localStorage.removeItem('fulfillio_token');
     localStorage.removeItem('token');
+    clearAllPortalQueryCaches();
   } catch {
     // ignore
   }
@@ -704,6 +810,7 @@ export function clearActiveAdminSession(): void {
     localStorage.removeItem('fulfillio_admin_token');
     localStorage.removeItem('fulfillio_token');
     localStorage.removeItem('token');
+    clearAllPortalQueryCaches();
   } catch {
     // ignore
   }
@@ -827,88 +934,56 @@ export function getStoredMerchantProfileForCode(merchantCode: string): MerchantP
   };
 }
 
-export function getStoredMerchantProductsForCode(merchantCode = 'MC-101'): MerchantProductItem[] {
-  const code = (merchantCode || 'MC-101').trim().toUpperCase();
-  if (typeof window === 'undefined') {
-    return code === 'MC-101' ? INITIAL_MERCHANT_PRODUCTS : [];
+export function getStoredMerchantProductsForCode(merchantCode = ''): MerchantProductItem[] {
+  const code = (merchantCode || '').trim().toUpperCase();
+  if (!code || typeof window === 'undefined') {
+    return [];
   }
   try {
     const raw = localStorage.getItem(getMerchantProductsKey(code));
     if (raw !== null) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        if (parsed.length === 0 && code === 'MC-101') {
-          return INITIAL_MERCHANT_PRODUCTS;
-        }
         return parsed;
       }
     }
   } catch {
     // ignore
   }
-  return code === 'MC-101' ? INITIAL_MERCHANT_PRODUCTS : [];
+  return [];
 }
 
-export function getStoredMerchantOrdersForCode(merchantCode = 'MC-101'): MerchantOrderItem[] {
-  const code = (merchantCode || 'MC-101').trim().toUpperCase();
-  if (typeof window === 'undefined') {
-    return code === 'MC-101' ? INITIAL_MERCHANT_ORDERS : [];
+export function getStoredMerchantOrdersForCode(merchantCode = ''): MerchantOrderItem[] {
+  const code = (merchantCode || '').trim().toUpperCase();
+  if (!code || typeof window === 'undefined') {
+    return [];
   }
   try {
     const raw = localStorage.getItem(getMerchantOrdersKey(code));
     if (raw !== null) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        // Sanitize any legacy '#' prefixes from order.id or order.orderNumber
-        let hasModified = false;
-        const sanitized = parsed.map((o) => {
+        return parsed.map((o) => {
           const cleanId = (o.id || o.orderNumber || '').replace(/^#/, '').trim();
           const cleanOrderNum = (o.orderNumber || cleanId).replace(/^#/, '').trim();
-          if (o.id !== cleanId || o.orderNumber !== cleanOrderNum) {
-            hasModified = true;
-            return { ...o, id: cleanId, orderNumber: cleanOrderNum };
-          }
-          return o;
+          return o.id !== cleanId || o.orderNumber !== cleanOrderNum
+            ? { ...o, id: cleanId, orderNumber: cleanOrderNum }
+            : o;
         });
-
-        // Guarantee newly registered merchants (MC-106+) never retain seed pipeline orders
-        const isSeedMerchant = ['MC-101', 'MC-102', 'MC-103', 'MC-104', 'MC-105'].includes(code);
-        let finalOrders = sanitized;
-        if (!isSeedMerchant) {
-          finalOrders = sanitized.filter(
-            (o) =>
-              !INITIAL_PIPELINE_ORDERS.some(
-                (seed) => seed.id === (o.orderNumber || o.id) || seed.id === o.id
-              )
-          );
-          if (finalOrders.length !== sanitized.length) {
-            hasModified = true;
-          }
-        }
-
-        if (hasModified) {
-          try {
-            localStorage.setItem(getMerchantOrdersKey(code), JSON.stringify(finalOrders));
-          } catch {}
-        }
-        if (finalOrders.length === 0 && code === 'MC-101') {
-          return INITIAL_MERCHANT_ORDERS;
-        }
-        return finalOrders;
       }
     }
   } catch {
     // ignore
   }
-  return code === 'MC-101' ? INITIAL_MERCHANT_ORDERS : [];
+  return [];
 }
 
 export function getStoredMerchantMemosForCode(
-  merchantCode = 'MC-101',
+  merchantCode = '',
   _profile?: MerchantProfileData
 ): ResellerMemo[] {
-  const code = (merchantCode || 'MC-101').trim().toUpperCase();
-  if (typeof window === 'undefined') {
+  const code = (merchantCode || '').trim().toUpperCase();
+  if (!code || typeof window === 'undefined') {
     return [];
   }
   try {
@@ -923,10 +998,10 @@ export function getStoredMerchantMemosForCode(
   return [];
 }
 
-export function getStoredMerchantAsnsForCode(merchantCode = 'MC-101'): MerchantAsnRecord[] {
-  const code = (merchantCode || 'MC-101').trim().toUpperCase();
-  if (typeof window === 'undefined') {
-    return code === 'MC-101' ? INITIAL_MERCHANT_ASNS : [];
+export function getStoredMerchantAsnsForCode(merchantCode = ''): MerchantAsnRecord[] {
+  const code = (merchantCode || '').trim().toUpperCase();
+  if (!code || typeof window === 'undefined') {
+    return [];
   }
   try {
     const raw = localStorage.getItem(getMerchantAsnsKey(code));
@@ -937,15 +1012,15 @@ export function getStoredMerchantAsnsForCode(merchantCode = 'MC-101'): MerchantA
   } catch {
     // ignore
   }
-  return code === 'MC-101' ? INITIAL_MERCHANT_ASNS : [];
+  return [];
 }
 
 export function getStoredMerchantStockRequestsForCode(
-  merchantCode = 'MC-101'
+  merchantCode = ''
 ): StockRequestItem[] {
-  const code = (merchantCode || 'MC-101').trim().toUpperCase();
-  if (typeof window === 'undefined') {
-    return code === 'MC-101' ? INITIAL_STOCK_REQUESTS : [];
+  const code = (merchantCode || '').trim().toUpperCase();
+  if (!code || typeof window === 'undefined') {
+    return [];
   }
   try {
     const raw = localStorage.getItem(getMerchantStockRequestsKey(code));
@@ -956,7 +1031,7 @@ export function getStoredMerchantStockRequestsForCode(
   } catch {
     // ignore
   }
-  return code === 'MC-101' ? INITIAL_STOCK_REQUESTS : [];
+  return [];
 }
 
 export function getStoredMerchantCategoriesForCode(
@@ -1133,12 +1208,25 @@ export async function authenticateMerchantLogin(
       };
     }
 
-    if (data?.accessToken) {
-      localStorage.setItem('fulfillio_merchant_token', data.accessToken);
-      localStorage.setItem('fulfillio_token', data.accessToken);
+    const role = String(data?.user?.role || '').toUpperCase();
+    if (role && role !== 'MERCHANT') {
+      return {
+        ok: false,
+        error: 'This account is not a Merchant account. Please sign in through the Staff or Admin portal.',
+      };
     }
 
-    const mCode = data?.user?.merchantCode || 'MC-101';
+    const mCode = String(data?.user?.merchantCode || '').trim().toUpperCase();
+    if (!mCode || !data?.accessToken) {
+      return {
+        ok: false,
+        error: 'Merchant account code or session token is missing. Please contact support.',
+      };
+    }
+
+    localStorage.setItem('fulfillio_merchant_token', data.accessToken);
+    localStorage.setItem('fulfillio_token', data.accessToken);
+    clearAllPortalQueryCaches();
     const session: ActiveMerchantSession = {
       merchantCode: mCode,
       email: data?.user?.email || cleanEmail,
@@ -2073,10 +2161,15 @@ export function convertMerchantOrderToWarehouse(
   const stageMap: Record<MerchantOrderItem['status'], OrderStage> = {
     PENDING: 'PICK',
     ALLOCATED: 'PICK',
+    PICKING: 'PACK',
     PICKED: 'PACK',
     PACKED: 'PACK',
     DISPATCHED: 'DISPATCH',
     DELIVERED: 'HANDED_OVER',
+    PARTIAL_DELIVERED: 'HANDED_OVER',
+    RETURNED: 'CANCELLED',
+    ON_HOLD_STOCK: 'WAITING',
+    ON_HOLD_FRAUD: 'WAITING',
     CANCELLED: 'CANCELLED',
   };
 
@@ -2118,6 +2211,7 @@ export function convertMerchantOrderToWarehouse(
     customerPhone: order.phone,
     customerAddress: order.address,
     city,
+    notes: order.notes || undefined,
     productTitle: cleanPrimaryTitle,
     productImage:
       orderItems[0]?.image || primaryLine?.imageUrl || primaryProduct?.imageUrl || PRESET_THUMBNAILS[0]?.url || '',
@@ -2441,6 +2535,8 @@ export function syncAdminOrdersToMerchant(adminOrders: WarehousePipelineOrder[])
           customer: ao.customerName,
           phone: ao.customerPhone,
           address: ao.customerAddress,
+          city: ao.city,
+          notes: ao.notes || undefined,
           productId: 'p-1',
           items: `${ao.productTitle} (${ao.color} / ${ao.size}) x ${ao.qty}`,
           qty: ao.qty,
@@ -4059,6 +4155,7 @@ export function mapDbOrderToWarehouseOrder(o: any): WarehousePipelineOrder {
     customerPhone: o.customerPhone || '',
     customerAddress: o.customerAddress || '',
     city: o.city || 'Dhaka',
+    notes: o.notes || undefined,
     productTitle:
       o.items && o.items.length > 1 ? `${itemTitle} (+${o.items.length - 1} more)` : itemTitle,
     productImage: firstItem.variant?.imageUrl || firstItem.variant?.product?.imageUrl || '',

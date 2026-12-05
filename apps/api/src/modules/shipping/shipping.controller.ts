@@ -19,6 +19,12 @@ import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RateLimit } from '../../common/decorators/rate-limit.decorator';
 import { resolveOptionalScopedMerchant } from '../../common/utils/tenant-scope.util';
+import {
+  BookBulkConsignmentsDto,
+  BookConsignmentDto,
+  CourierReturnRequestDto,
+  UpsertCourierIntegrationDto,
+} from './dto/shipping.dto';
 
 @Controller('shipping')
 export class ShippingController {
@@ -38,7 +44,10 @@ export class ShippingController {
   @Put('integrations/:provider')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SUPER_ADMIN)
-  async upsertIntegration(@Param('provider') provider: string, @Body() body: any) {
+  async upsertIntegration(
+    @Param('provider') provider: string,
+    @Body() body: UpsertCourierIntegrationDto,
+  ) {
     return this.shippingService.upsertIntegration(provider, body);
   }
 
@@ -79,10 +88,10 @@ export class ShippingController {
   @Post('book')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
-  async book(@Req() req: any, @Body() body: any) {
+  async book(@Req() req: any, @Body() body: BookConsignmentDto) {
     return this.shippingService.bookConsignment(body.orderId, body.provider, {
       note: body.note,
-      deliveryType: body.deliveryType,
+      deliveryType: body.deliveryType as 0 | 1 | undefined,
       exchange: body.exchange,
       alternativePhone: body.alternativePhone,
       recipientEmail: body.recipientEmail,
@@ -94,7 +103,7 @@ export class ShippingController {
   @Post('book/bulk')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
-  async bookBulk(@Req() req: any, @Body() body: any) {
+  async bookBulk(@Req() req: any, @Body() body: BookBulkConsignmentsDto) {
     return this.shippingService.bookBulkConsignments(
       body.orderIds || [],
       body.provider,
@@ -126,10 +135,14 @@ export class ShippingController {
   async createReturnRequest(
     @Req() req: any,
     @Param('orderId') orderId: string,
-    @Body('reason') reason?: string,
+    @Body() body: CourierReturnRequestDto,
   ) {
     const scopedMerchantId = resolveOptionalScopedMerchant(req);
-    return this.shippingService.createCourierReturnRequest(orderId, reason, scopedMerchantId);
+    return this.shippingService.createCourierReturnRequest(
+      orderId,
+      body?.reason,
+      scopedMerchantId,
+    );
   }
 
   // =========================================================================

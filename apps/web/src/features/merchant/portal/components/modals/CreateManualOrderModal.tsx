@@ -23,6 +23,7 @@ import {
   Palette,
   Check,
   Loader2,
+  StickyNote,
 } from 'lucide-react';
 import { MerchantOrderItem, MerchantProductItem, ResellerMemo, OrderLineItem } from '../../types';
 import { ProductThumbnail } from '../../products/components/ProductThumbnail';
@@ -41,6 +42,7 @@ interface OrderLineItemDraft {
   selectedColor?: string;
   selectedSize?: string;
   selectedVariantId?: string;
+  variantExists?: boolean;
 }
 
 interface CreateManualOrderModalProps {
@@ -115,15 +117,16 @@ export function getOptionStock(
   if (!p.variantsList || p.variantsList.length === 0) {
     return p.stock || 0;
   }
+  const targetColor = (colorName || '').trim().toLowerCase();
+  const targetSize = (sizeOrAttr || '').trim().toLowerCase();
   const match = p.variantsList.find((v) => {
-    const colorMatches = !colorName || !v.color || v.color === colorName;
-    const sizeMatches =
-      !sizeOrAttr ||
-      v.size === sizeOrAttr ||
-      v.attributeValue === sizeOrAttr;
+    const vColor = (v.color || '').trim().toLowerCase();
+    const vSize = (v.size || v.attributeValue || '').trim().toLowerCase();
+    const colorMatches = !targetColor || !vColor || vColor === targetColor;
+    const sizeMatches = !targetSize || vSize === targetSize;
     return colorMatches && sizeMatches;
   });
-  return match ? match.stock : p.stock || 0;
+  return match ? match.stock : 0;
 }
 
 
@@ -212,15 +215,33 @@ export function resolveVariantConfig(
   selectedColor?: string;
   selectedSize?: string;
   selectedVariantId?: string;
+  variantExists: boolean;
 } {
+  const hasVariantsList = Boolean(p.variantsList && p.variantsList.length > 0);
+  const preferredDefault =
+    !colorName && !sizeOrAttr && hasVariantsList
+      ? p.variantsList!.find((v) => (v.stock ?? 0) > 0) || p.variantsList![0]
+      : undefined;
+
   const allColors = getAllColorsForProduct(p);
-  const resolvedColor = colorName || p.colors?.[0]?.name || allColors[0]?.name || 'Standard';
+  const resolvedColor =
+    colorName ||
+    preferredDefault?.color ||
+    p.colors?.[0]?.name ||
+    allColors[0]?.name ||
+    'Standard';
 
   const colorObj = p.colors?.find((c) => c.name.toLowerCase() === resolvedColor.toLowerCase());
-  const resolvedImage = colorObj?.imageUrl || p.imageUrl;
+  const resolvedImage = colorObj?.imageUrl || preferredDefault?.imageUrl || p.imageUrl;
 
   const allSizes = getAllSizesForProduct(p, resolvedColor);
-  const resolvedSize = sizeOrAttr || p.sizes?.[0] || allSizes[0] || 'L';
+  const resolvedSize =
+    sizeOrAttr ||
+    preferredDefault?.size ||
+    preferredDefault?.attributeValue ||
+    allSizes[0] ||
+    p.sizes?.[0] ||
+    'Standard';
 
   const isGenericVal = (s?: string) =>
     ['', 'standard', 'free size', 'free', 'default', 'one size'].includes(
@@ -229,25 +250,29 @@ export function resolveVariantConfig(
   const targetColor = resolvedColor.trim().toLowerCase();
   const targetSize = resolvedSize.trim().toLowerCase();
 
-  // 1. Try finding explicit match in variantsList (never fall back across colors)
-  const matchedVariant =
-    p.variantsList?.find((v) => {
-      const vColor = (v.color || '').trim().toLowerCase();
-      const vSize = (v.size || v.attributeValue || '').trim().toLowerCase();
-      return vColor === targetColor && vSize === targetSize;
-    }) ||
-    p.variantsList?.find((v) => {
-      const vColor = (v.color || '').trim().toLowerCase();
-      const vSize = (v.size || v.attributeValue || '').trim().toLowerCase();
-      return vColor === targetColor && isGenericVal(targetSize) && isGenericVal(vSize);
-    }) ||
-    p.variantsList?.find((v) => (v.color || '').trim().toLowerCase() === targetColor) ||
-    (isGenericVal(targetColor)
-      ? p.variantsList?.find((v) => {
-          const vSize = (v.size || v.attributeValue || '').trim().toLowerCase();
-          return !v.color && (vSize === targetSize || isGenericVal(vSize));
-        }) || p.variantsList?.[0]
-      : undefined);
+  // 1. Try finding explicit match in variantsList (never fall back across colors or fabricate a non-existent size)
+  const matchedVariant = hasVariantsList
+    ? p.variantsList!.find((v) => {
+        const vColor = (v.color || '').trim().toLowerCase();
+        const vSize = (v.size || v.attributeValue || '').trim().toLowerCase();
+        return vColor === targetColor && vSize === targetSize;
+      }) ||
+      p.variantsList!.find((v) => {
+        const vColor = (v.color || '').trim().toLowerCase();
+        const vSize = (v.size || v.attributeValue || '').trim().toLowerCase();
+        return vColor === targetColor && isGenericVal(targetSize) && isGenericVal(vSize);
+      }) ||
+      (!sizeOrAttr
+        ? p.variantsList!.find((v) => (v.color || '').trim().toLowerCase() === targetColor)
+        : undefined) ||
+      (isGenericVal(targetColor)
+        ? p.variantsList!.find((v) => {
+            const vSize = (v.size || v.attributeValue || '').trim().toLowerCase();
+            return !v.color && (vSize === targetSize || isGenericVal(vSize));
+          }) ||
+          (!sizeOrAttr ? p.variantsList![0] : undefined)
+        : undefined)
+    : undefined;
 
   if (matchedVariant) {
     const labelParts = [
@@ -262,25 +287,36 @@ export function resolveVariantConfig(
       variantLabel: label,
       maxStock: matchedVariant.stock ?? 0,
       basePrice,
-      imageUrl: resolvedImage,
-      selectedColor: resolvedColor,
-      selectedSize: resolvedSize,
+      imageUrl: matchedVariant.imageUrl || resolvedImage,
+      selectedColor: matchedVariant.color || resolvedColor,
+      selectedSize: matchedVariant.size || matchedVariant.attributeValue || resolvedSize,
       selectedVariantId: matchedVariant.id,
+      variantExists: true,
     };
   }
 
-  // 2. Generate clean dynamic variant SKU
+  const label = `${resolvedColor} / ${resolvedSize}`;
+
+  // 2. When variantsList exists, NEVER fabricate a fake/derived SKU without a real selectedVariantId
+  if (hasVariantsList) {
+    return {
+      sku: '',
+      variantLabel: label,
+      maxStock: 0,
+      basePrice: p.price || 0,
+      imageUrl: resolvedImage,
+      selectedColor: resolvedColor,
+      selectedSize: resolvedSize,
+      selectedVariantId: undefined,
+      variantExists: false,
+    };
+  }
+
+  // 3. Legacy products with no variantsList
   const colorCode = resolvedColor.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'VAR';
   const sizeCode = resolvedSize.toUpperCase().replace(/[^A-Z0-9]/g, '') || 'STD';
   const derivedSku = `${p.sku}-${colorCode}-${sizeCode}`;
-  const label = `${resolvedColor} / ${resolvedSize}`;
-
-  const stock =
-    p.variantsList && p.variantsList.length > 0
-      ? 0
-      : typeof p.stock === 'number' && p.stock > 0
-      ? p.stock
-      : 0;
+  const stock = typeof p.stock === 'number' && p.stock > 0 ? p.stock : 0;
 
   return {
     sku: derivedSku,
@@ -290,6 +326,7 @@ export function resolveVariantConfig(
     imageUrl: resolvedImage,
     selectedColor: resolvedColor,
     selectedSize: resolvedSize,
+    variantExists: true,
   };
 }
 
@@ -398,6 +435,7 @@ export function CreateManualOrderModal({
         selectedColor: cfg.selectedColor,
         selectedSize: cfg.selectedSize,
         selectedVariantId: cfg.selectedVariantId,
+        variantExists: cfg.variantExists,
       },
     ];
   });
@@ -426,6 +464,7 @@ export function CreateManualOrderModal({
               selectedColor: cfg.selectedColor,
               selectedSize: cfg.selectedSize,
               selectedVariantId: cfg.selectedVariantId,
+              variantExists: cfg.variantExists,
             },
           ];
         }
@@ -450,6 +489,7 @@ export function CreateManualOrderModal({
             selectedColor: cfg.selectedColor,
             selectedSize: cfg.selectedSize,
             selectedVariantId: cfg.selectedVariantId,
+            variantExists: cfg.variantExists,
           };
         });
       });
@@ -522,6 +562,7 @@ export function CreateManualOrderModal({
       selectedColor: cfg.selectedColor,
       selectedSize: cfg.selectedSize,
       selectedVariantId: cfg.selectedVariantId,
+      variantExists: cfg.variantExists,
     };
     setItems((prev) => [...prev, newItem]);
   };
@@ -557,6 +598,7 @@ export function CreateManualOrderModal({
               selectedColor: cfg.selectedColor,
               selectedSize: cfg.selectedSize,
               selectedVariantId: cfg.selectedVariantId,
+              variantExists: cfg.variantExists,
             }
           : it
       )
@@ -569,7 +611,17 @@ export function CreateManualOrderModal({
         if (it.rowId !== rowId) return it;
         const p = products.find((prod) => prod.id === it.productId);
         if (!p) return it;
-        const cfg = resolveVariantConfig(p, newColorName, it.selectedSize);
+        const validSizesForColor = getAvailableSizesForColor(p, newColorName);
+        const keepCurrentSize =
+          it.selectedSize &&
+          validSizesForColor.some(
+            (s) => s.trim().toLowerCase() === it.selectedSize!.trim().toLowerCase()
+          );
+        const cfg = resolveVariantConfig(
+          p,
+          newColorName,
+          keepCurrentSize ? it.selectedSize : validSizesForColor[0]
+        );
         const nextQty = cfg.maxStock <= 0 ? 0 : Math.min(cfg.maxStock, Math.max(1, it.qty));
         const nextBase = cfg.basePrice || p.price || 0;
         const wasAtBase = it.unitPrice === it.declaredPrice;
@@ -585,6 +637,7 @@ export function CreateManualOrderModal({
           selectedColor: cfg.selectedColor,
           selectedSize: cfg.selectedSize,
           selectedVariantId: cfg.selectedVariantId,
+          variantExists: cfg.variantExists,
         };
       })
     );
@@ -611,6 +664,7 @@ export function CreateManualOrderModal({
           imageUrl: cfg.imageUrl,
           selectedSize: cfg.selectedSize,
           selectedVariantId: cfg.selectedVariantId,
+          variantExists: cfg.variantExists,
         };
       })
     );
@@ -672,6 +726,16 @@ export function CreateManualOrderModal({
           ? `Cannot create order: "${item.title}" is pending warehouse admin approval. You can only create orders after admin approves the product.`
           : `Cannot create order: "${item.title}" has no accepted physical stock stored in warehouse bins. Please wait for warehouse intake to accept your shipment.`;
         onTriggerToast(msg);
+        return;
+      }
+      if (
+        prod?.variantsList &&
+        prod.variantsList.length > 0 &&
+        (!item.selectedVariantId || item.variantExists === false)
+      ) {
+        onTriggerToast(
+          `Cannot create order: The selected combination "${item.title} (${item.variantLabel})" does not exist in your warehouse catalog. Please select a valid color and size.`
+        );
         return;
       }
       if (item.maxStock <= 0 || item.qty <= 0) {
@@ -783,6 +847,7 @@ export function CreateManualOrderModal({
         phone: orderPhone.trim(),
         address: orderAddress.trim(),
         city: orderCity.trim() || 'Dhaka',
+        notes: orderNotes.trim() || undefined,
         productId: items[0].productId,
         items: items.map((it) => `${it.title} (${it.variantLabel}) x ${it.qty}`).join(', '),
         qty: totalQty,
@@ -837,6 +902,7 @@ export function CreateManualOrderModal({
       setDiscount(0);
       setAdvancePayment(0);
       setAdvanceTrxId('');
+      setOrderNotes('');
       const firstProd = products.find(isEligibleProductForOrder) || products[0];
       if (firstProd) {
         const cfg = resolveVariantConfig(firstProd);
@@ -856,6 +922,7 @@ export function CreateManualOrderModal({
             selectedColor: cfg.selectedColor,
             selectedSize: cfg.selectedSize,
             selectedVariantId: cfg.selectedVariantId,
+            variantExists: cfg.variantExists,
           },
         ]);
       }
@@ -997,6 +1064,58 @@ export function CreateManualOrderModal({
                 </select>
               </div>
             </div>
+
+            {/* Order Note / Special Instructions (Personal, Courier, Gift, Delivery Time) */}
+            <div className="pt-2 border-t border-slate-200/80 dark:border-white/10 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label
+                  htmlFor="manual-order-notes"
+                  className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5"
+                >
+                  <StickyNote className="h-3.5 w-3.5 text-orange-500" />
+                  <span>Order Note / Special Instructions</span>
+                  <span className="text-[10px] font-normal text-slate-400">(Optional)</span>
+                </label>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { label: 'Personal Note', prefix: 'Customer Note: ' },
+                    { label: 'Courier Note', prefix: 'Courier: ' },
+                    { label: 'Gift Note', prefix: 'Gift Note: ' },
+                    { label: 'Delivery Time', prefix: 'Preferred Delivery Time: ' },
+                  ].map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      onClick={() =>
+                        setOrderNotes((prev) => {
+                          const trimmed = prev.trimEnd();
+                          if (!trimmed) return chip.prefix;
+                          return `${trimmed}\n${chip.prefix}`;
+                        })
+                      }
+                      className="px-2 py-0.5 rounded-md bg-white dark:bg-navy-900 hover:bg-orange-50 dark:hover:bg-orange-950/30 border border-slate-200 dark:border-white/10 hover:border-orange-400/60 text-[10px] font-semibold text-slate-600 dark:text-slate-300 hover:text-orange-600 dark:hover:text-orange-400 transition-colors cursor-pointer"
+                    >
+                      + {chip.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <textarea
+                id="manual-order-notes"
+                rows={2}
+                maxLength={500}
+                value={orderNotes}
+                onChange={(e) => setOrderNotes(e.target.value)}
+                placeholder="e.g. Gift note ('Happy Birthday!'), preferred delivery time ('Deliver Friday after 5 PM'), customer personal note, or courier instruction ('Call 30 mins before arrival')..."
+                className="w-full px-3 py-2 bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 rounded-xl text-xs text-navy-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-orange-500 transition-colors shadow-2xs resize-y min-h-[60px]"
+              />
+              <div className="flex items-center justify-between text-[10px] text-slate-400">
+                <span>Shared with warehouse packing team, printed memo, and courier dispatch.</span>
+                <span className="font-mono">{orderNotes.length}/500</span>
+              </div>
+            </div>
           </div>
 
           {/* Section 2: Multiple Products List */}
@@ -1036,7 +1155,12 @@ export function CreateManualOrderModal({
                 const hasColors = Boolean(p && p.colors && p.colors.length > 0);
                 const availableSizes = p ? getAvailableSizesForColor(p, item.selectedColor) : [];
                 const hasSizes = availableSizes.length > 0;
-                const isOutOfStock = item.maxStock === 0 || item.qty > item.maxStock;
+                const isMissingVariant = Boolean(
+                  p?.variantsList &&
+                    p.variantsList.length > 0 &&
+                    (!item.selectedVariantId || item.variantExists === false)
+                );
+                const isOutOfStock = isMissingVariant || item.maxStock === 0 || item.qty > item.maxStock;
 
                 return (
                   <div
@@ -1248,21 +1372,21 @@ export function CreateManualOrderModal({
                     <div className="pt-2.5 border-t border-slate-100 dark:border-white/10 flex flex-wrap items-center justify-between gap-2.5 text-xs">
                       <div className="flex flex-wrap items-center gap-2 text-[11px]">
                         <span className="px-2.5 py-0.5 rounded-lg bg-slate-100 dark:bg-navy-950 text-slate-600 dark:text-slate-400 font-mono border border-slate-200 dark:border-white/10">
-                          SKU: <strong className="text-navy-900 dark:text-white font-bold">{item.sku}</strong>
+                          SKU: <strong className="text-navy-900 dark:text-white font-bold">{isMissingVariant ? 'Unavailable' : (item.sku || 'N/A')}</strong>
                         </span>
                         <span className="px-2.5 py-0.5 rounded-lg bg-slate-100 dark:bg-navy-950 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-white/10">
                           Variant: <strong className="text-navy-900 dark:text-slate-200">{item.variantLabel}</strong>
                         </span>
                         <span
                           className={`px-2.5 py-0.5 rounded-lg font-mono border font-bold ${
-                            item.maxStock === 0
+                            isMissingVariant || item.maxStock === 0
                               ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-500/30'
                               : item.maxStock < 5
                               ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-500/30'
                               : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30'
                           }`}
                         >
-                          {item.maxStock === 0 ? 'Out of Stock' : `${item.maxStock} in stock`}
+                          {isMissingVariant ? 'Variant Unavailable' : item.maxStock === 0 ? 'Out of Stock' : `${item.maxStock} in stock`}
                         </span>
                         {item.unitPrice > item.declaredPrice && (
                           <span className="px-2.5 py-0.5 rounded-lg font-mono font-bold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
@@ -1284,14 +1408,16 @@ export function CreateManualOrderModal({
                       </div>
                     </div>
 
-                    {/* Out of Stock Alert */}
+                    {/* Missing Variant / Out of Stock Alert */}
                     {isOutOfStock && (
                       <div className="flex items-center gap-1.5 p-2 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-500/20 text-xs text-rose-600 dark:text-rose-300 font-medium">
                         <AlertCircle className="h-4 w-4 shrink-0" />
                         <span>
-                          {item.maxStock === 0
-                            ? `এই ভ্যারিয়েন্টের কোনো স্টক নেই! ("${item.title} - ${item.variantLabel}")`
-                            : `ওয়্যারহাউস স্টকে পর্যাপ্ত প্রোডাক্ট নেই! মোট স্টক: ${item.maxStock} টি (আপনি চেয়েছেন: ${item.qty} টি)`}
+                          {isMissingVariant
+                            ? `Selected combination "${item.variantLabel}" does not exist for "${item.title}". Please choose an available color and size.`
+                            : item.maxStock === 0
+                            ? `Out of stock: "${item.title} (${item.variantLabel})" has 0 available stock in warehouse.`
+                            : `Insufficient warehouse stock: Available ${item.maxStock} pcs (Requested: ${item.qty} pcs).`}
                         </span>
                       </div>
                     )}

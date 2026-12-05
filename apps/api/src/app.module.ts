@@ -1,12 +1,13 @@
-import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import configuration from './config/configuration';
-import { ApiKeyContextMiddleware } from './modules/auth/middleware/api-key-context.middleware';
 import { RateLimitGuard } from './common/guards/rate-limit.guard';
+import { HealthController } from './health.controller';
 
 // Infrastructure
 import { PrismaModule } from './prisma/prisma.module';
+import { RedisModule } from './redis/redis.module';
 
 // Domain Modules
 import { AuthModule } from './modules/auth/auth.module';
@@ -36,6 +37,7 @@ import { QueueModule } from './modules/queue/queue.module';
       envFilePath: ['.env', 'apps/api/.env', '../../.env', '../.env'],
     }),
     PrismaModule,
+    RedisModule,
 
     // Auth & Identity
     AuthModule,
@@ -61,6 +63,7 @@ import { QueueModule } from './modules/queue/queue.module';
     // Infrastructure
     QueueModule,
   ],
+  controllers: [HealthController],
   providers: [
     {
       provide: APP_GUARD,
@@ -68,8 +71,4 @@ import { QueueModule } from './modules/queue/queue.module';
     },
   ],
 })
-export class AppModule implements NestModule {
-  configure(consumer: MiddlewareConsumer) {
-    consumer.apply(ApiKeyContextMiddleware).forRoutes('*');
-  }
-}
+export class AppModule {}

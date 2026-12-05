@@ -9,11 +9,16 @@ import {
   Body,
   UseGuards,
 } from '@nestjs/common';
-import { CreateStaffDto, UpdateStaffDto, UserRole } from '@fulfillio/contracts';
+import { UserRole } from '@fulfillio/contracts';
 import { StaffService } from './staff.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
+import {
+  CreateStaffBodyDto,
+  ToggleStaffStatusDto,
+  UpdateStaffBodyDto,
+} from './dto/staff.dto';
 
 @Controller('staff')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -84,23 +89,23 @@ export class StaffController {
 
   @Post()
   @Roles(UserRole.SUPER_ADMIN)
-  async createStaff(@Body() body: CreateStaffDto) {
+  async createStaff(@Body() body: CreateStaffBodyDto) {
     return this.staffService.createStaff(body);
   }
 
   @Patch(':id')
   @Roles(UserRole.SUPER_ADMIN)
-  async updateStaff(@Param('id') id: string, @Body() body: UpdateStaffDto) {
-    return this.staffService.updateStaff(id, body);
+  async updateStaff(@Param('id') id: string, @Body() body: UpdateStaffBodyDto) {
+    return this.staffService.updateStaff(id, body as any);
   }
 
   @Patch(':id/status')
   @Roles(UserRole.SUPER_ADMIN)
   async toggleStaffStatus(
     @Param('id') id: string,
-    @Body('isActive') isActive: boolean,
+    @Body() body: ToggleStaffStatusDto,
   ) {
-    return this.staffService.toggleStaffStatus(id, Boolean(isActive));
+    return this.staffService.toggleStaffStatus(id, body.isActive);
   }
 
   @Delete(':id')

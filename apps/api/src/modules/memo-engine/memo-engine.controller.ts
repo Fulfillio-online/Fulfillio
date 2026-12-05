@@ -1,4 +1,4 @@
-import { Controller, Post, Get, Param, Body, UseGuards, Request } from '@nestjs/common';
+import { Controller, Post, Get, Patch, Delete, Param, Body, UseGuards, Request } from '@nestjs/common';
 import { MemoEngineService } from './memo-engine.service';
 import { JwtOrApiKeyGuard } from '../auth/guards/jwt-or-api-key.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -38,6 +38,24 @@ export class MemoEngineController {
   async listTemplates(@Request() req: any) {
     const merchantId = requireScopedMerchant(req);
     return this.memoEngineService.listTemplates(merchantId);
+  }
+
+  /**
+   * Set a memo template as default for merchant
+   */
+  @Patch(':id/default')
+  async setDefaultTemplate(@Request() req: any, @Param('id') id: string) {
+    const merchantId = requireScopedMerchant(req);
+    return this.memoEngineService.setDefaultTemplate(merchantId, id);
+  }
+
+  /**
+   * Delete a memo template for merchant
+   */
+  @Delete(':id')
+  async deleteTemplate(@Request() req: any, @Param('id') id: string) {
+    const merchantId = requireScopedMerchant(req);
+    return this.memoEngineService.deleteTemplate(merchantId, id);
   }
 
   /**

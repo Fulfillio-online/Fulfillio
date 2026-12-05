@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { X, Lock, Eye, EyeOff, AlertCircle } from 'lucide-react';
-import { authenticateMerchantLogin } from '@/lib/warehouseSync';
+import { authenticateMerchantLogin, authenticateStaffLogin } from '@/lib/warehouseSync';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -88,26 +88,16 @@ export function AuthModal({
       return;
     }
 
-    // Warehouse Staff Authentication
-    setTimeout(() => {
-      setLoading(false);
-      try {
-        localStorage.setItem(
-          'fulfillio_active_worker_session_v1',
-          JSON.stringify({
-            email: cleanEmail,
-            role: 'WAREHOUSE_OPERATOR',
-            name: 'Station Operator',
-            station: 'Dock Bay 1',
-            authenticatedAt: new Date().toISOString(),
-          })
-        );
-      } catch {
-        // ignore
-      }
-      onClose();
-      router.push('/wms/pick');
-    }, 350);
+    // Warehouse Staff Authentication (real backend JWT verification)
+    const staffRes = await authenticateStaffLogin(cleanEmail, cleanPassword);
+    setLoading(false);
+    if (!staffRes.ok) {
+      setErrorMessage(staffRes.error || 'Invalid staff credentials or account suspended.');
+      return;
+    }
+
+    onClose();
+    router.push('/wms');
   };
 
   if (!isOpen || !mounted) return null;

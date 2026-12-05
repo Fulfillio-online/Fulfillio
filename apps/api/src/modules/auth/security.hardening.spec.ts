@@ -87,6 +87,104 @@ describe('Fulfillio API Security Hardening', () => {
       assert.equal(req.authMethod, 'JWT');
       assert.equal(req.user.merchantId, 'mrc-2');
     });
+
+    it('rejects old valid JWT when merchant is SUSPENDED or PENDING and caches status in Redis', async () => {
+      const redisStore = new Map<string, string>();
+      let merchantDbLookups = 0;
+      let userDbLookups = 0;
+
+      const fakeRedis: any = {
+        isAvailable: () => true,
+        get: async (k: string) => redisStore.get(k) ?? null,
+        set: async (k: string, v: string) => {
+          redisStore.set(k, v);
+          return true;
+        },
+      };
+
+      const statusPrisma: any = {
+        user: {
+          findUnique: async ({ where }: any) => {
+            userDbLookups += 1;
+            if (where.id === 'usr-suspended-mrc') return { isActive: true };
+            if (where.id === 'usr-deactivated') return { isActive: false };
+            if (where.id === 'usr-active') return { isActive: true };
+            return null;
+          },
+        },
+        merchant: {
+          findUnique: async ({ where }: any) => {
+            merchantDbLookups += 1;
+            if (where.id === 'mrc-suspended') return { status: 'SUSPENDED' };
+            if (where.id === 'mrc-pending') return { status: 'PENDING' };
+            if (where.id === 'mrc-approved') return { status: 'APPROVED' };
+            return null;
+          },
+        },
+      };
+
+      const statusJwt: any = {
+        verifyAsync: async (token: string) => {
+          if (token === 'jwt-suspended-merchant') {
+            return { sub: 'usr-suspended-mrc', merchantId: 'mrc-suspended', role: UserRole.MERCHANT };
+          }
+          if (token === 'jwt-pending-merchant') {
+            return { sub: 'usr-active', merchantId: 'mrc-pending', role: UserRole.MERCHANT };
+          }
+          if (token === 'jwt-deactivated-staff') {
+            return { sub: 'usr-deactivated', role: UserRole.WAREHOUSE_OPERATOR };
+          }
+          if (token === 'jwt-approved-merchant') {
+            return { sub: 'usr-active', merchantId: 'mrc-approved', role: UserRole.MERCHANT };
+          }
+          throw new Error('invalid');
+        },
+      };
+
+      const hardenedGuard = new JwtOrApiKeyGuard(statusJwt, mockConfig, statusPrisma, fakeRedis);
+
+      // 1. Suspended merchant is rejected with 401
+      await assert.rejects(
+        () =>
+          hardenedGuard.canActivate(
+            makeExecutionContext({ headers: { authorization: 'Bearer jwt-suspended-merchant' } }),
+          ),
+        UnauthorizedException,
+      );
+
+      // 2. Pending merchant is rejected with 401
+      await assert.rejects(
+        () =>
+          hardenedGuard.canActivate(
+            makeExecutionContext({ headers: { authorization: 'Bearer jwt-pending-merchant' } }),
+          ),
+        UnauthorizedException,
+      );
+
+      // 3. Deactivated staff user is rejected with 401
+      await assert.rejects(
+        () =>
+          hardenedGuard.canActivate(
+            makeExecutionContext({ headers: { authorization: 'Bearer jwt-deactivated-staff' } }),
+          ),
+        UnauthorizedException,
+      );
+
+      // 4. Approved merchant passes and subsequent call hits Redis cache instead of DB
+      const dbBeforeApproved = merchantDbLookups;
+      const userBeforeApproved = userDbLookups;
+      const req1: any = { headers: { authorization: 'Bearer jwt-approved-merchant' } };
+      const req2: any = { headers: { authorization: 'Bearer jwt-approved-merchant' } };
+      assert.equal(await hardenedGuard.canActivate(makeExecutionContext(req1)), true);
+      assert.equal(merchantDbLookups, dbBeforeApproved + 1);
+      // usr-active was already cached during step 2, so userDbLookups didn't increment
+      assert.equal(userDbLookups, userBeforeApproved);
+
+      assert.equal(await hardenedGuard.canActivate(makeExecutionContext(req2)), true);
+      // Second call uses Redis cache — zero additional DB queries
+      assert.equal(merchantDbLookups, dbBeforeApproved + 1);
+      assert.equal(userDbLookups, userBeforeApproved);
+    });
   });
 
   describe('SSRF webhook URL validation', () => {
@@ -121,7 +219,7 @@ describe('Fulfillio API Security Hardening', () => {
   });
 
   describe('RateLimitGuard enforcement', () => {
-    it('enforces per-route limits and returns 429 with Retry-After when exceeded', () => {
+    it('enforces per-route limits and returns 429 with Retry-After when exceeded', async () => {
       const reflector = {
         getAllAndOverride: (key: string) => {
           if (key === 'rate_limit_options') {
@@ -135,16 +233,55 @@ describe('Fulfillio API Security Hardening', () => {
       const req = { method: 'POST', path: '/api/auth/login', ip: '203.0.113.10', headers: {} };
       const res: any = { headers: {} };
 
-      assert.equal(guard.canActivate(makeExecutionContext(req, res)), true);
+      assert.equal(await guard.canActivate(makeExecutionContext(req, res)), true);
       assert.equal(res.headers['X-RateLimit-Remaining'], '1');
-      assert.equal(guard.canActivate(makeExecutionContext(req, res)), true);
+      assert.equal(await guard.canActivate(makeExecutionContext(req, res)), true);
       assert.equal(res.headers['X-RateLimit-Remaining'], '0');
 
-      assert.throws(
-        () => guard.canActivate(makeExecutionContext(req, res)),
+      await assert.rejects(
+        () => Promise.resolve(guard.canActivate(makeExecutionContext(req, res))),
         (err: any) => err instanceof HttpException && err.getStatus() === 429,
       );
       assert.ok(Number(res.headers['Retry-After']) >= 1);
+    });
+
+    it('shares rate-limit counters across multiple guard instances via Redis INCR + PEXPIRE', async () => {
+      const reflector = {
+        getAllAndOverride: (key: string) => {
+          if (key === 'rate_limit_options') {
+            return { limit: 2, windowMs: 30_000, scope: 'test:redis-shared' };
+          }
+          return false;
+        },
+      } as unknown as Reflector;
+
+      const counters = new Map<string, { count: number; ttlMs: number }>();
+      const sharedRedis: any = {
+        incrWithPexpire: async (key: string, windowMs: number) => {
+          const cur = counters.get(key) || { count: 0, ttlMs: windowMs };
+          cur.count += 1;
+          counters.set(key, cur);
+          return { count: cur.count, ttlMs: cur.ttlMs };
+        },
+      };
+
+      const instanceA = new RateLimitGuard(reflector, sharedRedis);
+      const instanceB = new RateLimitGuard(reflector, sharedRedis);
+      const req = { method: 'POST', path: '/api/orders', ip: '198.51.100.42', headers: {} };
+      const resA: any = { headers: {} };
+      const resB: any = { headers: {} };
+
+      assert.equal(await instanceA.canActivate(makeExecutionContext(req, resA)), true);
+      assert.equal(resA.headers['X-RateLimit-Remaining'], '1');
+
+      assert.equal(await instanceB.canActivate(makeExecutionContext(req, resB)), true);
+      assert.equal(resB.headers['X-RateLimit-Remaining'], '0');
+
+      // Third request on Instance A is blocked because Redis counter is shared
+      await assert.rejects(
+        () => instanceA.canActivate(makeExecutionContext(req, resA)),
+        (err: any) => err instanceof HttpException && err.getStatus() === 429,
+      );
     });
   });
 
@@ -200,7 +337,13 @@ describe('Fulfillio API Security Hardening', () => {
         ForbiddenException,
       );
 
-      const oversized = Array.from({ length: 501 }, () => ({ customerName: 'X', items: [] }));
+      const oversized = Array.from({ length: 501 }, () => ({
+        customerName: 'X',
+        customerPhone: '01700000001',
+        customerAddress: 'Dhaka',
+        memoCode: 'MEMO-DEFAULT',
+        items: [],
+      }));
       await assert.rejects(
         () => controller.bulkCreateOrders(merchantReq, { orders: oversized }),
         /maximum of 500 orders/i,

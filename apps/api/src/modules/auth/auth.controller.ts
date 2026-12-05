@@ -4,7 +4,14 @@ import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RateLimit } from '../../common/decorators/rate-limit.decorator';
+import { requireScopedMerchant } from '../../common/utils/tenant-scope.util';
 import { UserRole } from '@fulfillio/contracts';
+import {
+  GenerateApiKeyDto,
+  LoginDto,
+  RegisterMerchantDto,
+  WorkerPinLoginDto,
+} from './dto/auth.dto';
 
 @Controller('auth')
 export class AuthController {
@@ -12,28 +19,19 @@ export class AuthController {
 
   @Post('register')
   @RateLimit({ limit: 5, windowMs: 60_000, scope: 'auth:register' })
-  async register(
-    @Body()
-    body: {
-      businessName: string;
-      ownerName?: string;
-      email: string;
-      phone?: string;
-      password: string;
-    },
-  ) {
+  async register(@Body() body: RegisterMerchantDto) {
     return this.authService.registerMerchant(body);
   }
 
   @Post('login')
   @RateLimit({ limit: 10, windowMs: 60_000, scope: 'auth:login' })
-  async login(@Body() body: { email: string; password: string }) {
+  async login(@Body() body: LoginDto) {
     return this.authService.login(body.email, body.password);
   }
 
   @Post('worker-pin-login')
   @RateLimit({ limit: 10, windowMs: 60_000, scope: 'auth:worker-pin' })
-  async workerPinLogin(@Body() body: { operatorCode: string; pin: string }) {
+  async workerPinLogin(@Body() body: WorkerPinLoginDto) {
     return this.authService.loginWithWorkerPin(body.operatorCode, body.pin);
   }
 
@@ -41,8 +39,9 @@ export class AuthController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.MERCHANT, UserRole.SUPER_ADMIN)
   @RateLimit({ limit: 10, windowMs: 60_000, scope: 'auth:api-keys' })
-  async generateApiKey(@Request() req: any) {
-    return this.authService.generateApiKey(req.user.merchantId);
+  async generateApiKey(@Request() req: any, @Body() body?: GenerateApiKeyDto) {
+    const scopedMerchant = requireScopedMerchant(req, body?.merchantId || body?.merchantCode);
+    return this.authService.generateApiKey(scopedMerchant);
   }
 
   @Get('me')

@@ -88,12 +88,22 @@ export function MerchantOrdersTab({
   // Calculate Stat Cards Metrics
   const stats = useMemo(() => {
     const total = orders.length;
-    const pending = orders.filter((o) => o.status === 'PENDING').length;
+    const pending = orders.filter(
+      (o) => o.status === 'PENDING' || o.status === 'ON_HOLD_STOCK' || o.status === 'ON_HOLD_FRAUD',
+    ).length;
     const courierBooked = orders.filter((o) => o.status === 'DISPATCHED').length;
-    const handover = orders.filter((o) => o.status === 'DELIVERED').length;
-    const cancelled = orders.filter((o) => o.status === 'CANCELLED').length;
+    const handover = orders.filter(
+      (o) => o.status === 'DELIVERED' || o.status === 'PARTIAL_DELIVERED',
+    ).length;
+    const cancelled = orders.filter(
+      (o) => o.status === 'CANCELLED' || o.status === 'RETURNED',
+    ).length;
     const processing = orders.filter(
-      (o) => o.status === 'ALLOCATED' || o.status === 'PICKED' || o.status === 'PACKED',
+      (o) =>
+        o.status === 'ALLOCATED' ||
+        o.status === 'PICKING' ||
+        o.status === 'PICKED' ||
+        o.status === 'PACKED',
     ).length;
 
     return { total, pending, inDelivery: courierBooked, courierBooked, delivered: handover, handover, processing, cancelled };
@@ -103,17 +113,34 @@ export function MerchantOrdersTab({
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
       // Tab filter
-      if (activeTab === 'PENDING' && o.status !== 'PENDING') return false;
+      if (
+        activeTab === 'PENDING' &&
+        o.status !== 'PENDING' &&
+        o.status !== 'ON_HOLD_STOCK' &&
+        o.status !== 'ON_HOLD_FRAUD'
+      )
+        return false;
       if (
         activeTab === 'PROCESSING' &&
         o.status !== 'ALLOCATED' &&
+        o.status !== 'PICKING' &&
         o.status !== 'PICKED' &&
         o.status !== 'PACKED'
       )
         return false;
       if (activeTab === 'COURIER_BOOKED' && o.status !== 'DISPATCHED') return false;
-      if (activeTab === 'HANDOVER' && o.status !== 'DELIVERED') return false;
-      if (activeTab === 'CANCELLED' && o.status !== 'CANCELLED') return false;
+      if (
+        activeTab === 'HANDOVER' &&
+        o.status !== 'DELIVERED' &&
+        o.status !== 'PARTIAL_DELIVERED'
+      )
+        return false;
+      if (
+        activeTab === 'CANCELLED' &&
+        o.status !== 'CANCELLED' &&
+        o.status !== 'RETURNED'
+      )
+        return false;
 
       // Search filter
       if (searchQuery.trim()) {
@@ -153,6 +180,7 @@ export function MerchantOrdersTab({
       'Courier',
       'Status',
       'Memo Code',
+      'Order Note',
     ];
     const rows = filteredOrders.map((o) => [
       `"${o.orderNumber || o.id}"`,
@@ -166,6 +194,7 @@ export function MerchantOrdersTab({
       `"${o.courier}"`,
       `"${o.status}"`,
       `"${o.memoCode || 'MEMO-DEFAULT'}"`,
+      `"${(o.notes || '').replace(/"/g, '""').replace(/\r?\n/g, ' ')}"`,
     ]);
 
     // Excel UTF-8 BOM prefix for clean characters
@@ -191,20 +220,49 @@ export function MerchantOrdersTab({
             Handover
           </span>
         );
+      case 'PARTIAL_DELIVERED':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/30">
+            <span className="h-1.5 w-1.5 rounded-full bg-teal-500"></span>
+            Partial Delivered
+          </span>
+        );
       case 'DISPATCHED':
         return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-500/10 text-blue-400 border border-blue-500/30">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-500/10 text-blue-500 dark:text-blue-400 border border-blue-500/30">
             <span className="h-1.5 w-1.5 rounded-full bg-blue-400"></span>
             Courier Booked
           </span>
         );
       case 'PACKED':
       case 'ALLOCATED':
+      case 'PICKING':
       case 'PICKED':
         return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/30">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30">
             <span className="h-1.5 w-1.5 rounded-full bg-amber-400"></span>
             Processing
+          </span>
+        );
+      case 'ON_HOLD_STOCK':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-orange-500/10 text-orange-600 dark:text-orange-400 border border-orange-500/30">
+            <span className="h-1.5 w-1.5 rounded-full bg-orange-500"></span>
+            On Hold (Stock)
+          </span>
+        );
+      case 'ON_HOLD_FRAUD':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/30">
+            <span className="h-1.5 w-1.5 rounded-full bg-rose-500"></span>
+            On Hold (Review)
+          </span>
+        );
+      case 'RETURNED':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/30">
+            <span className="h-1.5 w-1.5 rounded-full bg-purple-500"></span>
+            Returned (RTO)
           </span>
         );
       case 'CANCELLED':
@@ -563,6 +621,12 @@ export function MerchantOrdersTab({
                         <div className="text-[11px] text-slate-700 dark:text-slate-300 leading-snug">
                           <span className="text-slate-500">Address: </span>
                           {o.address}
+                        </div>
+                      )}
+                      {o.notes && o.notes.trim() && (
+                        <div className="text-[11px] text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-500/25 rounded-md px-2 py-1 leading-snug whitespace-pre-line">
+                          <span className="font-bold">Note: </span>
+                          {o.notes}
                         </div>
                       )}
                     </div>

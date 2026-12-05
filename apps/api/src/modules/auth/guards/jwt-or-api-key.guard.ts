@@ -1,10 +1,18 @@
-import { Injectable, CanActivate, ExecutionContext, UnauthorizedException } from '@nestjs/common';
+import {
+  Injectable,
+  CanActivate,
+  ExecutionContext,
+  Optional,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
 import { UserRole } from '@fulfillio/contracts';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { RedisService } from '../../../redis/redis.service';
 import { getJwtAccessSecret } from '../jwt-secret.util';
+import { verifyActiveJwtSubject } from './jwt-subject-verifier.util';
 
 @Injectable()
 export class JwtOrApiKeyGuard implements CanActivate {
@@ -12,6 +20,7 @@ export class JwtOrApiKeyGuard implements CanActivate {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly prisma: PrismaService,
+    @Optional() private readonly redis?: RedisService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -24,10 +33,22 @@ export class JwtOrApiKeyGuard implements CanActivate {
     if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
       const token = authHeader.slice(7).trim();
       if (token) {
+        let payload: any = null;
         try {
-          const payload = await this.jwtService.verifyAsync(token, {
+          payload = await this.jwtService.verifyAsync(token, {
             secret: getJwtAccessSecret(this.configService),
           });
+        } catch {
+          // If no API key was supplied alongside an invalid JWT, reject immediately
+          if (!apiKey || typeof apiKey !== 'string' || !apiKey.trim()) {
+            throw new UnauthorizedException('Bearer token is expired or invalid.');
+          }
+        }
+
+        if (payload) {
+          // Verify that deactivated users or suspended merchants cannot reuse old JWTs
+          await verifyActiveJwtSubject(payload, this.prisma, this.redis);
+
           request.user = payload;
           request.authMethod = 'JWT';
           if (payload.merchantId) {
@@ -37,11 +58,6 @@ export class JwtOrApiKeyGuard implements CanActivate {
             };
           }
           return true;
-        } catch {
-          // If no API key was supplied alongside an invalid JWT, reject immediately
-          if (!apiKey || typeof apiKey !== 'string' || !apiKey.trim()) {
-            throw new UnauthorizedException('Bearer token is expired or invalid.');
-          }
         }
       }
     }

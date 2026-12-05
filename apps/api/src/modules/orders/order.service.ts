@@ -1,11 +1,18 @@
-import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import { OrderRepository } from './order.repository';
 import { InventoryService } from '../inventory/inventory.service';
 import { BillingService } from '../billing/billing.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { RedisService } from '../../redis/redis.service';
 import {
   OrderStatus,
-  MerchantStatus,
   FraudRiskLevel,
   CustomerFraudReport,
   PackagingType,
@@ -14,63 +21,107 @@ import {
 
 @Injectable()
 export class OrderService {
-  private readonly inFlightOrderCreations = new Map<string, Promise<any>>();
-  private readonly completedIdempotentOrders = new Map<string, { order: any; expiresAt: number }>();
+  // Graceful fallback maps ONLY used when Redis is temporarily unreachable
+  private readonly fallbackInFlightOrders = new Map<string, Promise<any>>();
+  private readonly fallbackCompletedOrders = new Map<string, { order: any; expiresAt: number }>();
   private static readonly IDEMPOTENCY_TTL_MS = 2 * 60 * 1000;
+  private static readonly IDEMPOTENCY_LOCK_TTL_MS = 30 * 1000;
 
   constructor(
     private readonly orderRepository: OrderRepository,
     private readonly inventoryService: InventoryService,
     private readonly billingService: BillingService,
     private readonly prisma: PrismaService,
+    @Optional() private readonly redis?: RedisService,
   ) {}
 
-  private pruneExpiredIdempotencyCache(now: number) {
-    if (this.completedIdempotentOrders.size <= 200) return;
-    for (const [key, entry] of this.completedIdempotentOrders.entries()) {
+  private pruneExpiredFallbackCache(now: number) {
+    if (this.fallbackCompletedOrders.size <= 200) return;
+    for (const [key, entry] of this.fallbackCompletedOrders.entries()) {
       if (entry.expiresAt <= now) {
-        this.completedIdempotentOrders.delete(key);
+        this.fallbackCompletedOrders.delete(key);
       }
     }
   }
 
   /**
-   * BD Courier Customer Fraud & Delivery Ratio Shield
-   * Evaluates customer phone history across Steadfast, Pathao, RedX & internal orders
+   * Customer Fraud & Delivery Ratio Shield
+   * Evaluates customer phone strictly from real PostgreSQL order history
+   * (delivered vs returned/cancelled), optionally enriched by an external
+   * BD Courier Fraud API when BD_COURIER_FRAUD_API_KEY is configured.
    */
   async evaluateCustomerFraudRatio(phone: string): Promise<CustomerFraudReport> {
-    const cleanPhone = phone.replace(/\D/g, '').slice(-11);
+    const cleanPhone = (phone || '').replace(/\D/g, '').slice(-11);
 
-    // Check internal historical orders for this customer phone
-    const [deliveredInternal, cancelledInternal] = await Promise.all([
-      this.orderRepository.countCustomerOrders(cleanPhone, OrderStatus.DELIVERED),
-      this.orderRepository.countCustomerOrders(cleanPhone, [
-        OrderStatus.RETURNED,
-        OrderStatus.CANCELLED,
-      ]),
-    ]);
+    // 1. Query real internal historical orders for this customer phone from PostgreSQL
+    const [deliveredInternal, cancelledInternal] = cleanPhone
+      ? await Promise.all([
+          this.orderRepository.countCustomerOrders(cleanPhone, OrderStatus.DELIVERED),
+          this.orderRepository.countCustomerOrders(cleanPhone, [
+            OrderStatus.RETURNED,
+            OrderStatus.CANCELLED,
+          ]),
+        ])
+      : [0, 0];
 
-    // Deterministic cross-courier history simulation enriched by internal history
-    const hash = cleanPhone.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-    const isKnownRisk = cleanPhone.endsWith('000') || cleanPhone.endsWith('666');
+    let sfDelivered = 0;
+    let sfCancelled = 0;
+    let pathaoDelivered = 0;
+    let pathaoCancelled = 0;
+    let redxDelivered = 0;
+    let redxCancelled = 0;
 
-    const sfDelivered = isKnownRisk ? 1 : (hash % 14) + 5 + deliveredInternal;
-    const sfCancelled = isKnownRisk ? 7 : hash % 2;
-    const pathaoDelivered = isKnownRisk ? 1 : (hash % 9) + 3;
-    const pathaoCancelled = isKnownRisk ? 5 : (hash % 2) + cancelledInternal;
-    const redxDelivered = isKnownRisk ? 0 : (hash % 6) + 2;
-    const redxCancelled = isKnownRisk ? 4 : hash % 1;
+    // 2. Optionally enrich with real external BD Courier Fraud API if configured via env
+    const externalApiKey = process.env.BD_COURIER_FRAUD_API_KEY?.trim();
+    if (externalApiKey && cleanPhone.length >= 10) {
+      const externalApiUrl =
+        process.env.BD_COURIER_FRAUD_API_URL?.trim() || 'https://bdcourier.com/api/courier-check';
+      try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 3000);
+        try {
+          const res = await fetch(externalApiUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${externalApiKey}`,
+            },
+            body: JSON.stringify({ phone: cleanPhone }),
+            signal: controller.signal,
+          });
+          if (res.ok) {
+            const data: any = await res.json();
+            const courierData = data?.courierData || data?.data || data || {};
+            sfDelivered = Math.max(0, Number(courierData?.steadfast?.success_parcel ?? courierData?.steadfast?.delivered ?? 0) || 0);
+            sfCancelled = Math.max(0, Number(courierData?.steadfast?.cancelled_parcel ?? courierData?.steadfast?.cancelled ?? 0) || 0);
+            pathaoDelivered = Math.max(0, Number(courierData?.pathao?.success_parcel ?? courierData?.pathao?.delivered ?? 0) || 0);
+            pathaoCancelled = Math.max(0, Number(courierData?.pathao?.cancelled_parcel ?? courierData?.pathao?.cancelled ?? 0) || 0);
+            redxDelivered = Math.max(0, Number(courierData?.redx?.success_parcel ?? courierData?.redx?.delivered ?? 0) || 0);
+            redxCancelled = Math.max(0, Number(courierData?.redx?.cancelled_parcel ?? courierData?.redx?.cancelled ?? 0) || 0);
+          }
+        } finally {
+          clearTimeout(timeout);
+        }
+      } catch (err: any) {
+        console.warn('[OrderService] External BD Courier Fraud API unavailable, using internal history only:', err?.message || err);
+      }
+    }
 
-    const deliveredParcels = sfDelivered + pathaoDelivered + redxDelivered;
-    const cancelledParcels = sfCancelled + pathaoCancelled + redxCancelled;
-    const totalParcels = Math.max(1, deliveredParcels + cancelledParcels);
-    const successRatio = Math.round((deliveredParcels / totalParcels) * 100);
+    const deliveredParcels = deliveredInternal + sfDelivered + pathaoDelivered + redxDelivered;
+    const cancelledParcels = cancelledInternal + sfCancelled + pathaoCancelled + redxCancelled;
+    const totalParcels = deliveredParcels + cancelledParcels;
+
+    // Customers with no historical orders default to SAFE (100%) rather than false-positive fraud holds
+    const successRatio =
+      totalParcels === 0 ? 100 : Math.round((deliveredParcels / totalParcels) * 100);
 
     let riskLevel = FraudRiskLevel.SAFE;
-    if (successRatio < 50) {
-      riskLevel = FraudRiskLevel.HIGH_RISK_FRAUD;
-    } else if (successRatio < 75) {
-      riskLevel = FraudRiskLevel.MODERATE_RISK;
+    if (totalParcels > 0) {
+      if (successRatio < 50) {
+        riskLevel = FraudRiskLevel.HIGH_RISK_FRAUD;
+      } else if (successRatio < 75) {
+        riskLevel = FraudRiskLevel.MODERATE_RISK;
+      }
     }
 
     return {
@@ -227,15 +278,64 @@ export class OrderService {
       );
     }
 
+    const preDispatchTargetStatuses: OrderStatus[] = [
+      OrderStatus.PENDING,
+      OrderStatus.ALLOCATED,
+      OrderStatus.PICKING,
+      OrderStatus.PACKED,
+      OrderStatus.ON_HOLD_STOCK,
+      OrderStatus.ON_HOLD_FRAUD,
+    ];
+    const postDispatchSourceStatuses: OrderStatus[] = [
+      OrderStatus.DISPATCHED,
+      OrderStatus.DELIVERED,
+      OrderStatus.PARTIAL_DELIVERED,
+    ];
+
+    if (postDispatchSourceStatuses.includes(prevStatus) && preDispatchTargetStatuses.includes(status)) {
+      throw new BadRequestException(
+        `Invalid status transition: Cannot move already dispatched/delivered order (${prevStatus}) backward to '${status}'.`,
+      );
+    }
+
     if (
-      prevStatus === OrderStatus.ON_HOLD_STOCK &&
-      [OrderStatus.DISPATCHED, OrderStatus.DELIVERED, OrderStatus.PARTIAL_DELIVERED].includes(
-        status,
-      )
+      prevStatus === OrderStatus.ON_HOLD_FRAUD &&
+      [OrderStatus.DISPATCHED, OrderStatus.DELIVERED, OrderStatus.PARTIAL_DELIVERED].includes(status)
     ) {
       throw new BadRequestException(
-        `Invalid status transition: Order is ON_HOLD_STOCK (unreserved) and cannot jump directly to '${status}'.`,
+        `Invalid status transition: Order is ON_HOLD_FRAUD and must be cleared to ALLOCATED before '${status}'.`,
       );
+    }
+
+    if (
+      prevStatus === OrderStatus.ON_HOLD_STOCK &&
+      [
+        OrderStatus.PICKING,
+        OrderStatus.PACKED,
+        OrderStatus.DISPATCHED,
+        OrderStatus.DELIVERED,
+        OrderStatus.PARTIAL_DELIVERED,
+      ].includes(status)
+    ) {
+      throw new BadRequestException(
+        `Invalid status transition: Order is ON_HOLD_STOCK (unreserved) and cannot jump directly to '${status}'. Reserve stock by moving to ALLOCATED first.`,
+      );
+    }
+
+    // Moving ON_HOLD_STOCK -> ALLOCATED must atomically reserve physical stock first
+    if (prevStatus === OrderStatus.ON_HOLD_STOCK && status === OrderStatus.ALLOCATED) {
+      const itemsToReserve = (order.items || [])
+        .filter((it: any) => Boolean(it?.variantId))
+        .map((it: any) => ({
+          variantId: String(it.variantId),
+          quantity: Math.max(1, Number(it.quantity) || 1),
+        }));
+      if (
+        itemsToReserve.length > 0 &&
+        typeof (this.inventoryService as any)?.reserveStockForOrder === 'function'
+      ) {
+        await this.inventoryService.reserveStockForOrder(itemsToReserve, order.merchantId, order.id);
+      }
     }
 
     if (status === OrderStatus.CANCELLED) {
@@ -392,100 +492,37 @@ export class OrderService {
   }
 
   /**
-   * Helper to resolve Merchant entity from ID, merchantCode, or email
+   * Helper to resolve Merchant entity from ID, merchantCode, or email.
+   * Fails closed when identifier is missing or not found (no silent MC-101 fallback).
    */
   async resolveMerchant(identifier?: string) {
-    if (!identifier) {
-      const defaultM = await this.prisma.merchant.findFirst({
-        where: { merchantCode: 'MC-101' },
-      });
-      if (defaultM) return defaultM;
-    } else {
-      const clean = identifier.trim();
-      const found = await this.prisma.merchant.findFirst({
-        where: {
-          OR: [
-            { id: clean },
-            { merchantCode: clean.toUpperCase() },
-            { email: clean.toLowerCase() },
-          ],
-        },
-      });
-      if (found) return found;
+    const clean = (identifier || '').trim();
+    if (!clean) {
+      throw new ForbiddenException('Merchant identity is required.');
     }
 
-    const fallback = await this.prisma.merchant.findFirst({
-      where: { merchantCode: 'MC-101' },
-    });
-    if (fallback) return fallback;
-
-    return this.prisma.merchant.create({
-      data: {
-        merchantCode: 'MC-101',
-        businessName: "Sabbir's Store",
-        email: 'sabbir@sabbirstore.com',
-        status: MerchantStatus.APPROVED,
+    const found = await this.prisma.merchant.findFirst({
+      where: {
+        OR: [
+          { id: clean },
+          { merchantCode: clean.toUpperCase() },
+          { email: clean.toLowerCase() },
+        ],
       },
     });
+    if (found) return found;
+    throw new NotFoundException(`Merchant '${clean}' not found.`);
   }
 
   /**
-   * Ensure a valid ProductVariant exists for foreign key constraint compatibility
+   * Fail closed when a requested variant cannot be resolved for this merchant.
+   * Never fall back to an arbitrary variant from another merchant or an unrelated product.
    */
   async getOrCreateFallbackVariant(merchantId: string, sku?: string, title?: string): Promise<string> {
-    try {
-      // 1. Check if ANY variant exists for this merchant's products
-      const existing = await this.prisma.productVariant.findFirst({
-        where: {
-          product: {
-            merchantId,
-          },
-        },
-      });
-      if (existing) {
-        return existing.id;
-      }
-
-      // 2. Check if ANY variant exists anywhere in database
-      const anyVariant = await this.prisma.productVariant.findFirst();
-      if (anyVariant) {
-        return anyVariant.id;
-      }
-
-      // 3. Otherwise, create a default product & variant for this merchant
-      let product = await this.prisma.product.findFirst({
-        where: { merchantId },
-      });
-
-      if (!product) {
-        const baseSku = (sku || `SKU-${Date.now().toString().slice(-4)}`).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 20);
-        product = await this.prisma.product.create({
-          data: {
-            merchantId,
-            title: title || 'Standard Order Product',
-            baseSku: baseSku || 'SKU-DEFAULT',
-            imageUrl: '',
-          },
-        });
-      }
-
-      const cleanSku = (sku || `VAR-${Date.now().toString().slice(-6)}`).replace(/[^a-zA-Z0-9_-]/g, '-');
-      const newVariant = await this.prisma.productVariant.create({
-        data: {
-          productId: product.id,
-          sku: cleanSku,
-          title: title || 'Standard Variant',
-          price: 0,
-          defaultBinCode: 'A-01-01',
-        },
-      });
-      return newVariant.id;
-    } catch (err: any) {
-      console.warn('[OrderService] getOrCreateFallbackVariant notice:', err.message);
-      const lastResort = await this.prisma.productVariant.findFirst();
-      if (lastResort) return lastResort.id;
-      throw err;
-    }
+    const label = [title, sku].filter(Boolean).join(' / ') || 'Unknown item';
+    throw new BadRequestException(
+      `Product variant "${label}" could not be resolved for merchant '${merchantId}'. Please select a valid product variant from your catalog.`,
+    );
   }
 
   private round2(val: number): number {
@@ -507,6 +544,7 @@ export class OrderService {
       customerPhone: string;
       customerAddress: string;
       city?: string;
+      notes?: string;
       memoCode?: string;
       courierProvider?: string;
       totalAmount?: number;
@@ -555,40 +593,110 @@ export class OrderService {
         ? `ext:${merchantScopeKey}:${rawExtOrderId}`
         : null;
 
-    if (dedupeKey) {
-      const now = Date.now();
-      const cached = this.completedIdempotentOrders.get(dedupeKey);
-      if (cached) {
-        if (cached.expiresAt > now) {
-          return cached.order;
+    if (!dedupeKey) {
+      return this.executeCreateOrder(rawMerchant, payload);
+    }
+
+    // 1. Primary path: Redis-backed distributed idempotency (survives restarts & multi-instance)
+    const resultKey = `order:idem:result:${dedupeKey}`;
+    const lockKey = `order:idem:lock:${dedupeKey}`;
+
+    if (this.redis?.isAvailable()) {
+      const cachedRaw = await this.redis.get(resultKey);
+      if (cachedRaw) {
+        try {
+          return JSON.parse(cachedRaw);
+        } catch {
+          // Malformed entry; ignore and proceed
         }
-        this.completedIdempotentOrders.delete(dedupeKey);
       }
 
-      const inFlight = this.inFlightOrderCreations.get(dedupeKey);
-      if (inFlight) {
-        return inFlight;
+      const lockAcquired = await this.redis.setNx(
+        lockKey,
+        '1',
+        OrderService.IDEMPOTENCY_LOCK_TTL_MS,
+      );
+
+      if (lockAcquired === true) {
+        try {
+          const created = await this.executeCreateOrder(rawMerchant, payload);
+          await this.redis.set(
+            resultKey,
+            JSON.stringify(created),
+            OrderService.IDEMPOTENCY_TTL_MS,
+          );
+          return created;
+        } finally {
+          await this.redis.del(lockKey);
+        }
       }
+
+      if (lockAcquired === false) {
+        // Another request/instance holds the idempotency lock; poll briefly for completed result
+        const maxWaitMs = 5_000;
+        const pollIntervalMs = 25;
+        const deadline = Date.now() + maxWaitMs;
+        while (Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+          const completedRaw = await this.redis.get(resultKey);
+          if (completedRaw) {
+            try {
+              return JSON.parse(completedRaw);
+            } catch {
+              break;
+            }
+          }
+          const stillLocked = await this.redis.get(lockKey);
+          if (!stillLocked) {
+            // Original holder finished without writing a result (likely errored); break to retry or fail
+            break;
+          }
+        }
+
+        // Re-check once more before failing
+        const finalRaw = await this.redis.get(resultKey);
+        if (finalRaw) {
+          try {
+            return JSON.parse(finalRaw);
+          } catch {
+            // ignore
+          }
+        }
+        throw new ConflictException(
+          'An identical order request is currently being processed. Please retry shortly.',
+        );
+      }
+      // If lockAcquired === null, Redis became unreachable mid-call; fall through to graceful local fallback
+    }
+
+    // 2. Graceful local fallback when Redis is temporarily unreachable
+    const now = Date.now();
+    const cached = this.fallbackCompletedOrders.get(dedupeKey);
+    if (cached) {
+      if (cached.expiresAt > now) {
+        return cached.order;
+      }
+      this.fallbackCompletedOrders.delete(dedupeKey);
+    }
+
+    const inFlight = this.fallbackInFlightOrders.get(dedupeKey);
+    if (inFlight) {
+      return inFlight;
     }
 
     const execution = this.executeCreateOrder(rawMerchant, payload);
-
-    if (!dedupeKey) {
-      return execution;
-    }
-
-    this.inFlightOrderCreations.set(dedupeKey, execution);
+    this.fallbackInFlightOrders.set(dedupeKey, execution);
     try {
       const created = await execution;
-      const now = Date.now();
-      this.pruneExpiredIdempotencyCache(now);
-      this.completedIdempotentOrders.set(dedupeKey, {
+      const doneAt = Date.now();
+      this.pruneExpiredFallbackCache(doneAt);
+      this.fallbackCompletedOrders.set(dedupeKey, {
         order: created,
-        expiresAt: now + OrderService.IDEMPOTENCY_TTL_MS,
+        expiresAt: doneAt + OrderService.IDEMPOTENCY_TTL_MS,
       });
       return created;
     } finally {
-      this.inFlightOrderCreations.delete(dedupeKey);
+      this.fallbackInFlightOrders.delete(dedupeKey);
     }
   }
 
@@ -603,6 +711,7 @@ export class OrderService {
       customerPhone: string;
       customerAddress: string;
       city?: string;
+      notes?: string;
       memoCode?: string;
       courierProvider?: string;
       totalAmount?: number;
@@ -685,12 +794,14 @@ export class OrderService {
         let resolvedTitle = item.title || item.productTitle || null;
         let resolvedLabel = item.variantLabel || item.variant || null;
         let resolvedBasePrice = 0;
+        let resolvedProduct: any = null;
 
-        // Try lookup by exact variantId or variant SKU (never match arbitrary variant by productId here)
+        // Try lookup by exact variantId or variant SKU scoped strictly to this merchant
         if (item.variantId) {
           try {
             const v = await this.prisma.productVariant.findFirst({
               where: {
+                product: { merchantId },
                 OR: [
                   { id: item.variantId },
                   { sku: item.variantId },
@@ -704,15 +815,19 @@ export class OrderService {
               resolvedTitle = resolvedTitle || v.product?.title || v.title;
               resolvedLabel = resolvedLabel || v.title;
               resolvedBasePrice = Number(v.price) || 0;
+              resolvedProduct = v.product || null;
             }
           } catch {}
         }
 
-        // Try lookup by exact variant SKU (defer baseSku lookup to Step C so variantLabel selects the exact color/size)
+        // Try lookup by exact variant SKU scoped strictly to this merchant (defer baseSku lookup to Step C so variantLabel selects the exact color/size)
         if (!resolvedVariantId && item.sku) {
           try {
             const v = await this.prisma.productVariant.findFirst({
-              where: { sku: item.sku },
+              where: {
+                sku: item.sku,
+                product: { merchantId },
+              },
               include: { product: true },
             });
             if (v) {
@@ -721,19 +836,21 @@ export class OrderService {
               resolvedTitle = resolvedTitle || v.product?.title || v.title;
               resolvedLabel = resolvedLabel || v.title;
               resolvedBasePrice = Number(v.price) || 0;
+              resolvedProduct = v.product || null;
             }
           } catch {}
         }
 
-        // Try lookup by productId / baseSku / fallback variantId as productId, matching variantLabel/color/size
+        // Try lookup by productId / baseSku / fallback variantId as productId, scoped strictly to this merchant
         const lookupProductRef = item.productId || item.variantId || item.sku;
         if (!resolvedVariantId && lookupProductRef) {
           try {
             const whereClause = {
+              product: { merchantId },
               OR: [
                 { productId: lookupProductRef },
-                { product: { id: lookupProductRef } },
-                { product: { baseSku: lookupProductRef } },
+                { product: { id: lookupProductRef, merchantId } },
+                { product: { baseSku: lookupProductRef, merchantId } },
               ],
             };
             let v: any = null;
@@ -816,8 +933,23 @@ export class OrderService {
               resolvedTitle = resolvedTitle || v.product?.title || v.title;
               resolvedLabel = resolvedLabel || v.title;
               resolvedBasePrice = Number(v.price) || 0;
+              resolvedProduct = v.product || null;
             }
           } catch {}
+        }
+
+        if (resolvedProduct) {
+          if (resolvedProduct.isSuspended) {
+            throw new BadRequestException(
+              `Product '${resolvedProduct.title || resolvedSku}' is suspended and cannot be ordered.`,
+            );
+          }
+          const prodStatus = String(resolvedProduct.status || '').trim().toUpperCase();
+          if (prodStatus === 'DRAFT' || prodStatus === 'REJECTED') {
+            throw new BadRequestException(
+              `Product '${resolvedProduct.title || resolvedSku}' is in '${prodStatus}' status and cannot be ordered.`,
+            );
+          }
         }
 
         // Guarantee a valid variantId for database foreign key constraint
@@ -876,22 +1008,6 @@ export class OrderService {
       ([variantId, quantity]) => ({ variantId, quantity }),
     );
 
-    if (mergedItemsToReserve.length > 0) {
-      try {
-        await this.inventoryService.reserveStockForOrder(
-          mergedItemsToReserve,
-          merchantId,
-          payload.externalOrderId,
-        );
-      } catch (err: any) {
-        if (payload.allowBackorder ?? true) {
-          targetStatus = OrderStatus.ON_HOLD_STOCK;
-        } else {
-          throw err;
-        }
-      }
-    }
-
     // 4. Derive authoritative order totals from item selling prices + delivery - discount
     const computedItemsSubtotal = this.round2(
       formattedItems.reduce((sum, it) => sum + it.unitPrice * it.quantity, 0),
@@ -938,17 +1054,16 @@ export class OrderService {
           ? `Partial (${payload.advancePaymentMethod || 'Advance'} + COD)`
           : 'Cash on Delivery';
 
-    // 5. Create order record with Merchant's Reseller Memo Code, Fraud Score, and items in PostgreSQL
-    const order = await this.orderRepository.createOrderWithItems({
+    const orderInsertPayload = {
       merchantId,
       externalOrderId: payload.externalOrderId,
       customerName: payload.customerName || 'Customer',
       customerPhone: cleanPhone,
       customerAddress: payload.customerAddress || 'Address',
       city: payload.city || 'Dhaka',
+      notes: payload.notes?.trim() || undefined,
       memoCode: payload.memoCode.trim().toUpperCase(),
       courierProvider: payload.courierProvider || undefined,
-      status: targetStatus,
       customerRiskScore: fraudReport.successRatio,
       customerRiskLevel: fraudReport.riskLevel,
       totalAmount,
@@ -963,7 +1078,54 @@ export class OrderService {
       advanceTrxId: payload.advanceTrxId,
       timeline: payload.timeline,
       items: formattedItems,
-    });
+    };
+
+    // 5. Execute atomic stock reservation (SELECT ... FOR UPDATE) + order insert inside ONE prisma.$transaction()
+    const runAtomicOrderCreate = async (tx: any) => {
+      if (mergedItemsToReserve.length > 0) {
+        try {
+          await this.inventoryService.reserveStockForOrder(
+            mergedItemsToReserve,
+            merchantId,
+            payload.externalOrderId,
+            tx,
+          );
+        } catch (reserveErr: any) {
+          if (reserveErr && typeof reserveErr === 'object') {
+            reserveErr.__isStockReservationError = true;
+          }
+          throw reserveErr;
+        }
+      }
+
+      return this.orderRepository.createOrderWithItems(
+        {
+          ...orderInsertPayload,
+          status: targetStatus,
+        },
+        tx,
+      );
+    };
+
+    let order: any;
+    try {
+      if (typeof (this.prisma as any).$transaction === 'function') {
+        order = await this.prisma.$transaction(async (tx) => runAtomicOrderCreate(tx));
+      } else {
+        order = await runAtomicOrderCreate(undefined);
+      }
+    } catch (err: any) {
+      if (err?.__isStockReservationError && (payload.allowBackorder ?? true)) {
+        // Transaction rolled back any partial reservations; persist order as ON_HOLD_STOCK with zero stock reserved
+        targetStatus = OrderStatus.ON_HOLD_STOCK;
+        order = await this.orderRepository.createOrderWithItems({
+          ...orderInsertPayload,
+          status: targetStatus,
+        });
+      } else {
+        throw err;
+      }
+    }
 
     return {
       ...order,
@@ -982,6 +1144,7 @@ export class OrderService {
       customerPhone: string;
       customerAddress: string;
       city?: string;
+      notes?: string;
       memoCode?: string;
       courierProvider?: string;
       totalAmount?: number;
@@ -1222,11 +1385,6 @@ export class OrderService {
       throw new BadRequestException('No allocated orders available to generate pick list.');
     }
 
-    await this.orderRepository.updateOrderStatusMany(
-      orders.map((o) => o.id),
-      OrderStatus.PICKING,
-    );
-
     const locationMap = new Map<
       string,
       {
@@ -1246,8 +1404,9 @@ export class OrderService {
 
     for (const order of orders) {
       for (const item of order.items) {
-        const primaryLocation = item.variant.inventoryItems[0]?.location || {
-          binCode: item.variant.defaultBinCode || 'A-01-01',
+        const variant = (item as any).variant;
+        const primaryLocation = variant?.inventoryItems?.[0]?.location || {
+          binCode: variant?.defaultBinCode || 'A-01-01',
           zone: 'A',
           aisle: '01',
         };
@@ -1263,23 +1422,29 @@ export class OrderService {
         }
 
         const binGroup = locationMap.get(binKey)!;
-        const existingItem = binGroup.items.find((i) => i.variantId === item.variantId);
+        const itemKey = item.variantId || item.sku || item.id;
+        const existingItem = binGroup.items.find((i) => i.variantId === itemKey);
 
         if (existingItem) {
           existingItem.totalQuantityNeeded += item.quantity;
           existingItem.orderReferences.push(order.id);
         } else {
           binGroup.items.push({
-            variantId: item.variantId,
-            sku: item.variant.sku,
-            barcode: item.variant.barcode,
-            title: item.variant.product.title,
+            variantId: itemKey,
+            sku: variant?.sku || item.sku || 'SKU-N/A',
+            barcode: variant?.barcode || null,
+            title: variant?.product?.title || item.productTitle || 'Order Item',
             totalQuantityNeeded: item.quantity,
             orderReferences: [order.id],
           });
         }
       }
     }
+
+    await this.orderRepository.updateOrderStatusMany(
+      orders.map((o) => o.id),
+      OrderStatus.PICKING,
+    );
 
     const sortedPickList = Array.from(locationMap.values()).sort((a, b) => {
       if (a.zone !== b.zone) return a.zone.localeCompare(b.zone);

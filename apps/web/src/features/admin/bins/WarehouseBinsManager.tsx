@@ -12,6 +12,9 @@ import {
 } from '@/features/admin/products/mockData';
 import { WarehouseBinsTab } from '@/features/admin/products/components/tabs/WarehouseBinsTab';
 import { CreateBinModal } from '@/features/admin/products/components/modals/CreateBinModal';
+import { getAuthHeaders } from '@/lib/warehouseSync';
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
 
 export function WarehouseBinsManager() {
   const [bins, setBins] = useState<WarehouseBin[]>(INITIAL_BINS);
@@ -24,7 +27,7 @@ export function WarehouseBinsManager() {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  const loadData = () => {
+  const loadData = async () => {
     try {
       const rawBins = localStorage.getItem(STORAGE_KEY_BINS);
       if (rawBins) {
@@ -32,8 +35,6 @@ export function WarehouseBinsManager() {
         if (Array.isArray(parsed) && parsed.length > 0) {
           setBins(parsed.map((b: WarehouseBin) => ({ ...b, code: cleanBinCode(b.code) })));
         }
-      } else {
-        localStorage.setItem(STORAGE_KEY_BINS, JSON.stringify(INITIAL_BINS));
       }
 
       const rawProds = localStorage.getItem(STORAGE_KEY_PRODUCTS);
@@ -45,6 +46,33 @@ export function WarehouseBinsManager() {
       }
     } catch {
       // ignore
+    }
+
+    // Load canonical warehouse bin locations from PostgreSQL backend
+    try {
+      const res = await fetch(`${API_BASE}/warehouses/locations`, {
+        headers: getAuthHeaders(),
+      });
+      if (res.ok) {
+        const dbLocations = await res.json();
+        if (Array.isArray(dbLocations) && dbLocations.length > 0) {
+          const mapped: WarehouseBin[] = dbLocations.map((loc: any) => ({
+            code: cleanBinCode(loc.binCode || `${loc.zone}-${loc.aisle}-${loc.rack}`),
+            zone: loc.zone || 'Zone A',
+            capacityUnits: 250,
+            description: `Aisle ${loc.aisle || '01'} · Rack ${loc.rack || '01'} · Shelf ${loc.shelf || '01'}`,
+            createdAt: loc.createdAt
+              ? new Date(loc.createdAt).toISOString().split('T')[0]
+              : new Date().toISOString().split('T')[0],
+          }));
+          setBins(mapped);
+          try {
+            localStorage.setItem(STORAGE_KEY_BINS, JSON.stringify(mapped));
+          } catch {}
+        }
+      }
+    } catch {
+      // Keep cached bins when offline
     }
   };
 
@@ -63,12 +91,40 @@ export function WarehouseBinsManager() {
     };
   }, []);
 
-  const handleCreateBin = (newBin: WarehouseBin) => {
+  const handleCreateBin = async (newBin: WarehouseBin) => {
     const cleaned: WarehouseBin = {
       ...newBin,
       code: cleanBinCode(newBin.code),
     };
-    const next = [...bins, cleaned];
+    const parts = cleaned.code.split('-');
+    const zone = (cleaned.zone || parts[0] || 'A').trim();
+    const aisle = (parts[1] || '01').trim();
+    const rack = (parts[2] || '01').trim();
+    const shelf = (parts[3] || '01').trim();
+
+    try {
+      const res = await fetch(`${API_BASE}/warehouses/locations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        body: JSON.stringify({
+          zone,
+          aisle,
+          rack,
+          shelf,
+          binCode: cleaned.code,
+        }),
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        triggerToast(errBody?.message || `Failed to create bin ${cleaned.code} in database.`);
+        return;
+      }
+    } catch {
+      triggerToast(`Could not reach server to create bin ${cleaned.code}.`);
+      return;
+    }
+
+    const next = [...bins.filter((b) => b.code !== cleaned.code), cleaned];
     setBins(next);
     try {
       localStorage.setItem(STORAGE_KEY_BINS, JSON.stringify(next));
@@ -81,7 +137,7 @@ export function WarehouseBinsManager() {
       );
     }
     setIsCreateModalOpen(false);
-    triggerToast(`Warehouse Bin ${cleaned.code} created successfully.`);
+    triggerToast(`Warehouse Bin ${cleaned.code} saved to database.`);
   };
 
   // KPI Calculations

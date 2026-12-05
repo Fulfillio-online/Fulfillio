@@ -17,7 +17,7 @@ import { SocialChannelModal } from './modals/SocialChannelModal';
 
 export interface MerchantProfileTabProps {
   profile: StoreProfileData;
-  onUpdateProfile: (updated: Partial<StoreProfileData>) => void;
+  onUpdateProfile: (updated: Partial<StoreProfileData>) => Promise<boolean | void> | void;
   onTriggerToast: (msg: string) => void;
 }
 
@@ -32,7 +32,7 @@ export function MerchantProfileTab({
   const [isSocialModalOpen, setIsSocialModalOpen] = useState(false);
   const [editingSocial, setEditingSocial] = useState<SocialChannel | null>(null);
 
-  const handleSaveProfileDetails = (updated: {
+  const handleSaveProfileDetails = async (updated: {
     ownerName: string;
     storeName: string;
     phone: string;
@@ -40,21 +40,27 @@ export function MerchantProfileTab({
     personalAddress?: string;
     logoUrl?: string;
   }) => {
-    onUpdateProfile(updated);
-    onTriggerToast('Store profile details updated successfully.');
+    const ok = await onUpdateProfile(updated);
+    if (ok !== false) {
+      onTriggerToast('Store profile details updated successfully.');
+    }
   };
 
-  const handleSavePayout = (updatedAccount: PayoutAccount) => {
-    onUpdateProfile({ payoutAccount: updatedAccount });
-    onTriggerToast('COD payout account updated. Locked as PENDING REVIEW for audit.');
+  const handleSavePayout = async (updatedAccount: PayoutAccount) => {
+    const ok = await onUpdateProfile({ payoutAccount: updatedAccount });
+    if (ok !== false) {
+      onTriggerToast('COD payout account updated. Locked as PENDING REVIEW for audit.');
+    }
   };
 
-  const handleSaveKyc = (kyc: KycDocumentData) => {
-    onUpdateProfile({ kycData: kyc });
-    onTriggerToast('Business KYC documents submitted for verification audit.');
+  const handleSaveKyc = async (kyc: KycDocumentData) => {
+    const ok = await onUpdateProfile({ kycData: kyc });
+    if (ok !== false) {
+      onTriggerToast('Business KYC documents submitted for verification audit.');
+    }
   };
 
-  const handleSaveSocial = (channel: SocialChannel) => {
+  const handleSaveSocial = async (channel: SocialChannel) => {
     const existing = profile.socialChannels || [];
     const index = existing.findIndex((c: SocialChannel) => c.id === channel.id);
     let next: SocialChannel[];
@@ -63,14 +69,18 @@ export function MerchantProfileTab({
     } else {
       next = [...existing, channel];
     }
-    onUpdateProfile({ socialChannels: next });
-    onTriggerToast('Customer social sales channel updated.');
+    const ok = await onUpdateProfile({ socialChannels: next });
+    if (ok !== false) {
+      onTriggerToast('Customer social sales channel updated.');
+    }
   };
 
-  const handleDeleteSocial = (id: string) => {
+  const handleDeleteSocial = async (id: string) => {
     const next = (profile.socialChannels || []).filter((c: SocialChannel) => c.id !== id);
-    onUpdateProfile({ socialChannels: next });
-    onTriggerToast('Social channel removed.');
+    const ok = await onUpdateProfile({ socialChannels: next });
+    if (ok !== false) {
+      onTriggerToast('Social channel removed.');
+    }
   };
 
   return (

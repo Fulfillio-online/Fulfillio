@@ -16,6 +16,14 @@ import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { requireScopedMerchant } from '../../common/utils/tenant-scope.util';
 import { UserRole, MerchantStatus } from '@fulfillio/contracts';
+import {
+  ConfigureWebhookDto,
+  ReviewMerchantVerificationDto,
+  UpdateMerchantProfileDto,
+  UpdateMerchantStatusAndRatesDto,
+  UpdateMerchantStatusDto,
+  UploadMerchantDocumentDto,
+} from './dto/merchant.dto';
 
 @Controller('merchants')
 export class MerchantController {
@@ -27,8 +35,9 @@ export class MerchantController {
   @Get('public-directory')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
-  async getPublicDirectory() {
-    return this.merchantService.listMerchants({ limit: 100 });
+  async getPublicDirectory(@Request() req: any) {
+    const isAdmin = req?.user?.role === UserRole.SUPER_ADMIN;
+    return this.merchantService.listMerchants({ limit: 100 }, !isAdmin);
   }
 
   /**
@@ -39,9 +48,9 @@ export class MerchantController {
   @Roles(UserRole.SUPER_ADMIN)
   async updateStatus(
     @Param('id') merchantId: string,
-    @Body('status') status: 'PENDING' | 'APPROVED' | 'SUSPENDED',
+    @Body() body: UpdateMerchantStatusDto,
   ) {
-    return this.merchantService.updateMerchantStatusAndRates(merchantId, { status });
+    return this.merchantService.updateMerchantStatusAndRates(merchantId, { status: body.status });
   }
 
   /**
@@ -52,11 +61,7 @@ export class MerchantController {
   @Roles(UserRole.SUPER_ADMIN)
   async updatePayoutStatus(
     @Param('id') merchantId: string,
-    @Body()
-    body: {
-      status: 'VERIFIED' | 'REJECTED' | 'PENDING_REVIEW';
-      rejectionReason?: string;
-    },
+    @Body() body: ReviewMerchantVerificationDto,
   ) {
     return this.merchantService.updatePayoutStatus(merchantId, body);
   }
@@ -69,11 +74,7 @@ export class MerchantController {
   @Roles(UserRole.SUPER_ADMIN)
   async updateKycStatus(
     @Param('id') merchantId: string,
-    @Body()
-    body: {
-      status: 'VERIFIED' | 'REJECTED' | 'PENDING_REVIEW';
-      rejectionReason?: string;
-    },
+    @Body() body: ReviewMerchantVerificationDto,
   ) {
     return this.merchantService.updateKycStatus(merchantId, body);
   }
@@ -85,17 +86,22 @@ export class MerchantController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async listMerchants(
+    @Request() req: any,
     @Query('status') status?: MerchantStatus,
     @Query('search') search?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
-    return this.merchantService.listMerchants({
-      status,
-      search,
-      page: page ? parseInt(page, 10) : 1,
-      limit: limit ? parseInt(limit, 10) : 20,
-    });
+    const isAdmin = req?.user?.role === UserRole.SUPER_ADMIN;
+    return this.merchantService.listMerchants(
+      {
+        status,
+        search,
+        page: page ? parseInt(page, 10) : 1,
+        limit: limit ? parseInt(limit, 10) : 20,
+      },
+      !isAdmin,
+    );
   }
 
   /**
@@ -104,8 +110,9 @@ export class MerchantController {
   @Get('detail/:id')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
-  async getMerchantDetail(@Param('id') id: string) {
-    return this.merchantService.getMerchantDetail(id);
+  async getMerchantDetail(@Request() req: any, @Param('id') id: string) {
+    const isAdmin = req?.user?.role === UserRole.SUPER_ADMIN;
+    return this.merchantService.getMerchantDetail(id, !isAdmin);
   }
 
   /**
@@ -115,6 +122,7 @@ export class MerchantController {
    */
   @Get('profile')
   @UseGuards(JwtOrApiKeyGuard, RolesGuard)
+  @Roles(UserRole.MERCHANT, UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async getProfile(
     @Request() req: any,
     @Query('merchantCode') merchantCode?: string,
@@ -150,7 +158,7 @@ export class MerchantController {
   async updateProfile(
     @Request() req: any,
     @Query('merchantCode') merchantCode: string | undefined,
-    @Body() body: any,
+    @Body() body: UpdateMerchantProfileDto,
   ) {
     const scopedMerchant = requireScopedMerchant(
       req,
@@ -168,14 +176,7 @@ export class MerchantController {
   async uploadDocument(
     @Request() req: any,
     @Query('merchantCode') merchantCode: string | undefined,
-    @Body()
-    body: {
-      fileName: string;
-      fileType?: string;
-      base64Data?: string;
-      merchantId?: string;
-      merchantCode?: string;
-    },
+    @Body() body: UploadMerchantDocumentDto,
   ) {
     const scopedMerchant = requireScopedMerchant(
       req,
@@ -189,12 +190,7 @@ export class MerchantController {
   @Roles(UserRole.SUPER_ADMIN)
   async updateStatusAndRates(
     @Param('id') merchantId: string,
-    @Body()
-    body: {
-      status?: MerchantStatus;
-      baseHandlingFee?: number;
-      monthlyStorageFee?: number;
-    },
+    @Body() body: UpdateMerchantStatusAndRatesDto,
   ) {
     return this.merchantService.updateMerchantStatusAndRates(merchantId, body);
   }
@@ -205,13 +201,14 @@ export class MerchantController {
   @Post('webhooks')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.MERCHANT, UserRole.SUPER_ADMIN)
-  async configureWebhook(@Request() req: any, @Body('webhookUrl') webhookUrl: string) {
-    const scopedMerchant = requireScopedMerchant(req);
-    return this.merchantService.configureWebhook(scopedMerchant, webhookUrl);
+  async configureWebhook(@Request() req: any, @Body() body: ConfigureWebhookDto) {
+    const scopedMerchant = requireScopedMerchant(req, body?.merchantId || body?.merchantCode);
+    return this.merchantService.configureWebhook(scopedMerchant, body.webhookUrl);
   }
 
   @Get('dashboard')
   @UseGuards(JwtOrApiKeyGuard, RolesGuard)
+  @Roles(UserRole.MERCHANT, UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async getDashboard(@Request() req: any, @Query('merchantCode') merchantCode?: string) {
     const scopedMerchant = requireScopedMerchant(req, merchantCode);
     return this.merchantService.getDashboardStats(scopedMerchant);

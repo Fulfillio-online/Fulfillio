@@ -4,7 +4,7 @@ import * as path from 'path';
 import { getPrismaClient } from '../db/prisma.client';
 import { workerConfig } from '../config/worker.config';
 import { compileInvoiceHtml, InvoiceTemplateData } from '../templates/invoice.html';
-import { MemoPaperSize, MemoTemplateLayout } from '@fulfillio/shared';
+import { MemoPaperSize, MemoTemplateLayout } from '@fulfillio/contracts';
 
 export interface PdfJobData {
   orderId: string;
@@ -128,16 +128,25 @@ export async function processPdfJob(job: Job<PdfJobData>) {
     throw new Error(`Order ${orderId} not found in database.`);
   }
 
-  // 2. Resolve Memo Template
+  // 2. Resolve Memo Template (with fallback to merchant's default template)
   let templateLayout: MemoTemplateLayout | null = null;
   const targetMemoCode = memoCode || order.memoCode || 'MEMO-DEFAULT';
 
-  const memoRecord = await prisma.memoTemplate.findFirst({
+  let memoRecord = await prisma.memoTemplate.findFirst({
     where: {
       merchantId: order.merchantId,
       memoCode: targetMemoCode,
     },
   });
+
+  if (!memoRecord) {
+    memoRecord = await prisma.memoTemplate.findFirst({
+      where: {
+        merchantId: order.merchantId,
+        isDefault: true,
+      },
+    });
+  }
 
   if (memoRecord && memoRecord.layout) {
     templateLayout = memoRecord.layout as unknown as MemoTemplateLayout;
@@ -184,13 +193,17 @@ export async function processPdfJob(job: Job<PdfJobData>) {
       city: order.city || undefined,
     },
     items: (order.items || []).map((item: any) => ({
-      productTitle: item.variant?.product?.title || 'Unknown Product',
-      sku: item.variant?.sku || 'SKU-UNKNOWN',
+      productTitle: item.productTitle || item.variant?.product?.title || item.variant?.title || 'Order Item',
+      sku: item.sku || item.variant?.sku || 'SKU-N/A',
       quantity: item.quantity,
       unitPrice: Number(item.unitPrice),
       total: Number(item.unitPrice) * item.quantity,
     })),
     financials: {
+      subtotal: Number(order.subtotal ?? order.totalAmount),
+      deliveryFee: Number(order.deliveryFee ?? 0),
+      discount: Number(order.discount ?? 0),
+      advancePayment: Number(order.advancePayment ?? 0),
       totalAmount: Number(order.totalAmount),
       codAmount: Number(order.codAmount),
       packagingCost: Number(order.packagingCost),
@@ -211,11 +224,11 @@ export async function processPdfJob(job: Job<PdfJobData>) {
     fs.mkdirSync(outDir, { recursive: true });
   }
 
-  const pdfFileName = `invoice-${order.id}.pdf`;
-  const pdfFilePath = path.join(outDir, pdfFileName);
+  let outputFileName = `invoice-${order.id}.pdf`;
+  let outputFilePath = path.join(outDir, outputFileName);
   let renderEngine = 'puppeteer';
 
-  // 5. Render via Puppeteer (with fallback to HTML storage if chromium is uninstalled)
+  // 5. Render via Puppeteer (hardened: JS disabled + all external network requests blocked to prevent SSRF)
   try {
     let puppeteer: any;
     try {
@@ -235,17 +248,27 @@ export async function processPdfJob(job: Job<PdfJobData>) {
 
     try {
       page = await browser.newPage();
-      await page.setContent(htmlContent, { waitUntil: 'networkidle0' });
+      await page.setJavaScriptEnabled(false);
+      await page.setRequestInterception(true);
+      page.on('request', (req: any) => {
+        const url = String(req.url() || '');
+        if (url === 'about:blank' || url.startsWith('data:')) {
+          void req.continue().catch(() => {});
+        } else {
+          void req.abort('blockedbyclient').catch(() => {});
+        }
+      });
 
-      const isThermal =
-        templateLayout.paperSize === MemoPaperSize.THERMAL_4X6 ||
-        templateLayout.paperSize === MemoPaperSize.POS_80MM;
+      await page.setContent(htmlContent, { waitUntil: 'domcontentloaded', timeout: 15_000 });
+
+      const isPos80 = templateLayout.paperSize === MemoPaperSize.POS_80MM;
+      const isThermal = templateLayout.paperSize === MemoPaperSize.THERMAL_4X6 || isPos80;
 
       await page.pdf({
-        path: pdfFilePath,
+        path: outputFilePath,
         printBackground: true,
-        width: isThermal ? '4in' : undefined,
-        height: isThermal ? '6in' : undefined,
+        width: isPos80 ? '80mm' : isThermal ? '4in' : undefined,
+        height: isPos80 ? '200mm' : isThermal ? '6in' : undefined,
         format: isThermal ? undefined : templateLayout.paperSize === MemoPaperSize.A5 ? 'A5' : 'A4',
         margin: isThermal
           ? { top: '2mm', bottom: '2mm', left: '2mm', right: '2mm' }
@@ -272,26 +295,29 @@ export async function processPdfJob(job: Job<PdfJobData>) {
   } catch (err: any) {
     console.warn(`[Worker - PDF] Puppeteer render failed, falling back to printable HTML: ${err.message}`);
     renderEngine = 'html-fallback';
-    const htmlFilePath = path.join(outDir, `invoice-${order.id}.html`);
-    fs.writeFileSync(htmlFilePath, htmlContent, 'utf-8');
+    outputFileName = `invoice-${order.id}.html`;
+    outputFilePath = path.join(outDir, outputFileName);
+    fs.writeFileSync(outputFilePath, htmlContent, 'utf-8');
   }
 
-  // 6. Update Order Status in Database
-  await prisma.order.update({
-    where: { id: order.id },
-    data: {
-      isMemoPrinted: true,
-      memoPrintedAt: new Date(),
-    },
-  });
+  // 6. Update Order Status in Database (only mark printed when PDF rendered cleanly)
+  if (renderEngine === 'puppeteer') {
+    await prisma.order.update({
+      where: { id: order.id },
+      data: {
+        isMemoPrinted: true,
+        memoPrintedAt: new Date(),
+      },
+    });
+  }
 
   console.log(`[Worker - PDF] Successfully generated invoice (${renderEngine}) for order ${order.id}`);
 
   return {
     success: true,
     orderId: order.id,
-    fileName: pdfFileName,
-    filePath: pdfFilePath,
+    fileName: outputFileName,
+    filePath: outputFilePath,
     engine: renderEngine,
     timestamp: new Date().toISOString(),
   };

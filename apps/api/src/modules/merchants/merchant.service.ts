@@ -1,27 +1,53 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { MerchantRepository } from './merchant.repository';
 import { MerchantStatus } from '@fulfillio/contracts';
 import { validateOutboundWebhookUrl } from '../../common/utils/webhook-url.util';
+import { RedisService } from '../../redis/redis.service';
 
 @Injectable()
 export class MerchantService {
-  constructor(private readonly merchantRepository: MerchantRepository) {}
+  constructor(
+    private readonly merchantRepository: MerchantRepository,
+    @Optional() private readonly redis?: RedisService,
+  ) {}
+
+  private sanitizeMerchant<T extends Record<string, any>>(
+    merchant: T,
+    options?: { redactSensitivePii?: boolean },
+  ): Omit<T, 'apiKeyHash' | 'webhookSecret'> {
+    if (!merchant || typeof merchant !== 'object') return merchant;
+    const { apiKeyHash: _apiKeyHash, webhookSecret: _webhookSecret, ...safe } = merchant as any;
+    if (options?.redactSensitivePii) {
+      const kyc = (safe.kycData as Record<string, any>) || null;
+      const payout = (safe.payoutAccount as Record<string, any>) || null;
+      safe.kycData = kyc
+        ? { verificationStatus: kyc.verificationStatus || 'UNVERIFIED' }
+        : { verificationStatus: 'UNVERIFIED' };
+      safe.payoutAccount = payout
+        ? { status: payout.status || 'UNVERIFIED', provider: payout.provider || '' }
+        : { status: 'UNVERIFIED' };
+    }
+    return safe;
+  }
 
   /**
    * Super Admin: List all merchants with filtering & pagination
    */
-  async listMerchants(options: {
-    status?: MerchantStatus;
-    search?: string;
-    page?: number;
-    limit?: number;
-  }) {
+  async listMerchants(
+    options: {
+      status?: MerchantStatus;
+      search?: string;
+      page?: number;
+      limit?: number;
+    },
+    redactSensitivePii = false,
+  ) {
     const page = Math.max(1, Number(options.page || 1));
     const limit = Math.min(100, Math.max(1, Number(options.limit || 20)));
     const offset = (page - 1) * limit;
 
-    const [items, total] = await Promise.all([
+    const [rawItems, total] = await Promise.all([
       this.merchantRepository.findAll({
         status: options.status,
         search: options.search,
@@ -33,6 +59,8 @@ export class MerchantService {
         search: options.search,
       }),
     ]);
+
+    const items = rawItems.map((m) => this.sanitizeMerchant(m, { redactSensitivePii }));
 
     return {
       items,
@@ -46,12 +74,12 @@ export class MerchantService {
   /**
    * Super Admin: Get single merchant detail by ID
    */
-  async getMerchantDetail(id: string) {
+  async getMerchantDetail(id: string, redactSensitivePii = false) {
     const merchant = await this.merchantRepository.findByIdOrCode(id);
     if (!merchant) {
       throw new NotFoundException(`Merchant with ID '${id}' not found`);
     }
-    return merchant;
+    return this.sanitizeMerchant(merchant, { redactSensitivePii });
   }
 
   /**
@@ -199,6 +227,7 @@ export class MerchantService {
           status: 'PENDING_REVIEW', // Strict Verification Lock on updates
           submittedAt: nowIso,
           updatedAt: nowIso,
+          verifiedAt: null,
           rejectionReason: null,
         }
       : undefined;
@@ -243,7 +272,7 @@ export class MerchantService {
 
     return {
       message: 'Profile updated successfully',
-      merchant: updated,
+      merchant: this.sanitizeMerchant(updated),
       payoutAccount: payoutPayload || (updated.payoutAccount as Record<string, any>),
       payoutStatus: payoutPayload ? 'PENDING_REVIEW' : 'UNCHANGED',
       kycData: kycPayload || ((updated as any).kycData as Record<string, any>),
@@ -300,9 +329,10 @@ export class MerchantService {
           : {}),
     };
 
-    return this.merchantRepository.update(merchant.id, {
+    const updated = await this.merchantRepository.update(merchant.id, {
       payoutAccount: updatedPayout,
     });
+    return this.sanitizeMerchant(updated);
   }
 
   /**
@@ -344,9 +374,10 @@ export class MerchantService {
       verifiedAt: payload.status === 'VERIFIED' ? nowIso : null,
     };
 
-    return this.merchantRepository.update(merchant.id, {
+    const updated = await this.merchantRepository.update(merchant.id, {
       kycData: updatedKyc,
     });
+    return this.sanitizeMerchant(updated);
   }
 
   /**
@@ -360,13 +391,17 @@ export class MerchantService {
       monthlyStorageFee?: number;
     },
   ) {
-    return this.merchantRepository.update(merchantId, {
+    const updated = await this.merchantRepository.update(merchantId, {
       ...(payload.status && { status: payload.status }),
       ...(payload.baseHandlingFee !== undefined && { baseHandlingFee: payload.baseHandlingFee }),
       ...(payload.monthlyStorageFee !== undefined && {
         monthlyStorageFee: payload.monthlyStorageFee,
       }),
     });
+    if (payload.status) {
+      await this.redis?.del(`auth:merchant:status:${updated.id}`);
+    }
+    return this.sanitizeMerchant(updated);
   }
 
   /**
@@ -392,7 +427,11 @@ export class MerchantService {
   /**
    * Get merchant overview stats
    */
-  async getDashboardStats(merchantId: string) {
-    return this.merchantRepository.getDashboardCounts(merchantId);
+  async getDashboardStats(merchantIdentifier: string) {
+    const merchant = await this.merchantRepository.findByIdOrCode(merchantIdentifier);
+    if (!merchant) {
+      throw new NotFoundException(`Merchant '${merchantIdentifier}' not found`);
+    }
+    return this.merchantRepository.getDashboardCounts(merchant.id);
   }
 }

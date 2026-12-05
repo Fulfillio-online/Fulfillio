@@ -21,9 +21,11 @@ export function useMerchantEarnings(
   merchantCode?: string,
   period: EarningsChartPeriod = 'THIS_MONTH',
 ) {
+  const normalizedCode = (merchantCode || '').trim();
   return useQuery({
-    queryKey: ['merchantEarnings', merchantCode || 'default', period],
-    queryFn: () => billingApi.getMerchantEarnings(merchantCode, period),
+    queryKey: ['merchantEarnings', normalizedCode || 'default', period],
+    queryFn: () => billingApi.getMerchantEarnings(normalizedCode, period),
+    enabled: Boolean(normalizedCode),
     staleTime: 1000 * 15,
     refetchOnWindowFocus: true,
   });

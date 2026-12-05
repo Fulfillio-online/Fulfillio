@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { clearActiveAdminSession, getActiveAdminSession } from '@/lib/warehouseSync';
 import {
   LayoutDashboard,
   BarChart3,
@@ -35,6 +36,28 @@ export function AdminSidebar({ isOpen, onClose }: AdminSidebarProps) {
   const pathname = usePathname();
   const isOrdersSection = pathname.startsWith('/admin/orders');
   const [ordersOpen, setOrdersOpen] = useState(isOrdersSection);
+  const [adminUser, setAdminUser] = useState<{ name: string; email: string; initials: string }>({
+    name: 'Admin Console',
+    email: '',
+    initials: 'AD',
+  });
+
+  useEffect(() => {
+    const session = getActiveAdminSession();
+    if (session) {
+      const name = String(session.name || 'Super Admin').trim();
+      const email = String(session.email || '').trim();
+      const initials =
+        name
+          .split(/\s+/)
+          .filter(Boolean)
+          .map((p) => p[0])
+          .join('')
+          .slice(0, 2)
+          .toUpperCase() || 'AD';
+      setAdminUser({ name, email, initials });
+    }
+  }, []);
 
   useEffect(() => {
     if (isOrdersSection) {
@@ -462,23 +485,23 @@ export function AdminSidebar({ isOpen, onClose }: AdminSidebarProps) {
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="h-9 w-9 rounded-xl bg-orange-500/10 border border-orange-500/20 text-orange-600 dark:text-orange-400 flex items-center justify-center font-extrabold text-xs shrink-0">
-              SA
+              {adminUser.initials}
             </div>
             <div className="min-w-0">
               <span className="font-bold text-xs text-navy-900 dark:text-slate-100 block truncate leading-tight">
-                Super Admin
+                {adminUser.name}
               </span>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate block leading-tight">
-                admin@fulfillio.online
-              </span>
+              {adminUser.email && (
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate block leading-tight">
+                  {adminUser.email}
+                </span>
+              )}
             </div>
           </div>
           <Link
-            href="/login"
+            href="/admin/login"
             onClick={() => {
-              try {
-                localStorage.removeItem('fulfillio_active_admin_session_v1');
-              } catch {}
+              clearActiveAdminSession();
             }}
             className="flex items-center gap-1.5 text-xs font-bold text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 px-2.5 py-1.5 rounded-lg border border-transparent hover:border-rose-200 dark:hover:border-rose-900/50 transition-colors shrink-0 cursor-pointer"
             title="Sign out of Admin Console"

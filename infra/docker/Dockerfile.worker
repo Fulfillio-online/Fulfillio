@@ -47,11 +47,18 @@ FROM base AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 
-COPY --from=builder /app/package.json ./package.json
-COPY --from=builder /app/pnpm-workspace.yaml ./pnpm-workspace.yaml
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/packages ./packages
-COPY --from=builder /app/apps/worker ./apps/worker
-COPY --from=builder /app/apps/api/node_modules ./apps/api/node_modules
+RUN mkdir -p /app/uploads/invoices && chown -R node:node /app/uploads
+
+COPY --from=builder --chown=node:node /app/package.json ./package.json
+COPY --from=builder --chown=node:node /app/pnpm-workspace.yaml ./pnpm-workspace.yaml
+COPY --from=builder --chown=node:node /app/node_modules ./node_modules
+COPY --from=builder --chown=node:node /app/packages ./packages
+COPY --from=builder --chown=node:node /app/apps/worker ./apps/worker
+COPY --from=builder --chown=node:node /app/apps/api/node_modules ./apps/api/node_modules
+
+USER node
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD node -e "process.exit(0)"
 
 CMD ["node", "apps/worker/dist/apps/worker/src/main.js"]

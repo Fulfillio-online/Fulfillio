@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { useTheme } from '@/lib/hooks/useTheme';
 import { MerchantProfileData, MerchantTab } from '../types';
+import { clearActiveMerchantSession } from '@/lib/warehouseSync';
 
 interface MerchantHeaderProps {
   activeTab?: MerchantTab;
@@ -170,16 +171,17 @@ export function MerchantHeader({
             className="flex items-center gap-2 p-1.5 pr-2.5 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-navy-900 hover:bg-slate-200 dark:hover:bg-navy-800 transition-colors text-left cursor-pointer"
           >
             <div className="h-7 w-7 rounded-lg bg-orange-600 flex items-center justify-center text-xs font-black text-white shadow-sm shrink-0">
-              {(profile.storeName || "Sabbir's Store")
+              {(profile.storeName || 'Merchant Store')
                 .split(' ')
+                .filter(Boolean)
                 .map((n) => n[0])
                 .join('')
                 .slice(0, 2)
-                .toUpperCase() || 'SS'}
+                .toUpperCase() || 'MS'}
             </div>
             <div className="hidden md:block">
               <span className="text-xs font-bold text-navy-900 dark:text-white block leading-tight truncate max-w-[140px]">
-                {profile.storeName || "Sabbir's Store"}
+                {profile.storeName || 'Merchant Store'}
               </span>
               <span className="text-[10px] font-mono text-orange-600 dark:text-orange-400 block leading-none font-semibold">
                 {profile.merchantCode}
@@ -198,19 +200,28 @@ export function MerchantHeader({
               <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 shadow-2xl py-2 z-40 animate-in fade-in zoom-in-95">
                 <div className="px-4 py-2.5 border-b border-slate-100 dark:border-white/10">
                   <span className="text-xs font-bold text-navy-900 dark:text-white block truncate">
-                    {profile.ownerName || 'Sabbir Ahmed'}
+                    {profile.ownerName || 'Merchant Account'}
                   </span>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate mt-0.5">
-                    {profile.email || 'sabbir@fulfillio.online'}
-                  </span>
+                  {profile.email && (
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate mt-0.5">
+                      {profile.email}
+                    </span>
+                  )}
                   <div className="mt-2 flex items-center justify-between gap-1 text-[10px]">
                     <span className="text-slate-400 truncate max-w-[120px] font-medium">
-                      {profile.storeName || "Sabbir's Store"}
+                      {profile.storeName || 'Merchant Store'}
                     </span>
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 font-semibold flex items-center gap-1">
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                      Verified Merchant
-                    </span>
+                    {profile.verified ? (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 font-semibold flex items-center gap-1">
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                        Verified Merchant
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30 font-semibold flex items-center gap-1">
+                        <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                        Pending Verification
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -245,11 +256,7 @@ export function MerchantHeader({
                   <Link
                     href="/login"
                     onClick={() => {
-                      try {
-                        localStorage.removeItem('fulfillio_active_merchant_session_v1');
-                        localStorage.removeItem('fulfillio_merchant_token');
-                        localStorage.removeItem('fulfillio_token');
-                      } catch {}
+                      clearActiveMerchantSession();
                     }}
                     className="w-full px-4 py-2 text-left text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 flex items-center gap-2.5 font-semibold transition-colors"
                   >

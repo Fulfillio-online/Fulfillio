@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { useParams, useSearchParams, useRouter } from 'next/navigation';
-import { Printer, ArrowLeft, Loader2 } from 'lucide-react';
+import { useParams, useRouter } from 'next/navigation';
+import { Printer, ArrowLeft, Loader2, ShieldAlert } from 'lucide-react';
 import {
   UnifiedThermalSticker,
   ThermalStickerItem,
@@ -12,6 +12,9 @@ import { STORAGE_KEY_ORDERS } from '@/features/admin/orders/mockData';
 import {
   fetchOrderByIdFromDatabase,
   getActiveMerchantSession,
+  getPortalAuthToken,
+  isAdminLoggedIn,
+  isWorkerLoggedIn,
   getStoredMerchantOrdersForCode,
   getStoredMerchantProductsForCode,
   getStoredMerchantProfileForCode,
@@ -54,7 +57,6 @@ function buildStickerItemsFromOrder(order: WarehousePipelineOrder): ThermalStick
 
 export default function DedicatedThermalMemoPrintPage() {
   const params = useParams();
-  const searchParams = useSearchParams();
   const router = useRouter();
   const rawOrderId = decodeURIComponent((params?.orderId as string) || '');
   const cleanOrderId = rawOrderId.replace(/^#/, '').trim();
@@ -62,23 +64,29 @@ export default function DedicatedThermalMemoPrintPage() {
   const [order, setOrder] = useState<WarehousePipelineOrder | null>(null);
   const [footerTerms, setFooterTerms] = useState<string | undefined>(undefined);
   const [isLoading, setIsLoading] = useState(true);
+  const [authRequired, setAuthRequired] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
 
     const loadOrder = async () => {
       try {
-        // 1. Primary source: PostgreSQL backend via /api/orders/:id
+        if (typeof window !== 'undefined' && !getPortalAuthToken()) {
+          if (!cancelled) {
+            setAuthRequired(true);
+            setIsLoading(false);
+          }
+          return;
+        }
+
+        // 1. Primary source: PostgreSQL backend via authenticated /api/orders/:id
         let resolved: WarehousePipelineOrder | null = await fetchOrderByIdFromDatabase(rawOrderId);
 
-        // 2. Fallback: Merchant portal localStorage orders
+        // 2. Fallback: Active merchant's own cached orders only (no cross-tenant scan)
         if (!resolved && typeof window !== 'undefined') {
           const session = getActiveMerchantSession();
-          const candidateCodes = Array.from(
-            new Set([session?.merchantCode, 'MC-101', 'MC-102', 'MC-103', 'MC-104', 'MC-107'].filter(Boolean) as string[]),
-          );
-
-          for (const code of candidateCodes) {
+          if (session?.merchantCode) {
+            const code = session.merchantCode;
             const merchantOrders = getStoredMerchantOrdersForCode(code);
             const match = merchantOrders.find(
               (mo) =>
@@ -97,13 +105,12 @@ export default function DedicatedThermalMemoPrintPage() {
               if (matchedMemo?.note && !cancelled) {
                 setFooterTerms(matchedMemo.note);
               }
-              break;
             }
           }
         }
 
-        // 3. Fallback: Admin localStorage orders
-        if (!resolved && typeof window !== 'undefined') {
+        // 3. Fallback: Admin / WMS cached orders (only if admin or warehouse worker is logged in)
+        if (!resolved && typeof window !== 'undefined' && (isAdminLoggedIn() || isWorkerLoggedIn())) {
           const stored = localStorage.getItem(STORAGE_KEY_ORDERS);
           if (stored) {
             const list: WarehousePipelineOrder[] = JSON.parse(stored);
@@ -118,10 +125,10 @@ export default function DedicatedThermalMemoPrintPage() {
           }
         }
 
-        // Enrich reseller memo branding from merchant's saved memos if available
-        if (resolved && typeof window !== 'undefined') {
-          const mProf = getStoredMerchantProfileForCode(resolved.merchantCode || 'MC-101');
-          const mMemos = getStoredMerchantMemosForCode(resolved.merchantCode || 'MC-101', mProf);
+        // Enrich reseller memo branding from the resolved order's own merchant memo cache
+        if (resolved && resolved.merchantCode && typeof window !== 'undefined') {
+          const mProf = getStoredMerchantProfileForCode(resolved.merchantCode);
+          const mMemos = getStoredMerchantMemosForCode(resolved.merchantCode, mProf);
           const matchedMemo =
             mMemos.find(
               (m) => m.code.toUpperCase() === (resolved?.memoCode || '').toUpperCase(),
@@ -164,19 +171,8 @@ export default function DedicatedThermalMemoPrintPage() {
     };
   }, [rawOrderId, cleanOrderId]);
 
-  // Query-param fallback values if order could not be loaded
-  const fallbackMemoCode = searchParams.get('memoCode') || 'MEMO-DEFAULT';
-  const fallbackResellerName = searchParams.get('resellerName') || 'Merchant Store';
-  const fallbackCustomerName = searchParams.get('customerName') || 'Customer';
-  const fallbackCustomerPhone = searchParams.get('customerPhone') || '';
-  const fallbackCustomerAddress = searchParams.get('customerAddress') || '';
-  const fallbackCity = searchParams.get('city') || 'Dhaka';
-  const fallbackCodAmount = Number(searchParams.get('codAmount') || 0);
-  const fallbackLogoUrl = searchParams.get('logoUrl') || undefined;
-
   const courierLabel = (order?.courier || 'STANDARD').toUpperCase();
   const displayOrderId = order?.id || cleanOrderId || 'ORD';
-  const numericIdPart = displayOrderId.replace(/\D/g, '') || displayOrderId.slice(-6);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 py-8 px-4 print:bg-white print:p-0 print:m-0">
@@ -206,7 +202,7 @@ export default function DedicatedThermalMemoPrintPage() {
         <button
           type="button"
           onClick={() => window.print()}
-          disabled={isLoading}
+          disabled={isLoading || !order}
           className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2 text-xs font-bold text-white shadow-lg cursor-pointer"
         >
           <Printer className="w-4 h-4" /> Print 4x6&quot; Thermal Invoice
@@ -218,14 +214,29 @@ export default function DedicatedThermalMemoPrintPage() {
           <Loader2 className="w-6 h-6 animate-spin text-emerald-400" />
           <span>Loading order items &amp; invoice breakdown...</span>
         </div>
+      ) : authRequired ? (
+        <div className="max-w-md mx-auto py-12 px-6 bg-slate-900 border border-slate-800 rounded-2xl text-center space-y-3">
+          <ShieldAlert className="w-8 h-8 text-amber-400 mx-auto" />
+          <h2 className="text-sm font-bold text-white">Authentication Required</h2>
+          <p className="text-xs text-slate-400">
+            Please sign in to your Merchant, Staff, or Admin portal to view and print order invoices.
+          </p>
+          <button
+            type="button"
+            onClick={() => router.replace('/login')}
+            className="px-4 py-2 rounded-lg bg-orange-600 hover:bg-orange-500 text-xs font-bold text-white cursor-pointer"
+          >
+            Go to Sign In
+          </button>
+        </div>
       ) : order ? (
         <UnifiedThermalSticker
           orderId={displayOrderId}
-          memoCode={order.memoCode || fallbackMemoCode}
-          resellerName={order.resellerName || order.merchantName || fallbackResellerName}
+          memoCode={order.memoCode || 'MEMO-DEFAULT'}
+          resellerName={order.resellerName || order.merchantName || 'Merchant Store'}
           resellerPhone={order.resellerPhone || ''}
           resellerAddress={order.resellerAddress || ''}
-          logoUrl={order.resellerLogo || fallbackLogoUrl}
+          logoUrl={order.resellerLogo}
           customerName={order.customerName}
           customerPhone={order.customerPhone}
           customerAddress={order.customerAddress}
@@ -244,38 +255,21 @@ export default function DedicatedThermalMemoPrintPage() {
               : undefined
           }
           courierProvider={courierLabel}
-          consignmentId={`CN-${numericIdPart}`}
-          trackingCode={
-            order.trackingCode || `TRK-${courierLabel.slice(0, 3)}-${numericIdPart}`
-          }
+          consignmentId={order.consignmentId || 'PENDING'}
+          trackingCode={order.trackingCode || 'PENDING'}
           packagingType="POLY_SMALL"
           items={buildStickerItemsFromOrder(order)}
+          orderNote={order.notes}
           footerTerms={footerTerms}
         />
       ) : (
-        <UnifiedThermalSticker
-          orderId={displayOrderId}
-          memoCode={fallbackMemoCode}
-          resellerName={fallbackResellerName}
-          resellerPhone=""
-          resellerAddress=""
-          logoUrl={fallbackLogoUrl}
-          customerName={fallbackCustomerName}
-          customerPhone={fallbackCustomerPhone}
-          customerAddress={fallbackCustomerAddress}
-          city={fallbackCity}
-          codAmount={fallbackCodAmount}
-          subtotal={fallbackCodAmount}
-          deliveryFee={0}
-          discount={0}
-          totalAmount={fallbackCodAmount}
-          advancePayment={0}
-          courierProvider="STANDARD"
-          consignmentId={`CN-${numericIdPart}`}
-          trackingCode={`TRK-STD-${numericIdPart}`}
-          packagingType="POLY_SMALL"
-          items={[]}
-        />
+        <div className="max-w-md mx-auto py-12 px-6 bg-slate-900 border border-slate-800 rounded-2xl text-center space-y-2">
+          <ShieldAlert className="w-8 h-8 text-rose-400 mx-auto" />
+          <h2 className="text-sm font-bold text-white">Order Invoice Not Found</h2>
+          <p className="text-xs text-slate-400">
+            Could not load verified order <span className="font-mono text-slate-200">{displayOrderId}</span> from the database.
+          </p>
+        </div>
       )}
     </div>
   );

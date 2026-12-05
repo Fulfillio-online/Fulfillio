@@ -1,4 +1,21 @@
-import { MemoPaperSize, MemoTemplateLayout } from '@fulfillio/shared';
+import { MemoPaperSize, MemoTemplateLayout } from '@fulfillio/contracts';
+
+/**
+ * Strictly escape dynamic text before injecting into HTML or SVG to prevent XSS/SSRF in headless Chromium.
+ */
+export function escapeHtml(raw: unknown): string {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sanitizeCssColor(raw?: string | null): string {
+  const clean = String(raw || '').trim();
+  return /^#[0-9a-fA-F]{3,8}$/.test(clean) ? clean : '#1e3a8a';
+}
 
 /**
  * Generate a standalone SVG barcode for any alphanumeric text (Code 128 subset B)
@@ -62,7 +79,7 @@ export function generateSvgBarcode(text: string, height = 45): string {
   return `
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${totalWidth} ${height + 25}" width="100%" height="auto">
       ${rects}
-      <text x="${totalWidth / 2}" y="${height + 18}" font-family="Courier, monospace" font-size="11" font-weight="bold" text-anchor="middle" fill="#111827">${text}</text>
+      <text x="${totalWidth / 2}" y="${height + 18}" font-family="Courier, monospace" font-size="11" font-weight="bold" text-anchor="middle" fill="#111827">${escapeHtml(text)}</text>
     </svg>
   `;
 }
@@ -90,6 +107,10 @@ export interface InvoiceTemplateData {
     total: number;
   }>;
   financials: {
+    subtotal?: string | number;
+    deliveryFee?: string | number;
+    discount?: string | number;
+    advancePayment?: string | number;
     totalAmount: string | number;
     codAmount: string | number;
     packagingCost?: string | number;
@@ -103,21 +124,43 @@ export interface InvoiceTemplateData {
 }
 
 export function compileInvoiceHtml(data: InvoiceTemplateData): string {
-  const isThermal = data.template.paperSize === MemoPaperSize.THERMAL_4X6 || data.template.paperSize === MemoPaperSize.POS_80MM;
-  const barcodeSvg = data.template.fields.showBarcode ? generateSvgBarcode(data.orderId.substring(0, 16)) : '';
-  const trackingBarcodeSvg = data.courier?.trackingCode ? generateSvgBarcode(data.courier.trackingCode, 35) : '';
+  const header = data.template?.header || ({} as any);
+  const fields = data.template?.fields || ({ showBarcode: true, showSKU: true, showUnitPrice: true, showCourierSlip: true } as any);
+  const footer = data.template?.footer || ({} as any);
+  const paperSize = data.template?.paperSize || MemoPaperSize.A4;
+  const isPos80 = paperSize === MemoPaperSize.POS_80MM;
+  const isThermal = paperSize === MemoPaperSize.THERMAL_4X6 || isPos80;
+  const pageSizeCss = isPos80
+    ? '80mm auto'
+    : paperSize === MemoPaperSize.THERMAL_4X6
+      ? '4in 6in'
+      : paperSize === MemoPaperSize.A5
+        ? 'A5'
+        : 'A4';
+  const barcodeSvg = fields.showBarcode ? generateSvgBarcode(String(data.orderId || '').substring(0, 16)) : '';
+  const trackingBarcodeSvg = data.courier?.trackingCode ? generateSvgBarcode(String(data.courier.trackingCode), 35) : '';
 
-  const brandColor = data.template.header.brandColor || '#1e3a8a';
+  const brandColor = sanitizeCssColor(header.brandColor);
+  const safeStoreName = escapeHtml(header.storeName || data.merchant?.name || 'Fulfillio Store');
+  const safeOrderId = escapeHtml(data.orderId);
+  const safeMemoCode = escapeHtml(data.memoCode);
+  const subtotalNum = Number(data.financials.subtotal ?? data.financials.totalAmount) || 0;
+  const deliveryFeeNum = Number(data.financials.deliveryFee) || 0;
+  const discountNum = Number(data.financials.discount) || 0;
+  const advanceNum = Number(data.financials.advancePayment) || 0;
+  const totalAmountNum = Number(data.financials.totalAmount) || 0;
+  const packagingCostNum = Number(data.financials.packagingCost) || 0;
+  const codAmountNum = Number(data.financials.codAmount) || 0;
 
   return `
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Invoice - ${data.orderId}</title>
+  <title>Invoice - ${safeOrderId}</title>
   <style>
     @page {
-      size: ${isThermal ? '4in 6in' : data.template.paperSize === MemoPaperSize.A5 ? 'A5' : 'A4'};
+      size: ${pageSizeCss};
       margin: ${isThermal ? '5mm' : '12mm'};
     }
     * {
@@ -241,11 +284,11 @@ export function compileInvoiceHtml(data: InvoiceTemplateData): string {
 <body>
   <div class="header">
     <div>
-      <h1 class="brand-title">${data.template.header.storeName || data.merchant.name}</h1>
-      <div class="brand-subtitle">${data.merchant.phone ? 'Phone: ' + data.merchant.phone : ''} ${data.merchant.address ? '| ' + data.merchant.address : ''}</div>
+      <h1 class="brand-title">${safeStoreName}</h1>
+      <div class="brand-subtitle">${data.merchant.phone ? 'Phone: ' + escapeHtml(data.merchant.phone) : ''} ${data.merchant.address ? '| ' + escapeHtml(data.merchant.address) : ''}</div>
       <div style="margin-top: 4px;">
-        <span class="badge">Memo: ${data.memoCode}</span>
-        ${data.courier?.provider ? `<span class="badge" style="background:#fef3c7;color:#92400e;">Courier: ${data.courier.provider}</span>` : ''}
+        <span class="badge">Memo: ${safeMemoCode}</span>
+        ${data.courier?.provider ? `<span class="badge" style="background:#fef3c7;color:#92400e;">Courier: ${escapeHtml(data.courier.provider)}</span>` : ''}
       </div>
     </div>
     ${barcodeSvg ? `<div class="barcode-container">${barcodeSvg}</div>` : ''}
@@ -254,15 +297,15 @@ export function compileInvoiceHtml(data: InvoiceTemplateData): string {
   <div class="info-grid">
     <div class="info-card">
       <h4>Delivery Details</h4>
-      <p><strong>Customer:</strong> ${data.customer.name}</p>
-      <p><strong>Contact:</strong> ${data.customer.phone}</p>
-      <p><strong>Address:</strong> ${data.customer.address} ${data.customer.city ? ', ' + data.customer.city : ''}</p>
+      <p><strong>Customer:</strong> ${escapeHtml(data.customer.name)}</p>
+      <p><strong>Contact:</strong> ${escapeHtml(data.customer.phone)}</p>
+      <p><strong>Address:</strong> ${escapeHtml(data.customer.address)} ${data.customer.city ? ', ' + escapeHtml(data.customer.city) : ''}</p>
     </div>
     <div class="info-card">
       <h4>Order Reference</h4>
-      <p><strong>Order ID:</strong> ${data.orderId}</p>
-      <p><strong>Date:</strong> ${new Date(data.compiledAt).toLocaleDateString('en-GB')}</p>
-      ${data.courier?.trackingCode ? `<p><strong>Tracking:</strong> ${data.courier.trackingCode}</p>` : ''}
+      <p><strong>Order ID:</strong> ${safeOrderId}</p>
+      <p><strong>Date:</strong> ${escapeHtml(new Date(data.compiledAt).toLocaleDateString('en-GB'))}</p>
+      ${data.courier?.trackingCode ? `<p><strong>Tracking:</strong> ${escapeHtml(data.courier.trackingCode)}</p>` : ''}
     </div>
   </div>
 
@@ -270,20 +313,20 @@ export function compileInvoiceHtml(data: InvoiceTemplateData): string {
     <thead>
       <tr>
         <th>Item Description</th>
-        ${data.template.fields.showSKU ? '<th>SKU</th>' : ''}
+        ${fields.showSKU ? '<th>SKU</th>' : ''}
         <th class="text-center">Qty</th>
-        ${data.template.fields.showUnitPrice ? '<th class="text-right">Price</th>' : ''}
+        ${fields.showUnitPrice ? '<th class="text-right">Price</th>' : ''}
         <th class="text-right">Total</th>
       </tr>
     </thead>
     <tbody>
       ${data.items.map(item => `
         <tr>
-          <td><strong>${item.productTitle}</strong></td>
-          ${data.template.fields.showSKU ? `<td><code>${item.sku}</code></td>` : ''}
-          <td class="text-center">${item.quantity}</td>
-          ${data.template.fields.showUnitPrice ? `<td class="text-right">৳${Number(item.unitPrice).toFixed(2)}</td>` : ''}
-          <td class="text-right">৳${Number(item.total).toFixed(2)}</td>
+          <td><strong>${escapeHtml(item.productTitle)}</strong></td>
+          ${fields.showSKU ? `<td><code>${escapeHtml(item.sku)}</code></td>` : ''}
+          <td class="text-center">${Number(item.quantity) || 0}</td>
+          ${fields.showUnitPrice ? `<td class="text-right">৳${(Number(item.unitPrice) || 0).toFixed(2)}</td>` : ''}
+          <td class="text-right">৳${(Number(item.total) || 0).toFixed(2)}</td>
         </tr>
       `).join('')}
     </tbody>
@@ -293,22 +336,44 @@ export function compileInvoiceHtml(data: InvoiceTemplateData): string {
     <table class="totals-table">
       <tr>
         <td>Subtotal:</td>
-        <td class="text-right">৳${Number(data.financials.totalAmount).toFixed(2)}</td>
+        <td class="text-right">৳${subtotalNum.toFixed(2)}</td>
       </tr>
-      ${data.financials.packagingCost ? `
+      ${deliveryFeeNum > 0 ? `
+      <tr>
+        <td>Delivery Fee:</td>
+        <td class="text-right">৳${deliveryFeeNum.toFixed(2)}</td>
+      </tr>
+      ` : ''}
+      ${discountNum > 0 ? `
+      <tr>
+        <td>Discount:</td>
+        <td class="text-right">-৳${discountNum.toFixed(2)}</td>
+      </tr>
+      ` : ''}
+      ${packagingCostNum > 0 ? `
       <tr>
         <td>Packaging Handling:</td>
-        <td class="text-right">৳${Number(data.financials.packagingCost).toFixed(2)}</td>
+        <td class="text-right">৳${packagingCostNum.toFixed(2)}</td>
+      </tr>
+      ` : ''}
+      <tr>
+        <td><strong>Total:</strong></td>
+        <td class="text-right"><strong>৳${totalAmountNum.toFixed(2)}</strong></td>
+      </tr>
+      ${advanceNum > 0 ? `
+      <tr>
+        <td>Advance Paid:</td>
+        <td class="text-right">-৳${advanceNum.toFixed(2)}</td>
       </tr>
       ` : ''}
       <tr class="cod-highlight">
         <td>C.O.D Amount:</td>
-        <td class="text-right">৳${Number(data.financials.codAmount).toFixed(2)}</td>
+        <td class="text-right">৳${codAmountNum.toFixed(2)}</td>
       </tr>
     </table>
   </div>
 
-  ${trackingBarcodeSvg && data.template.fields.showCourierSlip ? `
+  ${trackingBarcodeSvg && fields.showCourierSlip ? `
     <div style="border: 1px dashed #9ca3af; padding: 6px; margin-bottom: 8px; text-align: center;">
       <div style="font-size: 10px; font-weight: bold; color: #4b5563; text-transform: uppercase;">Courier Tracking Code</div>
       <div style="max-width: 200px; margin: 0 auto;">${trackingBarcodeSvg}</div>
@@ -316,8 +381,8 @@ export function compileInvoiceHtml(data: InvoiceTemplateData): string {
   ` : ''}
 
   <div class="footer">
-    <p>${data.template.footer.thankYouMessage || 'Thank you for shopping with us!'}</p>
-    ${data.template.footer.terms ? `<p style="font-size: 9px; color: #9ca3af;">${data.template.footer.terms}</p>` : ''}
+    <p>${escapeHtml(footer.thankYouMessage || 'Thank you for shopping with us!')}</p>
+    ${footer.terms ? `<p style="font-size: 9px; color: #9ca3af;">${escapeHtml(footer.terms)}</p>` : ''}
     <p style="font-size: 8px; color: #9ca3af;">Generated automatically by Fulfillio WMS • fulfillio.online</p>
   </div>
 </body>

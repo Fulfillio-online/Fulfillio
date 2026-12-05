@@ -56,6 +56,12 @@ export interface WarehouseReturnRecord {
   processedAt?: string;
   inspectorNote?: string;
   imageUrl: string;
+  items?: Array<{
+    variantId?: string | null;
+    sku: string;
+    title: string;
+    qty: number;
+  }>;
 }
 
 export interface RecoveryLedgerEntry {

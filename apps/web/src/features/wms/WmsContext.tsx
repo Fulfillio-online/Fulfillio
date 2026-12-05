@@ -194,39 +194,63 @@ export function WmsProvider({ children }: { children: ReactNode }) {
     showToast(!audioEnabled ? 'Audio feedback enabled' : 'Audio feedback muted');
   };
 
-  // Step 1: Mark Picked (Optimistic local update + Backend API sync)
-  const markPicked = (orderId: string) => {
+  // Step 1: Mark Picked (Backend-verified sync with rollback on rejection)
+  const markPicked = async (orderId: string) => {
+    const previousOrders = orders;
     const updated = orders.map((o) =>
       o.id === orderId ? { ...o, stage: 'PICKED' as WmsStage, selected: true } : o,
     );
     saveOrders(updated);
+
+    const ok = await wmsApi.markPicked(orderId).catch(() => false);
+    if (!ok) {
+      saveOrders(previousOrders);
+      playAudio('error');
+      showToast(`Failed to mark order ${orderId} as picked on server. Please retry.`);
+      return;
+    }
+
     playAudio('success');
     showToast(`Order ${orderId} picked from bin and queued for pack desk!`);
-
-    // Sync to PostgreSQL backend
-    wmsApi.markPicked(orderId).catch((err) => {
-      console.warn('Backend markPicked sync notice', err);
-    });
   };
 
-  const markBatchPicked = (orderIds: string[]) => {
-    const updated = orders.map((o) =>
-      orderIds.includes(o.id) ? { ...o, stage: 'PICKED' as WmsStage, selected: true } : o,
+  const markBatchPicked = async (orderIds: string[]) => {
+    const previousOrders = orders;
+    const results = await Promise.all(
+      orderIds.map(async (id) => ({ id, ok: await wmsApi.markPicked(id).catch(() => false) })),
     );
-    saveOrders(updated);
-    playAudio('success');
-    showToast(`${orderIds.length} orders batch-picked from bins!`);
+    const succeededIds = new Set(results.filter((r) => r.ok).map((r) => r.id));
+    const failedCount = orderIds.length - succeededIds.size;
 
-    // Sync each to backend
-    orderIds.forEach((id) => {
-      wmsApi.markPicked(id).catch(() => {});
-    });
+    if (succeededIds.size > 0) {
+      const updated = previousOrders.map((o) =>
+        succeededIds.has(o.id) ? { ...o, stage: 'PICKED' as WmsStage, selected: true } : o,
+      );
+      saveOrders(updated);
+    }
+
+    if (failedCount === 0) {
+      playAudio('success');
+      showToast(`${succeededIds.size} orders batch-picked from bins!`);
+    } else {
+      playAudio(succeededIds.size > 0 ? 'success' : 'error');
+      showToast(
+        `Batch pick: ${succeededIds.size} succeeded, ${failedCount} failed to sync with server.`,
+      );
+    }
   };
 
-  // Step 2: Pack & Print Dynamic Memo (Optimistic local + Backend double-print lock)
-  const packAndPrintOrder = (orderId: string, packagingType = 'POLY_LARGE') => {
+  // Step 2: Pack & Print Dynamic Memo (Backend double-print lock verified)
+  const packAndPrintOrder = async (orderId: string, packagingType = 'POLY_LARGE') => {
     const targetOrder = orders.find((o) => o.id === orderId);
     if (!targetOrder) return;
+
+    const ok = await wmsApi.packAndPrint(orderId, packagingType).catch(() => false);
+    if (!ok) {
+      playAudio('error');
+      showToast(`Failed to pack & lock memo for order ${orderId}. Please check order status.`);
+      return;
+    }
 
     const timeString = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const updated = orders.map((o) =>
@@ -250,11 +274,6 @@ export function WmsProvider({ children }: { children: ReactNode }) {
       packedAt: timeString,
     });
     showToast(`Order ${orderId} packed into ${packagingType} & 4x6 Memo printed!`);
-
-    // Sync to backend batch-print-lock
-    wmsApi.packAndPrint(orderId, packagingType).catch((err) => {
-      console.warn('Backend packAndPrint sync notice', err);
-    });
   };
 
   // Step 3: Synchronous Courier API Booking (Strict Real Mode — no fake fallback on error)
@@ -340,10 +359,18 @@ export function WmsProvider({ children }: { children: ReactNode }) {
   };
 
   // Step 4: Courier Handover & Manifest Dispatch
-  const handoverToCourier = (courierName: string, riderName: string) => {
+  const handoverToCourier = async (courierName: string, riderName: string) => {
     const bookedForCourier = orders.filter((o) => o.stage === 'BOOKED' && o.courier === courierName);
     if (bookedForCourier.length === 0) {
       showToast(`No booked parcels waiting for ${courierName} driver handover!`);
+      return;
+    }
+
+    const ids = bookedForCourier.map((o) => o.id);
+    const ok = await wmsApi.handoverToCourier(ids).catch(() => false);
+    if (!ok) {
+      playAudio('error');
+      showToast(`Handover to ${courierName} failed to sync with server. Please retry.`);
       return;
     }
 
@@ -363,10 +390,6 @@ export function WmsProvider({ children }: { children: ReactNode }) {
     showToast(
       `Dispatched ${bookedForCourier.length} parcel(s) to ${courierName} rider (${riderName})! Manifest logged.`,
     );
-
-    // Call backend handover
-    const ids = bookedForCourier.map((o) => o.id);
-    wmsApi.handoverToCourier(ids).catch(() => {});
   };
 
   // Station and Operator Management
@@ -407,6 +430,9 @@ export function WmsProvider({ children }: { children: ReactNode }) {
         shift: extra?.shift || next.shift,
         assignedStation: extra?.assignedStation || next.stationName,
         assignedZone: extra?.assignedZone || next.zone,
+        assignedBins: Array.isArray(extra?.assignedBins)
+          ? extra.assignedBins
+          : activeWorker?.assignedBins || [],
         authenticatedAt: new Date().toISOString(),
       };
       setActiveWorker(nextWorker);

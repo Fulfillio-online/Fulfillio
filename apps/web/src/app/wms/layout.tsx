@@ -1,6 +1,7 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   WmsProvider,
   WmsHeader,
@@ -9,6 +10,7 @@ import {
   ThermalMemoModal,
   useWms,
 } from '@/features/wms';
+import { isAdminLoggedIn, isWorkerLoggedIn } from '@/lib/warehouseSync';
 import { CheckCircle2 } from 'lucide-react';
 
 function WmsLayoutInner({ children }: { children: React.ReactNode }) {
@@ -52,6 +54,27 @@ function WmsLayoutInner({ children }: { children: React.ReactNode }) {
 }
 
 export default function WmsRootLayout({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  const [authChecked, setAuthChecked] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!isWorkerLoggedIn() && !isAdminLoggedIn()) {
+      router.replace('/login');
+      return;
+    }
+    setAuthChecked(true);
+  }, [router]);
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-navy-950 flex flex-col items-center justify-center text-slate-500 dark:text-slate-400 gap-3">
+        <div className="h-6 w-6 border-2 border-orange-500 border-t-transparent rounded-full animate-spin" />
+        <span className="text-xs font-medium">Verifying warehouse staff session...</span>
+      </div>
+    );
+  }
+
   return (
     <WmsProvider>
       <WmsLayoutInner>{children}</WmsLayoutInner>

@@ -1,4 +1,4 @@
-import { Job } from 'bullmq';
+import { Job, UnrecoverableError } from 'bullmq';
 import * as crypto from 'crypto';
 import * as dns from 'dns/promises';
 import * as net from 'net';
@@ -15,6 +15,45 @@ const BLOCKED_WEBHOOK_HOSTS = new Set([
   'gateway.docker.internal',
 ]);
 
+function parseIpv6ToGroups(ip: string): number[] | null {
+  let clean = ip.toLowerCase();
+  const zoneIdx = clean.indexOf('%');
+  if (zoneIdx !== -1) clean = clean.slice(0, zoneIdx);
+
+  const lastColon = clean.lastIndexOf(':');
+  if (lastColon !== -1 && clean.slice(lastColon + 1).includes('.')) {
+    const v4Part = clean.slice(lastColon + 1);
+    if (net.isIP(v4Part) !== 4) return null;
+    const octets = v4Part.split('.').map(Number);
+    const hi = ((octets[0] << 8) | octets[1]).toString(16);
+    const lo = ((octets[2] << 8) | octets[3]).toString(16);
+    clean = `${clean.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+
+  const halves = clean.split('::');
+  if (halves.length > 2) return null;
+
+  const left = halves[0] ? halves[0].split(':').filter(Boolean) : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':').filter(Boolean) : [];
+  const missing = 8 - (left.length + right.length);
+  if (halves.length === 1 && missing !== 0) return null;
+  if (halves.length === 2 && missing < 0) return null;
+
+  const fullParts = [...left, ...Array(Math.max(0, missing)).fill('0'), ...right];
+  if (fullParts.length !== 8) return null;
+
+  const groups: number[] = [];
+  for (const part of fullParts) {
+    if (!/^[0-9a-f]{1,4}$/.test(part)) return null;
+    groups.push(parseInt(part, 16));
+  }
+  return groups;
+}
+
+function groupsToIpv4(hi: number, lo: number): string {
+  return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+}
+
 function isPrivateOrReservedIp(ip: string): boolean {
   const version = net.isIP(ip);
   if (version === 4) {
@@ -30,14 +69,25 @@ function isPrivateOrReservedIp(ip: string): boolean {
     return false;
   }
   if (version === 6) {
-    const low = ip.toLowerCase();
-    if (low === '::' || low === '::1' || low.startsWith('fc') || low.startsWith('fd') || low.startsWith('ff') || /^fe[89ab]/.test(low)) {
+    const groups = parseIpv6ToGroups(ip);
+    if (!groups) return true;
+    const [g0, g1, g2, g3, g4, g5, g6, g7] = groups;
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0 && g6 === 0 && (g7 === 0 || g7 === 1)) {
       return true;
     }
-    if (low.startsWith('::ffff:')) {
-      const v4 = low.slice(7);
-      if (net.isIP(v4) === 4) return isPrivateOrReservedIp(v4);
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && (g5 === 0xffff || g5 === 0)) {
+      return isPrivateOrReservedIp(groupsToIpv4(g6, g7));
     }
+    if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+      return isPrivateOrReservedIp(groupsToIpv4(g6, g7));
+    }
+    if (g0 === 0x2002) {
+      return isPrivateOrReservedIp(groupsToIpv4(g1, g2));
+    }
+    if ((g0 & 0xfe00) === 0xfc00) return true;
+    if ((g0 & 0xffc0) === 0xfe80 || (g0 & 0xffc0) === 0xfec0) return true;
+    if ((g0 & 0xff00) === 0xff00) return true;
+    if (g0 === 0x2001 && g1 === 0x0db8) return true;
     return false;
   }
   return true;
@@ -109,8 +159,30 @@ export async function processWebhookJob(job: Job<WebhookJobData>) {
     return { skipped: true, reason: 'Missing webhook signing secret' };
   }
 
-  // 2. Validate destination URL against SSRF / DNS rebinding before dispatching
-  const safeEndpointUrl = await assertSafeOutboundUrl(merchant.webhookUrl);
+  // 2. Validate destination URL against SSRF before dispatching (log and halt retries if blocked)
+  let safeEndpointUrl: string;
+  try {
+    safeEndpointUrl = await assertSafeOutboundUrl(merchant.webhookUrl);
+  } catch (urlErr: any) {
+    const reason = urlErr?.message || 'Blocked unsafe webhook URL';
+    await prisma.webhookDeliveryLog
+      .create({
+        data: {
+          merchantId,
+          event,
+          payload: payload as any,
+          endpointUrl: merchant.webhookUrl,
+          attempts: job.attemptsMade + 1,
+          statusCode: null,
+          responseBody: null,
+          isSuccess: false,
+          failedReason: reason,
+          nextRetryAt: null,
+        },
+      })
+      .catch(() => {});
+    throw new UnrecoverableError(reason);
+  }
 
   // 3. Prepare payload & HMAC signature
   const dispatchTimestamp = timestamp || Date.now();
@@ -175,8 +247,10 @@ export async function processWebhookJob(job: Job<WebhookJobData>) {
   } catch (err: any) {
     console.error(`[Worker - Webhook] Failed delivery to ${endpointUrl} on attempt ${job.attemptsMade + 1}: ${err.message}`);
 
+    const maxAttempts = job.opts.attempts || 5;
+    const hasMoreAttempts = job.attemptsMade + 1 < maxAttempts;
     const nextDelayMs = Math.pow(2, job.attemptsMade) * 3000;
-    const nextRetryAt = new Date(Date.now() + nextDelayMs);
+    const nextRetryAt = hasMoreAttempts ? new Date(Date.now() + nextDelayMs) : null;
 
     // Record failure attempt in Database
     try {
@@ -187,7 +261,7 @@ export async function processWebhookJob(job: Job<WebhookJobData>) {
           payload: payload as any,
           endpointUrl,
           attempts: job.attemptsMade + 1,
-          statusCode: statusCode || 500,
+          statusCode: statusCode || null,
           responseBody: responseText || null,
           isSuccess: false,
           failedReason: err.message,

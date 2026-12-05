@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InventoryRepository } from './inventory.repository';
 
 @Injectable()
@@ -31,11 +31,13 @@ export class InventoryService {
       }>;
     },
   ) {
-    let merchant = await this.inventoryRepo.findMerchantById(merchantId);
+    const cleanMerchantId = (merchantId || '').trim();
+    if (!cleanMerchantId) {
+      throw new ForbiddenException('Merchant identity is required.');
+    }
+    const merchant = await this.inventoryRepo.findMerchantById(cleanMerchantId);
     if (!merchant) {
-      // Auto-provision merchant in PostgreSQL if not present
-      const candidateCode = (payload.merchantCode || merchantId || 'MC-101').trim().toUpperCase();
-      merchant = await this.inventoryRepo.upsertMerchantStub(candidateCode);
+      throw new NotFoundException(`Merchant '${cleanMerchantId}' not found.`);
     }
 
     const cleanBaseSku = payload.baseSku.trim().toUpperCase().replace(/\s+/g, '-');
@@ -136,10 +138,13 @@ export class InventoryService {
       }>;
     },
   ) {
-    let merchant = await this.inventoryRepo.findMerchantById(merchantId);
+    const cleanMerchantId = (merchantId || '').trim();
+    if (!cleanMerchantId) {
+      throw new ForbiddenException('Merchant identity is required.');
+    }
+    const merchant = await this.inventoryRepo.findMerchantById(cleanMerchantId);
     if (!merchant) {
-      const candidateCode = (merchantId || 'MC-101').trim().toUpperCase();
-      merchant = await this.inventoryRepo.upsertMerchantStub(candidateCode);
+      throw new NotFoundException(`Merchant '${cleanMerchantId}' not found.`);
     }
 
     const defaultLocation = await this.inventoryRepo.upsertLocation({
@@ -186,6 +191,7 @@ export class InventoryService {
     );
 
     return this.inventoryRepo.updateProductWithVariants(productId, {
+      merchantId: merchant.id,
       title: payload.title,
       description: payload.description,
       baseSku: payload.baseSku ? cleanBaseSku : undefined,
@@ -389,13 +395,15 @@ export class InventoryService {
 
   /**
    * Atomically reserve stock for an order's line items and record audit trail.
+   * Accepts an optional Prisma transaction client so callers can combine reservation with order creation atomically.
    */
   async reserveStockForOrder(
     items: Array<{ variantId: string; quantity: number }>,
     merchantId?: string,
     orderReference?: string,
+    txClient?: any,
   ): Promise<boolean> {
-    return this.inventoryRepo.reserveStockAtomically(items, merchantId, orderReference);
+    return this.inventoryRepo.reserveStockAtomically(items, merchantId, orderReference, txClient);
   }
 
   /**
@@ -524,8 +532,8 @@ export class InventoryService {
     return this.inventoryRepo.listNotifications(role, merchantId, isRead);
   }
 
-  async markNotificationRead(id: string) {
-    return this.inventoryRepo.markNotificationRead(id);
+  async markNotificationRead(id: string, merchantId?: string) {
+    return this.inventoryRepo.markNotificationRead(id, merchantId);
   }
 
   async markAllNotificationsRead(role?: string, merchantId?: string) {

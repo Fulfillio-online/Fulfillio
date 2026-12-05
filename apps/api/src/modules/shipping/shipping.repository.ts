@@ -193,6 +193,16 @@ export class ShippingRepository {
       timestamp: new Date().toISOString(),
     });
 
+    let validStaffId: string | undefined = undefined;
+    if (actor?.staffId) {
+      const staffExists = await this.prisma.user
+        .findUnique({ where: { id: actor.staffId }, select: { id: true } })
+        .catch(() => null);
+      if (staffExists?.id) {
+        validStaffId = staffExists.id;
+      }
+    }
+
     const now = new Date();
     const updated = await this.prisma.order.update({
       where: { id: orderId },
@@ -206,9 +216,9 @@ export class ShippingRepository {
         timeline,
         ...(actor?.staffName
           ? {
-              lastHandledByStaffId: actor.staffId || undefined,
+              ...(validStaffId ? { lastHandledByStaffId: validStaffId } : {}),
               lastHandledAt: now,
-              dispatchedByStaffId: actor.staffId || undefined,
+              ...(validStaffId ? { dispatchedByStaffId: validStaffId } : {}),
               dispatchedByStaffName: actor.staffName,
               dispatchedAt: existing?.dispatchedAt ?? now,
             }
@@ -221,7 +231,7 @@ export class ShippingRepository {
         .create({
           data: {
             orderId,
-            staffId: actor.staffId || null,
+            staffId: validStaffId || null,
             staffCode: actor.staffCode || null,
             staffName: actor.staffName,
             action: 'COURIER_BOOKED',
@@ -270,6 +280,7 @@ export class ShippingRepository {
   }
 
   async findOrderByCourierRefs(refs: {
+    provider?: CourierProvider;
     trackingCode?: string | null;
     consignmentId?: string | null;
     invoice?: string | null;
@@ -284,7 +295,10 @@ export class ShippingRepository {
     if (orClauses.length === 0) return null;
 
     return this.prisma.order.findFirst({
-      where: { OR: orClauses },
+      where: {
+        ...(refs.provider ? { courierProvider: refs.provider as any } : {}),
+        OR: orClauses,
+      },
       include: { items: true },
     });
   }
@@ -376,6 +390,20 @@ export class ShippingRepository {
         errorMessage: data.errorMessage || null,
         payload: data.payload ?? {},
       },
+    });
+  }
+
+  async updateWebhookLog(
+    id: string,
+    data: {
+      orderId?: string | null;
+      processed?: boolean;
+      errorMessage?: string | null;
+    },
+  ) {
+    return this.prisma.courierWebhookLog.update({
+      where: { id },
+      data,
     });
   }
 

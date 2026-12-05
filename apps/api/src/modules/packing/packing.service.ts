@@ -2,7 +2,7 @@ import { Injectable, BadRequestException, NotFoundException } from '@nestjs/comm
 import { PrismaService } from '../../prisma/prisma.service';
 import { MemoEngineService } from '../memo-engine/memo-engine.service';
 import { QueueService } from '../queue/queue.service';
-import { OrderStatus } from '@fulfillio/contracts';
+import { OrderStatus, PACKAGING_COSTS, PackagingType } from '@fulfillio/contracts';
 
 @Injectable()
 export class PackingService {
@@ -65,10 +65,10 @@ export class PackingService {
         : undefined,
       pickedRack: o.items[0]?.variant?.defaultBinCode || 'Z1-R02-S1-B04',
       items: o.items.map((i) => ({
-        sku: i.variant.sku,
-        title: i.variant.product.title,
-        color: (i.variant.attributes as any)?.color || 'Standard',
-        size: (i.variant.attributes as any)?.size || 'STD',
+        sku: i.variant?.sku || i.sku || 'SKU-N/A',
+        title: i.variant?.product?.title || i.productTitle || 'Order Item',
+        color: (i.variant?.attributes as any)?.color || 'Standard',
+        size: (i.variant?.attributes as any)?.size || 'STD',
         qty: i.quantity,
         price: Number(i.unitPrice),
       })),
@@ -84,20 +84,40 @@ export class PackingService {
     actor?: { staffId?: string | null; staffCode?: string | null; staffName?: string | null },
   ) {
     const now = new Date();
+    const resolvedPackagingType =
+      packagingType && Object.values(PackagingType).includes(packagingType as PackagingType)
+        ? (packagingType as PackagingType)
+        : undefined;
+    const resolvedPackagingCost = resolvedPackagingType
+      ? PACKAGING_COSTS[resolvedPackagingType]
+      : undefined;
+
+    let validStaffId: string | null = null;
+    if (actor?.staffId) {
+      const staffRow = await this.prisma.user
+        .findUnique({ where: { id: actor.staffId }, select: { id: true } })
+        .catch(() => null);
+      validStaffId = staffRow?.id || null;
+    }
 
     const updateResult = await this.prisma.order.updateMany({
-      where: { id: { in: orderIds } },
+      where: {
+        id: { in: orderIds },
+        status: { in: [OrderStatus.ALLOCATED, OrderStatus.PICKING, OrderStatus.PACKED] },
+      },
       data: {
         status: OrderStatus.PACKED,
         isMemoPrinted: true,
         memoPrintedAt: now,
-        ...(packagingType ? { packagingType } : {}),
+        ...(resolvedPackagingType
+          ? { packagingType: resolvedPackagingType, packagingCost: resolvedPackagingCost }
+          : {}),
         ...(actor?.staffName
           ? {
-              packedByStaffId: actor.staffId || null,
+              packedByStaffId: validStaffId,
               packedByStaffName: actor.staffName,
               packedAt: now,
-              lastHandledByStaffId: actor.staffId || null,
+              ...(validStaffId ? { lastHandledByStaffId: validStaffId } : {}),
               lastHandledAt: now,
             }
           : {}),
@@ -170,10 +190,12 @@ export class PackingService {
       throw new BadRequestException(`Order '${orderId}' is not ready for packing (Current status: ${order.status}).`);
     }
 
-    // Find matching unverified item
+    // Find matching unverified item (null-safe on nullable OrderItem.variant)
     const matchingItem = order.items.find(
       (item) =>
-        (item.variant.barcode === scannedBarcode || item.variant.sku === scannedBarcode) &&
+        ((item.variant?.barcode && item.variant.barcode === scannedBarcode) ||
+          (item.variant?.sku && item.variant.sku === scannedBarcode) ||
+          (item.sku && item.sku === scannedBarcode)) &&
         !item.isVerifiedAtPacking,
     );
 
@@ -254,7 +276,7 @@ export class PackingService {
     return {
       orderId,
       verifiedItemId: matchingItem.id,
-      verifiedSku: matchingItem.variant.sku,
+      verifiedSku: matchingItem.variant?.sku || matchingItem.sku || 'SKU-N/A',
       remainingItemsCount: remainingUnverified,
       isPackingComplete,
       compiledInvoice,

@@ -39,6 +39,7 @@ export interface UnifiedThermalStickerProps {
   trackingCode?: string;
   packagingType?: string;
   items: ThermalStickerItem[];
+  orderNote?: string;
   footerTerms?: string;
 }
 
@@ -73,6 +74,7 @@ export function UnifiedThermalSticker({
   trackingCode = 'TRK-STE-202699',
   packagingType = 'POLY_SMALL',
   items,
+  orderNote,
   footerTerms = 'Please inspect parcel before accepting. 7-day exchange available with unboxing video.',
 }: UnifiedThermalStickerProps) {
   const safeItems = Array.isArray(items) ? items : [];
@@ -258,6 +260,14 @@ export function UnifiedThermalSticker({
           </span>
         </div>
       </div>
+
+      {/* ORDER / DELIVERY / GIFT NOTE */}
+      {orderNote && orderNote.trim() ? (
+        <div className="py-1.5 border-b border-dashed border-black text-[9px] text-black leading-snug bg-neutral-50 px-1.5 my-0.5 rounded">
+          <strong className="uppercase tracking-wide">Order Note:</strong>{' '}
+          <span className="whitespace-pre-line font-medium">{orderNote.trim()}</span>
+        </div>
+      ) : null}
 
       {/* RESELLER RETURN TERMS */}
       <div className="py-1.5 border-b-2 border-black text-[8.5px] font-medium text-neutral-800 leading-tight">

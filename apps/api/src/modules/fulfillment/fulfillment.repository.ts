@@ -5,16 +5,41 @@ import { PrismaService } from '../../prisma/prisma.service';
 export class FulfillmentRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findByOrderId(merchantId: string, orderId: string) {
+  async findOrderForFulfillment(orderId: string, merchantId?: string) {
+    return this.prisma.order.findFirst({
+      where: {
+        id: orderId,
+        ...(merchantId ? { merchantId } : {}),
+      },
+      select: { id: true, merchantId: true, status: true },
+    });
+  }
+
+  async findById(id: string, merchantId?: string) {
     return this.prisma.fulfillment.findFirst({
-      where: { merchantId, orderId },
+      where: {
+        id,
+        ...(merchantId ? { merchantId } : {}),
+      },
+    });
+  }
+
+  async findByOrderId(merchantId: string | undefined, orderId: string) {
+    return this.prisma.fulfillment.findFirst({
+      where: {
+        orderId,
+        ...(merchantId ? { merchantId } : {}),
+      },
       include: { order: true },
     });
   }
 
-  async findAll(merchantId: string, filters?: { status?: string }) {
+  async findAll(merchantId?: string, filters?: { status?: string }) {
     return this.prisma.fulfillment.findMany({
-      where: { merchantId, ...(filters?.status ? { status: filters.status as any } : {}) },
+      where: {
+        ...(merchantId ? { merchantId } : {}),
+        ...(filters?.status ? { status: filters.status as any } : {}),
+      },
       include: { order: true },
       orderBy: { createdAt: 'desc' },
     });

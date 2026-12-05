@@ -117,6 +117,14 @@ export function WarehouseReturnsManager({
                   })
                 : 'Recently',
               imageUrl: '',
+              items: Array.isArray(r.items)
+                ? r.items.map((it: any) => ({
+                    variantId: it.variantId || null,
+                    sku: it.sku || 'SKU-N/A',
+                    title: it.title || 'Returned Product',
+                    qty: Number(it.qty) || 1,
+                  }))
+                : [],
             };
           });
           setReturnsList(mappedReturns);
@@ -244,126 +252,87 @@ export function WarehouseReturnsManager({
     }
   };
 
-  const handleExecuteQcDecision = (
+  const handleExecuteQcDecision = async (
     mode: 'RESTOCK' | 'DAMAGED',
     selectedBin: string,
     note: string
   ) => {
     if (!qcModal) return;
     const { item } = qcModal;
-    const currentLiveStock = getLiveStockForSku(item.fullSku, item.currentStockSnapshot);
+    const cleanOrderId = (item.orderId || '').replace(/^#/, '').trim();
+    const decisions = (item.items || [])
+      .filter((it) => Boolean(it.variantId))
+      .map((it) => ({
+        variantId: String(it.variantId),
+        restockQty: mode === 'RESTOCK' ? it.qty : 0,
+        damagedQty: mode === 'DAMAGED' ? it.qty : 0,
+        notes: note.trim() || (mode === 'RESTOCK' ? `Restocked into Bin ${selectedBin}` : 'Transit damage quarantine'),
+      }));
 
-    if (mode === 'RESTOCK') {
-      const updatedStock = currentLiveStock + item.qty;
-
-      try {
-        const savedProds = localStorage.getItem('fulfillio_warehouse_products_v1');
-        if (savedProds) {
-          const parsedProds: WarehouseProductItem[] = JSON.parse(savedProds);
-          const nextProds = parsedProds.map((p) =>
-            p.fullSku === item.fullSku
-              ? { ...p, stock: p.stock + item.qty, binCode: selectedBin }
-              : p
-          );
-          localStorage.setItem('fulfillio_warehouse_products_v1', JSON.stringify(nextProds));
-          setLiveProducts(nextProds);
-        }
-      } catch {
-        // ignore
-      }
-
-      const nextReturns = returnsList.map((r) =>
-        r.id === item.id
-          ? {
-              ...r,
-              status: 'RESTOCKED' as ReturnStatus,
-              targetBin: selectedBin,
-              currentStockSnapshot: updatedStock,
-              processedAt: 'Just now',
-              inspectorNote:
-                note.trim() || `QC Passed. Added +${item.qty} units to Bin ${selectedBin} (New Stock: ${updatedStock}).`,
-            }
-          : r
-      );
-      persistReturns(nextReturns);
-
-      // Record in Stock Recovery Ledger
-      const now = new Date();
-      const timeStr = `${now.toLocaleDateString('en-CA')} ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-      const newProofId = `PRF-${now.getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-      const newLedgerItem: RecoveryLedgerEntry = {
-        id: newProofId,
-        timestamp: timeStr,
-        sourceType: 'COURIER_RETURN',
-        referenceId: item.trackingCode || item.orderId,
-        merchantCode: item.merchantCode,
-        merchantName: item.merchantName,
-        productTitle: item.productTitle,
-        sku: item.fullSku,
-        deltaQty: item.qty,
-        previousStock: currentLiveStock,
-        newStock: updatedStock,
-        binCode: selectedBin,
-        operator: 'Warehouse QC Station (Admin)',
-        digitalProofHash: `FL-SHA256-${item.id}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
-        notes: note.trim() || `QC Passed. Restocked +${item.qty} units into Bin ${selectedBin}.`,
-      };
-
-      setLedgerEntries((prev) => [newLedgerItem, ...prev]);
-
-      window.dispatchEvent(new Event('fulfillio-warehouse-sync'));
-
-      triggerToast(
-        `Restocked +${item.qty} pcs of ${item.fullSku} into Bin ${selectedBin}! Stock increased from ${currentLiveStock} → ${updatedStock} units.`
-      );
-    } else {
-      const nextReturns = returnsList.map((r) =>
-        r.id === item.id
-          ? {
-              ...r,
-              status: 'DAMAGED' as ReturnStatus,
-              processedAt: 'Just now',
-              inspectorNote:
-                note.trim() || 'Marked as Damaged during RTO inspection — quarantined for merchant/courier claim.',
-            }
-          : r
-      );
-      persistReturns(nextReturns);
-
-      const now = new Date();
-      const timeStr = `${now.toLocaleDateString('en-CA')} ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-      const newProofId = `PRF-${now.getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-      const newLedgerItem: RecoveryLedgerEntry = {
-        id: newProofId,
-        timestamp: timeStr,
-        sourceType: 'DAMAGED_QUARANTINE',
-        referenceId: item.trackingCode || item.orderId,
-        merchantCode: item.merchantCode,
-        merchantName: item.merchantName,
-        productTitle: item.productTitle,
-        sku: item.fullSku,
-        deltaQty: 0,
-        previousStock: currentLiveStock,
-        newStock: currentLiveStock,
-        binCode: 'QUARANTINE-01',
-        operator: 'Warehouse QC Inspector (Admin)',
-        digitalProofHash: `FL-SHA256-${item.id}-DMG-HOLD`,
-        notes: note.trim() || 'Transit damage verified — item held in quarantine for insurance claim.',
-      };
-
-      setLedgerEntries((prev) => [newLedgerItem, ...prev]);
-
-      triggerToast(
-        `Parcel ${item.id} (${item.orderId}) marked as DAMAGED / QUARANTINE. Sellable stock was NOT modified.`
-      );
+    if (!cleanOrderId || decisions.length === 0) {
+      triggerToast('Cannot submit QC decision: missing order/variant reference in database.');
+      return;
     }
 
-    setQcModal(null);
+    try {
+      const res = await fetch(`${API_BASE}/returns/qc-inspect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        body: JSON.stringify({
+          orderId: cleanOrderId,
+          decisions,
+        }),
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        triggerToast(errBody?.message || `Failed to save QC inspection for Order #${cleanOrderId}.`);
+        return;
+      }
+
+      await syncDataFromDatabase();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('fulfillio-warehouse-sync'));
+      }
+      triggerToast(
+        mode === 'RESTOCK'
+          ? `QC Passed & restocked +${item.qty} pcs of ${item.fullSku} (Order #${cleanOrderId}) into PostgreSQL!`
+          : `Order #${cleanOrderId} marked DAMAGED / QUARANTINE in PostgreSQL. Sellable stock was NOT modified.`
+      );
+      setQcModal(null);
+    } catch {
+      triggerToast(`Could not connect to API server to save QC inspection for Order #${cleanOrderId}.`);
+    }
   };
 
-  const handleLogNewReturn = (record: WarehouseReturnRecord) => {
-    persistReturns([record, ...returnsList]);
-    triggerToast(`Logged inbound return parcel ${record.id} for ${record.merchantName}!`);
+  const handleLogNewReturn = async (record: WarehouseReturnRecord) => {
+    const cleanOrderId = (record.orderId || '').replace(/^#/, '').trim();
+    if (!cleanOrderId) {
+      triggerToast('Order ID is required to log an inbound return.');
+      return;
+    }
+    try {
+      const res = await fetch(`${API_BASE}/returns/intake`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        body: JSON.stringify({
+          orderId: cleanOrderId,
+          isUndamaged: false,
+          reasonNotes: record.returnReason || 'Logged via Warehouse Returns Hub',
+        }),
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        triggerToast(errBody?.message || `Failed to log inbound return for Order #${cleanOrderId}.`);
+        return;
+      }
+      await syncDataFromDatabase();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('fulfillio-warehouse-sync'));
+      }
+      triggerToast(`Logged inbound return for Order #${cleanOrderId} in PostgreSQL!`);
+    } catch {
+      triggerToast(`Could not connect to API server to log return for Order #${cleanOrderId}.`);
+    }
   };
 
   // Filter returns

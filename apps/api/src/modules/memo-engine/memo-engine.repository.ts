@@ -55,6 +55,31 @@ export class MemoEngineRepository {
     });
   }
 
+  async findByIdForMerchant(merchantId: string, id: string) {
+    return this.prisma.memoTemplate.findFirst({
+      where: { id, merchantId },
+    });
+  }
+
+  async setDefaultById(merchantId: string, id: string) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.memoTemplate.updateMany({
+        where: { merchantId, isDefault: true },
+        data: { isDefault: false },
+      });
+      return tx.memoTemplate.update({
+        where: { id },
+        data: { isDefault: true },
+      });
+    });
+  }
+
+  async deleteById(id: string) {
+    return this.prisma.memoTemplate.delete({
+      where: { id },
+    });
+  }
+
   async findOrderWithItemsAndMerchant(orderId: string) {
     return this.prisma.order.findUnique({
       where: { id: orderId },

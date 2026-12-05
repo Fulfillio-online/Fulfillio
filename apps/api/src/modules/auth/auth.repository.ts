@@ -36,13 +36,13 @@ export class AuthRepository {
 
   async findOperatorByCodeOrEmail(operatorCode: string) {
     const clean = (operatorCode || '').trim();
+    if (!clean) return null;
     return this.prisma.user.findFirst({
       where: {
         role: { in: [UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT] },
         OR: [
           { staffCode: { equals: clean.toUpperCase(), mode: 'insensitive' } },
           { email: { equals: clean, mode: 'insensitive' } },
-          { name: { contains: clean, mode: 'insensitive' } },
         ],
       },
       include: { merchant: true },
@@ -71,13 +71,14 @@ export class AuthRepository {
       }, 105);
       const merchantCode = `MC-${maxNum + 1}`;
 
+      const normalizedEmail = data.email.trim().toLowerCase();
       const merchant = await tx.merchant.create({
         data: {
           merchantCode,
-          businessName: data.businessName,
-          ownerName: data.ownerName || data.businessName,
-          email: data.email,
-          phone: data.phone,
+          businessName: data.businessName.trim(),
+          ownerName: (data.ownerName || data.businessName).trim(),
+          email: normalizedEmail,
+          phone: data.phone?.trim(),
           status: 'PENDING',
         },
       });
@@ -85,8 +86,8 @@ export class AuthRepository {
       const user = await tx.user.create({
         data: {
           merchantId: merchant.id,
-          name: data.ownerName || data.businessName,
-          email: data.email,
+          name: (data.ownerName || data.businessName).trim(),
+          email: normalizedEmail,
           passwordHash: data.passwordHash,
           role: UserRole.MERCHANT,
         },

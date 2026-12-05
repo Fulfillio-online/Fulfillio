@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { round2 } from './billing-helpers';
 
 @Injectable()
 export class BillingRepository {
@@ -8,9 +9,7 @@ export class BillingRepository {
   async resolveMerchant(identifier?: string) {
     const clean = (identifier || '').trim();
     if (!clean) {
-      return this.prisma.merchant.findFirst({
-        orderBy: { createdAt: 'asc' },
-      });
+      return null;
     }
 
     const upper = clean.toUpperCase();
@@ -33,6 +32,18 @@ export class BillingRepository {
   async lockMerchantRow(tx: any, merchantId: string) {
     if (typeof tx.$queryRaw === 'function') {
       await tx.$queryRaw`SELECT "id" FROM "merchants" WHERE "id" = ${merchantId} FOR UPDATE`;
+    }
+  }
+
+  async lockPayoutRequestRow(tx: any, payoutRequestId: string) {
+    if (typeof tx.$queryRaw === 'function') {
+      await tx.$queryRaw`SELECT "id" FROM "payout_requests" WHERE "id" = ${payoutRequestId} FOR UPDATE`;
+    }
+  }
+
+  async lockOrderEarningRow(tx: any, earningId: string) {
+    if (typeof tx.$queryRaw === 'function') {
+      await tx.$queryRaw`SELECT "id" FROM "order_earnings" WHERE "id" = ${earningId} FOR UPDATE`;
     }
   }
 
@@ -511,48 +522,62 @@ export class BillingRepository {
     ]);
 
     const activeEarnings = earnings.filter((e) => e.status !== 'REFUNDED');
-    const totalGrossCollected = activeEarnings.reduce((sum, e) => sum + Number(e.grossAmount), 0);
-    const totalPackagingCost = activeEarnings.reduce((sum, e) => sum + Number(e.packagingFee), 0);
-    const totalDeliveryFees = activeEarnings.reduce((sum, e) => sum + Number(e.deliveryFee), 0);
-    const totalHandlingFees = activeEarnings.reduce((sum, e) => sum + Number(e.handlingFee), 0);
-    const totalNetEarned = activeEarnings.reduce((sum, e) => sum + Number(e.netAmount), 0);
-    const totalPendingHold = earnings
-      .filter((e) => e.status === 'PENDING')
-      .reduce((sum, e) => sum + Number(e.netAmount), 0);
-    const totalReadyToClaim = earnings
-      .filter((e) => e.status === 'READY_TO_CLAIM')
-      .reduce((sum, e) => sum + Number(e.netAmount), 0);
+    const totalGrossCollected = round2(activeEarnings.reduce((sum, e) => sum + Number(e.grossAmount), 0));
+    const totalPackagingCost = round2(activeEarnings.reduce((sum, e) => sum + Number(e.packagingFee), 0));
+    const totalDeliveryFees = round2(activeEarnings.reduce((sum, e) => sum + Number(e.deliveryFee), 0));
+    const totalHandlingFees = round2(activeEarnings.reduce((sum, e) => sum + Number(e.handlingFee), 0));
+    const totalNetEarned = round2(activeEarnings.reduce((sum, e) => sum + Number(e.netAmount), 0));
+    const totalPendingHold = round2(
+      earnings
+        .filter((e) => e.status === 'PENDING')
+        .reduce((sum, e) => sum + Number(e.netAmount), 0),
+    );
+    const totalReadyToClaim = round2(
+      earnings
+        .filter((e) => e.status === 'READY_TO_CLAIM')
+        .reduce((sum, e) => sum + Number(e.netAmount), 0),
+    );
 
     const paidRequests = payoutRequests.filter((r) => r.status === 'PAID');
     const pendingRequests = payoutRequests.filter(
       (r) => r.status === 'PENDING' || r.status === 'ACCEPTED',
     );
-    const totalPaidFromRequests = paidRequests.reduce((sum, r) => sum + Number(r.amount), 0);
-    const totalPaidFromLegacySettlements = settlements
-      .filter((s) => s.isPaid && !s.payoutRequestId)
-      .reduce((sum, s) => sum + Number(s.netPayout), 0);
-    const totalPaidPayouts = totalPaidFromRequests + totalPaidFromLegacySettlements;
-    const totalPendingPayouts = pendingRequests.reduce((sum, r) => sum + Number(r.amount), 0);
+    const totalPaidFromRequests = round2(paidRequests.reduce((sum, r) => sum + Number(r.amount), 0));
+    const totalPaidFromLegacySettlements = round2(
+      settlements
+        .filter((s) => s.isPaid && !s.payoutRequestId)
+        .reduce((sum, s) => sum + Number(s.netPayout), 0),
+    );
+    const totalPaidPayouts = round2(totalPaidFromRequests + totalPaidFromLegacySettlements);
+    const totalPendingPayouts = round2(pendingRequests.reduce((sum, r) => sum + Number(r.amount), 0));
 
     const merchantProfiles = merchants.map((m) => {
       const mEarnings = earnings.filter((e) => e.merchantId === m.id);
       const mActive = mEarnings.filter((e) => e.status !== 'REFUNDED');
       const mRequests = payoutRequests.filter((r) => r.merchantId === m.id);
       const mPaid = mRequests.filter((r) => r.status === 'PAID');
-      const mClaimed = mEarnings
-        .filter((e) => e.status === 'CLAIMED')
-        .reduce((sum, e) => sum + Number(e.netAmount), 0);
-      const mReady = mEarnings
-        .filter((e) => e.status === 'READY_TO_CLAIM')
-        .reduce((sum, e) => sum + Number(e.netAmount), 0);
-      const mPaidSum = mPaid.reduce((sum, r) => sum + Number(r.amount), 0);
-      const mLegacyPaidSum = settlements
-        .filter((s) => s.merchantId === m.id && s.isPaid && !s.payoutRequestId)
-        .reduce((sum, s) => sum + Number(s.netPayout), 0);
-      const mTotalPaid = mPaidSum + mLegacyPaidSum;
-      const mPendingReqSum = mRequests
-        .filter((r) => r.status === 'PENDING' || r.status === 'ACCEPTED')
-        .reduce((sum, r) => sum + Number(r.amount), 0);
+      const mClaimed = round2(
+        mEarnings
+          .filter((e) => e.status === 'CLAIMED')
+          .reduce((sum, e) => sum + Number(e.netAmount), 0),
+      );
+      const mReady = round2(
+        mEarnings
+          .filter((e) => e.status === 'READY_TO_CLAIM')
+          .reduce((sum, e) => sum + Number(e.netAmount), 0),
+      );
+      const mPaidSum = round2(mPaid.reduce((sum, r) => sum + Number(r.amount), 0));
+      const mLegacyPaidSum = round2(
+        settlements
+          .filter((s) => s.merchantId === m.id && s.isPaid && !s.payoutRequestId)
+          .reduce((sum, s) => sum + Number(s.netPayout), 0),
+      );
+      const mTotalPaid = round2(mPaidSum + mLegacyPaidSum);
+      const mPendingReqSum = round2(
+        mRequests
+          .filter((r) => r.status === 'PENDING' || r.status === 'ACCEPTED')
+          .reduce((sum, r) => sum + Number(r.amount), 0),
+      );
       const payoutAcc = (m.payoutAccount as Record<string, any>) || {};
 
       return {
@@ -561,10 +586,10 @@ export class BillingRepository {
         merchantName: m.businessName,
         ownerName: m.ownerName || 'Store Owner',
         phone: m.phone || '',
-        totalCodEarned: mActive.reduce((sum, e) => sum + Number(e.grossAmount), 0),
-        totalNetEarned: mActive.reduce((sum, e) => sum + Number(e.netAmount), 0),
+        totalCodEarned: round2(mActive.reduce((sum, e) => sum + Number(e.grossAmount), 0)),
+        totalNetEarned: round2(mActive.reduce((sum, e) => sum + Number(e.netAmount), 0)),
         totalPaid: mTotalPaid,
-        unpaidBalance: Math.max(0, mClaimed + mReady - mTotalPaid - mPendingReqSum),
+        unpaidBalance: round2(Math.max(0, mClaimed + mReady - mTotalPaid - mPendingReqSum)),
         withdrawalsCount: mPaid.length,
         returnWindowDays: m.returnWindowDays,
         minPayoutAmount: Number(m.minPayoutAmount),

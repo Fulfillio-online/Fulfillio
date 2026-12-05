@@ -95,12 +95,29 @@ export class AuthService {
    * Fast 4-digit PIN authentication for Warehouse Handheld Operators
    */
   async loginWithWorkerPin(operatorCode: string, pin: string) {
-    if (!pin || pin.length < 4) {
-      throw new UnauthorizedException('Invalid 4-digit worker PIN.');
+    const cleanCode = (operatorCode || '').trim();
+    const cleanPin = (pin || '').trim();
+    if (!cleanCode || !cleanPin || cleanPin.length < 4) {
+      throw new UnauthorizedException('Invalid operator code or PIN.');
     }
 
-    const user = await this.authRepo.findOperatorByCodeOrEmail(operatorCode);
-    if (!user || !user.workerPin || user.workerPin !== pin) {
+    const user = await this.authRepo.findOperatorByCodeOrEmail(cleanCode);
+    if (!user || !user.workerPin) {
+      throw new UnauthorizedException('Invalid operator code or PIN.');
+    }
+
+    let pinValid = false;
+    if (/^\$2[aby]\$/.test(user.workerPin)) {
+      pinValid = await bcrypt.compare(cleanPin, user.workerPin);
+    } else {
+      const providedBuf = Buffer.from(cleanPin, 'utf8');
+      const storedBuf = Buffer.from(user.workerPin, 'utf8');
+      pinValid =
+        providedBuf.length === storedBuf.length &&
+        crypto.timingSafeEqual(providedBuf, storedBuf);
+    }
+
+    if (!pinValid) {
       throw new UnauthorizedException('Invalid operator code or PIN.');
     }
     if (user.isActive === false) {

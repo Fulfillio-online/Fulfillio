@@ -46,6 +46,29 @@ export class MemoEngineService {
   }
 
   /**
+   * Set default template for merchant
+   */
+  async setDefaultTemplate(merchantId: string, id: string) {
+    const existing = await this.memoRepo.findByIdForMerchant(merchantId, id);
+    if (!existing) {
+      throw new NotFoundException(`Memo template '${id}' not found.`);
+    }
+    return this.memoRepo.setDefaultById(merchantId, id);
+  }
+
+  /**
+   * Delete a template owned by merchant
+   */
+  async deleteTemplate(merchantId: string, id: string) {
+    const existing = await this.memoRepo.findByIdForMerchant(merchantId, id);
+    if (!existing) {
+      throw new NotFoundException(`Memo template '${id}' not found.`);
+    }
+    await this.memoRepo.deleteById(id);
+    return { deleted: true, id };
+  }
+
+  /**
    * Get template by Memo Code, or fallback to default
    */
   async resolveTemplate(merchantId: string, memoCode?: string) {

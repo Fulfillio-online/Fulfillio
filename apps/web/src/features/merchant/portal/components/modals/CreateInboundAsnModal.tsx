@@ -8,7 +8,7 @@ interface CreateInboundAsnModalProps {
   isOpen: boolean;
   onClose: () => void;
   products: MerchantProductItem[];
-  onCreateAsn: (asn: MerchantAsnRecord) => void;
+  onCreateAsn: (asn: MerchantAsnRecord) => Promise<boolean | void> | void;
   onTriggerToast: (msg: string) => void;
 }
 
@@ -25,30 +25,43 @@ export function CreateInboundAsnModal({
     new Date(Date.now() + 86400000 * 2).toISOString().split('T')[0]
   );
   const [notes, setNotes] = useState('');
-  const [items, setItems] = useState<MerchantAsnItem[]>([
-    {
-      sku: products[0]?.sku || 'MC-101-HOODIE-BLK-XL',
-      title: products[0]?.title || 'Product SKU',
-      expectedQty: 50,
-      receivedGoodQty: 0,
-      receivedDamagedQty: 0,
-      binCode: products[0]?.bin || 'A-01-01',
-    },
-  ]);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [items, setItems] = useState<MerchantAsnItem[]>(() => {
+    const firstProd = products[0];
+    if (!firstProd) return [];
+    const firstVariant = firstProd.variantsList?.[0];
+    return [
+      {
+        variantId: firstVariant?.id,
+        sku: firstVariant?.variantSku || firstProd.sku || '',
+        title: firstProd.title || 'Product SKU',
+        expectedQty: 50,
+        receivedGoodQty: 0,
+        receivedDamagedQty: 0,
+        binCode: firstProd.bin || 'A-01-01',
+      },
+    ];
+  });
 
   if (!isOpen) return null;
 
   const handleAddItem = () => {
     const fallbackProd = products[0];
+    if (!fallbackProd) {
+      onTriggerToast('Add at least one product to your catalog before creating an inbound ASN.');
+      return;
+    }
+    const firstVariant = fallbackProd.variantsList?.[0];
     setItems((prev) => [
       ...prev,
       {
-        sku: fallbackProd?.sku || '',
-        title: fallbackProd?.title || 'Selected Product',
+        variantId: firstVariant?.id,
+        sku: firstVariant?.variantSku || fallbackProd.sku || '',
+        title: fallbackProd.title || 'Selected Product',
         expectedQty: 20,
         receivedGoodQty: 0,
         receivedDamagedQty: 0,
-        binCode: fallbackProd?.bin || 'A-01-01',
+        binCode: fallbackProd.bin || 'A-01-01',
       },
     ]);
   };
@@ -58,14 +71,22 @@ export function CreateInboundAsnModal({
   };
 
   const handleProductSelect = (index: number, selectedSku: string) => {
-    const prod = products.find((p) => p.sku === selectedSku);
+    const prod = products.find(
+      (p) =>
+        p.sku === selectedSku ||
+        p.variantsList?.some((v) => v.variantSku === selectedSku || v.id === selectedSku)
+    );
     if (!prod) return;
+    const matchedVariant =
+      prod.variantsList?.find((v) => v.variantSku === selectedSku || v.id === selectedSku) ||
+      prod.variantsList?.[0];
     setItems((prev) =>
       prev.map((it, i) =>
         i === index
           ? {
               ...it,
-              sku: prod.sku,
+              variantId: matchedVariant?.id,
+              sku: matchedVariant?.variantSku || prod.sku,
               title: `${prod.title} (${prod.variantLabel})`,
               binCode: prod.bin,
             }
@@ -80,10 +101,11 @@ export function CreateInboundAsnModal({
     );
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (items.length === 0) {
-      alert('Please add at least one SKU to the ASN shipment.');
+    const validItems = items.filter((it) => Boolean(it.variantId || it.sku));
+    if (validItems.length === 0) {
+      onTriggerToast('Please add at least one valid product SKU to the ASN shipment.');
       return;
     }
 
@@ -95,13 +117,18 @@ export function CreateInboundAsnModal({
       expectedArrivalDate: expectedDate,
       status: 'IN_TRANSIT',
       notes,
-      items,
+      items: validItems,
       createdAt: new Date().toISOString().split('T')[0],
     };
 
-    onCreateAsn(newAsn);
-    onTriggerToast(`Inbound shipment ${newAsn.asnCode} created and marked IN_TRANSIT.`);
-    onClose();
+    setIsSubmitting(true);
+    try {
+      const ok = await onCreateAsn(newAsn);
+      if (ok === false) return;
+      onClose();
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -272,10 +299,11 @@ export function CreateInboundAsnModal({
             </button>
             <button
               type="submit"
-              className="px-5 py-2 bg-orange-600 hover:bg-orange-500 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-colors"
+              disabled={isSubmitting || items.length === 0}
+              className="px-5 py-2 bg-orange-600 hover:bg-orange-500 disabled:opacity-50 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-colors"
             >
               <PackagePlus className="h-4 w-4" />
-              <span>Submit Inbound ASN</span>
+              <span>{isSubmitting ? 'Submitting...' : 'Submit Inbound ASN'}</span>
             </button>
           </div>
         </form>

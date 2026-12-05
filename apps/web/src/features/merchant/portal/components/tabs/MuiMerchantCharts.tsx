@@ -1,10 +1,20 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { ThemeProvider, createTheme } from '@mui/material/styles';
-import { LineChart } from '@mui/x-charts/LineChart';
-import { BarChart } from '@mui/x-charts/BarChart';
-import { PieChart } from '@mui/x-charts/PieChart';
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 
 function useIsDarkMode(): boolean {
   const [isDark, setIsDark] = useState(false);
@@ -21,31 +31,6 @@ function useIsDarkMode(): boolean {
   }, []);
 
   return isDark;
-}
-
-function useMerchantMuiTheme() {
-  const isDark = useIsDarkMode();
-  return useMemo(
-    () =>
-      createTheme({
-        palette: {
-          mode: isDark ? 'dark' : 'light',
-          primary: { main: '#f97316' },
-          background: {
-            paper: isDark ? '#0f1f3d' : '#ffffff',
-            default: isDark ? '#091428' : '#ffffff',
-          },
-          text: {
-            primary: isDark ? '#f8fafc' : '#0f172a',
-            secondary: isDark ? '#94a3b8' : '#64748b',
-          },
-        },
-        typography: {
-          fontFamily: 'inherit',
-        },
-      }),
-    [isDark],
-  );
 }
 
 function formatTaka(val: number | null | undefined): string {
@@ -78,9 +63,17 @@ export function MuiMerchantSalesChart({
   mode,
   hasSales,
 }: MuiMerchantSalesChartProps) {
-  const theme = useMerchantMuiTheme();
   const isDark = useIsDarkMode();
-  const labels = useMemo(() => data.map((d) => d.label), [data]);
+  const tickFill = isDark ? '#94a3b8' : '#64748b';
+  const gridStroke = isDark ? 'rgba(148, 163, 184, 0.16)' : 'rgba(148, 163, 184, 0.35)';
+  const tooltipStyle: React.CSSProperties = {
+    backgroundColor: isDark ? '#0f1f3d' : '#ffffff',
+    borderColor: isDark ? 'rgba(255,255,255,0.12)' : '#e2e8f0',
+    borderRadius: 12,
+    fontSize: 12,
+    color: isDark ? '#f8fafc' : '#0f172a',
+    boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.18)',
+  };
 
   if (!hasSales || data.length === 0) {
     return (
@@ -96,111 +89,102 @@ export function MuiMerchantSalesChart({
   }
 
   if (mode === 'revenue') {
-    const amounts = data.map((d) => d.amount);
-    const maxVal = Math.max(...amounts, 0);
+    const maxVal = Math.max(...data.map((d) => d.amount), 0);
 
     return (
-      <ThemeProvider theme={theme}>
-        <div className="w-full h-[250px]">
-          <LineChart
-            height={250}
-            grid={{ horizontal: true }}
-            xAxis={[
-              {
-                scaleType: 'point',
-                data: labels,
-                tickLabelStyle: { fontSize: 11, fontWeight: 500 },
-              },
-            ]}
-            yAxis={[
-              {
-                width: 54,
-                valueFormatter: (val: number) => formatAxisTick(val, true),
-                tickLabelStyle: { fontSize: 11 },
-              },
-            ]}
-            series={[
-              {
-                id: 'merchant-rev',
-                label: 'Gross Sales',
-                data: amounts,
-                color: '#f97316',
-                area: true,
-                curve: 'catmullRom',
-                showMark: ({ index }) =>
-                  index === amounts.length - 1 || (maxVal > 0 && amounts[index] === maxVal),
-                valueFormatter: (v: number | null) => formatTaka(v),
-              },
-            ]}
-            hideLegend
-            margin={{ top: 18, right: 18, bottom: 24, left: 4 }}
-            sx={{
-              '& .MuiAreaElement-series-merchant-rev': {
-                fill: 'url(#merchantSalesGrad)',
-              },
-              '& .MuiLineElement-series-merchant-rev': {
-                strokeWidth: 2.8,
-              },
-              '& .MuiChartsGrid-line': {
-                strokeDasharray: '4 4',
-                strokeOpacity: 0.45,
-              },
-            }}
-          >
+      <div className="w-full h-[250px]">
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={data} margin={{ top: 14, right: 18, bottom: 4, left: 0 }}>
             <defs>
               <linearGradient id="merchantSalesGrad" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#f97316" stopOpacity={isDark ? 0.34 : 0.26} />
                 <stop offset="100%" stopColor="#f97316" stopOpacity={0.01} />
               </linearGradient>
             </defs>
-          </LineChart>
-        </div>
-      </ThemeProvider>
+            <CartesianGrid vertical={false} strokeDasharray="4 4" stroke={gridStroke} />
+            <XAxis
+              dataKey="label"
+              tick={{ fontSize: 11, fontWeight: 500, fill: tickFill }}
+              axisLine={false}
+              tickLine={false}
+            />
+            <YAxis
+              width={54}
+              tickFormatter={(val: number) => formatAxisTick(val, true)}
+              tick={{ fontSize: 11, fill: tickFill }}
+              axisLine={false}
+              tickLine={false}
+            />
+            <Tooltip
+              contentStyle={tooltipStyle}
+              formatter={(value: unknown) => [formatTaka(Number(value ?? 0)), 'Gross Sales']}
+            />
+            <Area
+              type="monotone"
+              dataKey="amount"
+              name="Gross Sales"
+              stroke="#f97316"
+              strokeWidth={2.8}
+              fill="url(#merchantSalesGrad)"
+              dot={(props: any) => {
+                const isHighlight =
+                  props.index === data.length - 1 ||
+                  (maxVal > 0 && props.payload?.amount === maxVal);
+                if (!isHighlight) return <g key={`m-dot-${props.index}`} />;
+                return (
+                  <circle
+                    key={`m-dot-${props.index}`}
+                    cx={props.cx}
+                    cy={props.cy}
+                    r={4}
+                    fill="#f97316"
+                    stroke={isDark ? '#0f1f3d' : '#ffffff'}
+                    strokeWidth={2}
+                  />
+                );
+              }}
+              activeDot={{ r: 5, fill: '#f97316' }}
+            />
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
     );
   }
 
   return (
-    <ThemeProvider theme={theme}>
-      <div className="w-full h-[250px]">
-        <BarChart
-          height={250}
-          borderRadius={9}
-          grid={{ horizontal: true }}
-          xAxis={[
-            {
-              scaleType: 'band',
-              data: labels,
-              tickLabelStyle: { fontSize: 11, fontWeight: 500 },
-            },
-          ]}
-          yAxis={[
-            {
-              width: 42,
-              valueFormatter: (val: number) => formatAxisTick(val, false),
-              tickLabelStyle: { fontSize: 11 },
-            },
-          ]}
-          series={[
-            {
-              id: 'merchant-orders',
-              label: 'Orders',
-              data: data.map((d) => d.orderCount),
-              color: '#f97316',
-              valueFormatter: (v: number | null) => `${v ?? 0} orders`,
-              highlightScope: { highlight: 'item', fade: 'global' },
-            },
-          ]}
-          hideLegend
-          margin={{ top: 18, right: 16, bottom: 24, left: 4 }}
-          sx={{
-            '& .MuiChartsGrid-line': {
-              strokeDasharray: '4 4',
-              strokeOpacity: 0.45,
-            },
-          }}
-        />
-      </div>
-    </ThemeProvider>
+    <div className="w-full h-[250px]">
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={data} margin={{ top: 14, right: 16, bottom: 4, left: -12 }}>
+          <CartesianGrid vertical={false} strokeDasharray="4 4" stroke={gridStroke} />
+          <XAxis
+            dataKey="label"
+            tick={{ fontSize: 11, fontWeight: 500, fill: tickFill }}
+            axisLine={false}
+            tickLine={false}
+          />
+          <YAxis
+            width={42}
+            tickFormatter={(val: number) => formatAxisTick(val, false)}
+            tick={{ fontSize: 11, fill: tickFill }}
+            axisLine={false}
+            tickLine={false}
+            allowDecimals={false}
+          />
+          <Tooltip
+            cursor={{ fill: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(15,23,42,0.04)' }}
+            contentStyle={tooltipStyle}
+            formatter={(value: unknown) => [`${Number(value ?? 0)} orders`, 'Orders']}
+          />
+          <Bar
+            dataKey="orderCount"
+            name="Orders"
+            fill="#f97316"
+            radius={[8, 8, 0, 0]}
+            maxBarSize={36}
+          />
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
   );
 }
 
@@ -220,7 +204,7 @@ export function MuiMerchantCodPieChart({
   courierFees,
   fulfillmentFees,
 }: MuiMerchantCodPieChartProps) {
-  const theme = useMerchantMuiTheme();
+  const isDark = useIsDarkMode();
 
   const rawData = useMemo(
     () => [
@@ -246,36 +230,43 @@ export function MuiMerchantCodPieChart({
     : rawData.filter((d) => d.value > 0);
 
   return (
-    <ThemeProvider theme={theme}>
-      <div className="relative flex items-center justify-center w-[196px] h-[196px] mx-auto">
-        <div className={isEmpty ? 'opacity-25 pointer-events-none' : ''}>
-          <PieChart
-            width={196}
-            height={196}
-            series={[
-              {
-                data: chartData,
-                innerRadius: 0,
-                outerRadius: 88,
-                paddingAngle: 1.5,
-                cornerRadius: 4,
-                cx: 93,
-                cy: 93,
-                highlightScope: { fade: 'global', highlight: 'item' },
-                highlighted: { additionalRadius: 5 },
-                faded: { additionalRadius: -4, color: 'gray' },
-                valueFormatter: (item) => {
-                  if (isEmpty || total <= 0) return '৳0';
-                  const pct = ((item.value / total) * 100).toFixed(1);
-                  return `${formatTaka(item.value)} (${pct}%)`;
-                },
-              },
-            ]}
-            hideLegend
-            margin={{ top: 5, right: 5, bottom: 5, left: 5 }}
-          />
-        </div>
+    <div className="relative flex items-center justify-center w-[196px] h-[196px] mx-auto">
+      <div className={isEmpty ? 'opacity-25 pointer-events-none' : ''}>
+        <PieChart width={196} height={196}>
+          <Pie
+            data={chartData}
+            dataKey="value"
+            nameKey="label"
+            cx="50%"
+            cy="50%"
+            innerRadius={0}
+            outerRadius={88}
+            paddingAngle={1.5}
+            cornerRadius={4}
+            stroke="none"
+          >
+            {chartData.map((entry) => (
+              <Cell key={entry.id} fill={entry.color} />
+            ))}
+          </Pie>
+          {!isEmpty && (
+            <Tooltip
+              contentStyle={{
+                backgroundColor: isDark ? '#0f1f3d' : '#ffffff',
+                borderColor: isDark ? 'rgba(255,255,255,0.12)' : '#e2e8f0',
+                borderRadius: 12,
+                fontSize: 12,
+                color: isDark ? '#f8fafc' : '#0f172a',
+              }}
+              formatter={(value: unknown, name: unknown) => {
+                const num = Number(value ?? 0);
+                const pct = total > 0 ? ((num / total) * 100).toFixed(1) : '0.0';
+                return [`${formatTaka(num)} (${pct}%)`, String(name ?? '')];
+              }}
+            />
+          )}
+        </PieChart>
       </div>
-    </ThemeProvider>
+    </div>
   );
 }

@@ -22,8 +22,11 @@ out/
 
 # Environment variables
 .env
-.env*.local
+.env.*
 !.env.example
+apps/**/.env
+apps/**/.env.*
+!apps/**/.env.example
 
 # IDE & OS Metadata
 .vscode/*

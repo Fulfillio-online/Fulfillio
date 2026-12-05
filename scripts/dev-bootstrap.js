@@ -98,18 +98,33 @@ async function main() {
     console.warn('⚠️  prisma generate notice:', err.message);
   }
 
-  console.log('🔄 Synchronizing Prisma schema with Database (prisma db push)...');
-  try {
-    execSync('pnpm --filter=@fulfillio/api exec prisma db push --accept-data-loss', { stdio: 'inherit', cwd: rootDir });
-  } catch (err) {
-    console.warn('⚠️  prisma db push notice:', err.message);
-  }
+  const isRemoteDb = Boolean(activeDbUrl && !isLocalUrl(activeDbUrl));
+  const allowRemoteBootstrap = process.env.ALLOW_REMOTE_DEV_BOOTSTRAP === 'true';
 
-  console.log('🌱 Verifying core database records (Merchants MC-101..MC-106 & Super Admin)...');
-  try {
-    execSync('pnpm --filter=@fulfillio/api exec prisma db seed', { stdio: 'inherit', cwd: rootDir });
-  } catch (err) {
-    console.warn('⚠️  prisma db seed notice:', err.message);
+  if (isRemoteDb && !allowRemoteBootstrap) {
+    console.warn(
+      '🛡️  Skipping destructive prisma db push & demo seed because DATABASE_URL points to a remote host.'
+    );
+    console.warn(
+      '   Run "pnpm --filter=@fulfillio/api exec prisma migrate deploy" for safe remote migrations,'
+    );
+    console.warn(
+      '   or set ALLOW_REMOTE_DEV_BOOTSTRAP=true only for dedicated non-production staging databases.'
+    );
+  } else {
+    console.log('🔄 Synchronizing Prisma schema with local Database (prisma db push)...');
+    try {
+      execSync('pnpm --filter=@fulfillio/api exec prisma db push', { stdio: 'inherit', cwd: rootDir });
+    } catch (err) {
+      console.warn('⚠️  prisma db push notice:', err.message);
+    }
+
+    console.log('🌱 Verifying core database records (Demo Merchants & Super Admin)...');
+    try {
+      execSync('pnpm --filter=@fulfillio/api exec prisma db seed', { stdio: 'inherit', cwd: rootDir });
+    } catch (err) {
+      console.warn('⚠️  prisma db seed notice:', err.message);
+    }
   }
 
   console.log('======================================================');

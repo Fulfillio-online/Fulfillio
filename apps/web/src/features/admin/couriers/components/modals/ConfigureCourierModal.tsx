@@ -42,9 +42,11 @@ export function ConfigureCourierModal({
 
   const generateWebhookToken = () => {
     const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
     let token = 'flf_wh_';
-    for (let i = 0; i < 32; i++) {
-      token += chars.charAt(Math.floor(Math.random() * chars.length));
+    for (let i = 0; i < bytes.length; i++) {
+      token += chars.charAt(bytes[i] % chars.length);
     }
     setFormData({ ...formData, webhookSecret: token });
   };

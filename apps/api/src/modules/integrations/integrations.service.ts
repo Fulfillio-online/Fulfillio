@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotImplementedException } from '@nestjs/common';
 import { IntegrationsRepository } from './integrations.repository';
 
 @Injectable()
@@ -18,16 +18,9 @@ export class IntegrationsService {
     return this.integrationsRepo.upsertWooCommerceProduct(merchantId, payload);
   }
 
-  async processWooCommerceOrder(merchantId: string, payload: any) {
-    const orderNumber = payload.id || `WC-${Date.now()}`;
-    const memoCode = payload.memo_code || 'MEMO-DEFAULT';
-
-    return {
-      success: true,
-      orderNumber,
-      memoCode,
-      status: 'ALLOCATED',
-      message: `WooCommerce order ${orderNumber} attributed to memo ${memoCode} and queued for packing.`,
-    };
+  async processWooCommerceOrder(_merchantId: string, _payload: any) {
+    throw new NotImplementedException(
+      'Direct WooCommerce order webhook ingestion is not yet enabled. Submit orders via POST /api/orders with X-Fulfillio-Api-Key.',
+    );
   }
 }

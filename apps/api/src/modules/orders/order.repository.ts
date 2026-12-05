@@ -267,39 +267,44 @@ export class OrderRepository {
     });
   }
 
-  async createOrderWithItems(data: {
-    merchantId: string;
-    externalOrderId?: string;
-    customerName: string;
-    customerPhone: string;
-    customerAddress: string;
-    city?: string;
-    memoCode?: string;
-    courierProvider?: string;
-    status: OrderStatus;
-    customerRiskScore: number;
-    customerRiskLevel: string;
-    totalAmount: number;
-    codAmount: number;
-    subtotal?: number;
-    deliveryFee?: number;
-    discount?: number;
-    advancePayment?: number;
-    paymentMethod?: string;
-    paymentStatus?: string;
-    advancePaymentMethod?: string;
-    advanceTrxId?: string;
-    timeline?: any;
-    items: Array<{
-      variantId?: string | null;
-      sku?: string | null;
-      productTitle?: string | null;
-      variantLabel?: string | null;
-      quantity: number;
-      unitPrice: number;
-      isVerifiedAtPacking?: boolean;
-    }>;
-  }) {
+  async createOrderWithItems(
+    data: {
+      merchantId: string;
+      externalOrderId?: string;
+      customerName: string;
+      customerPhone: string;
+      customerAddress: string;
+      city?: string;
+      notes?: string;
+      memoCode?: string;
+      courierProvider?: string;
+      status: OrderStatus;
+      customerRiskScore: number;
+      customerRiskLevel: string;
+      totalAmount: number;
+      codAmount: number;
+      subtotal?: number;
+      deliveryFee?: number;
+      discount?: number;
+      advancePayment?: number;
+      paymentMethod?: string;
+      paymentStatus?: string;
+      advancePaymentMethod?: string;
+      advanceTrxId?: string;
+      timeline?: any;
+      items: Array<{
+        variantId?: string | null;
+        sku?: string | null;
+        productTitle?: string | null;
+        variantLabel?: string | null;
+        quantity: number;
+        unitPrice: number;
+        isVerifiedAtPacking?: boolean;
+      }>;
+    },
+    txClient?: any,
+  ) {
+    const db = txClient ?? this.prisma;
     const totalAmount = isNaN(Number(data.totalAmount)) ? 0 : Number(data.totalAmount);
     const codAmount = isNaN(Number(data.codAmount)) ? totalAmount : Number(data.codAmount);
     const subtotal = isNaN(Number(data.subtotal)) ? totalAmount : Number(data.subtotal);
@@ -308,7 +313,7 @@ export class OrderRepository {
     const advancePayment = isNaN(Number(data.advancePayment)) ? 0 : Number(data.advancePayment);
 
     try {
-      return await this.prisma.order.create({
+      return await db.order.create({
         data: {
           merchant: { connect: { id: data.merchantId } },
           externalOrderId: data.externalOrderId,
@@ -316,6 +321,7 @@ export class OrderRepository {
           customerPhone: data.customerPhone,
           customerAddress: data.customerAddress,
           city: data.city || 'Dhaka',
+          notes: data.notes?.trim() || null,
           memoCode: data.memoCode ? data.memoCode.trim().toUpperCase() : null,
           courierProvider: normalizeCourierProvider(data.courierProvider),
           status: data.status,
@@ -357,9 +363,14 @@ export class OrderRepository {
         },
       });
     } catch (createErr: any) {
+      if (txClient) {
+        // Inside an interactive PostgreSQL transaction, any failed statement aborts the transaction;
+        // rethrow immediately so the entire transaction (including stock reservation) rolls back cleanly.
+        throw createErr;
+      }
       console.warn('[OrderRepository] Full order insert failed, attempting safe fallback:', createErr.message);
       // Fallback: insert using minimal fields with connected merchant
-      return await this.prisma.order.create({
+      return await db.order.create({
         data: {
           merchant: { connect: { id: data.merchantId } },
           externalOrderId: data.externalOrderId,
@@ -367,6 +378,7 @@ export class OrderRepository {
           customerPhone: data.customerPhone,
           customerAddress: data.customerAddress,
           city: data.city || 'Dhaka',
+          notes: data.notes?.trim() || null,
           memoCode: data.memoCode ? data.memoCode.trim().toUpperCase() : null,
           courierProvider: normalizeCourierProvider(data.courierProvider),
           status: data.status,
@@ -452,7 +464,10 @@ export class OrderRepository {
     extraData?: Record<string, any>,
   ) {
     return this.prisma.order.updateMany({
-      where: { id: { in: orderIds } },
+      where: {
+        id: { in: orderIds },
+        status: { in: [OrderStatus.ALLOCATED, OrderStatus.PICKING, OrderStatus.PACKED] },
+      },
       data: {
         status: OrderStatus.PACKED,
         isMemoPrinted: true,

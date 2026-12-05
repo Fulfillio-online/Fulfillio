@@ -10,6 +10,7 @@ import {
   Request,
   BadRequestException,
   ForbiddenException,
+  HttpException,
 } from '@nestjs/common';
 import { OrderService } from './order.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -21,7 +22,19 @@ import {
   requireScopedMerchant,
   resolveOptionalScopedMerchant,
 } from '../../common/utils/tenant-scope.util';
-import { PackagingType, OrderStatus, UserRole } from '@fulfillio/contracts';
+import { OrderStatus, PackagingType, UserRole } from '@fulfillio/contracts';
+import {
+  AssignStaffDto,
+  BatchPrintLockDto,
+  BulkAssignStaffDto,
+  BulkCreateOrdersDto,
+  CancelOrderDto,
+  CreateOrderDto,
+  UpdateOrderCourierDto,
+  UpdateOrderStatusDto,
+  VerifyOrderItemDto,
+  WavePickDto,
+} from './dto/order.dto';
 
 @Controller('orders')
 @UseGuards(JwtOrApiKeyGuard, RolesGuard)
@@ -129,7 +142,7 @@ export class OrderController {
   @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
   async bulkAssignStaff(
     @Request() req: any,
-    @Body() body: { orderIds: string[]; staffId: string | null; notes?: string },
+    @Body() body: BulkAssignStaffDto,
   ) {
     return this.orderService.bulkAssignOrderStaff(body.orderIds || [], body.staffId ?? null, {
       notes: body.notes,
@@ -160,7 +173,7 @@ export class OrderController {
   async assignStaff(
     @Request() req: any,
     @Param('id') id: string,
-    @Body() body: { staffId: string | null; notes?: string },
+    @Body() body: AssignStaffDto,
   ) {
     return this.orderService.assignOrderStaff(id, body.staffId ?? null, {
       notes: body.notes,
@@ -188,7 +201,7 @@ export class OrderController {
     @Body('status') status: OrderStatus,
     @Body('isMemoPrinted') isMemoPrinted?: boolean,
     @Body('notes') notes?: string,
-    @Body() body?: any,
+    @Body() body?: UpdateOrderStatusDto,
   ) {
     const isStaff = isStaffRole(req.user?.role);
 
@@ -224,12 +237,11 @@ export class OrderController {
   async updateCourier(
     @Request() req: any,
     @Param('id') id: string,
-    @Body('courierProvider') courierProvider?: string | null,
-    @Body() body?: any,
+    @Body() body: UpdateOrderCourierDto,
   ) {
     return this.orderService.updateOrderCourier(
       id,
-      courierProvider,
+      body?.courierProvider,
       this.extractActorFromRequest(req, body),
     );
   }
@@ -243,16 +255,16 @@ export class OrderController {
   async verifyItem(
     @Param('id') orderId: string,
     @Param('itemId') itemId: string,
-    @Body('isVerified') isVerified?: boolean,
+    @Body() body: VerifyOrderItemDto,
   ) {
-    return this.orderService.verifyOrderItem(orderId, itemId, isVerified ?? true);
+    return this.orderService.verifyOrderItem(orderId, itemId, body?.isVerified ?? true);
   }
 
   /**
    * External store ingestion endpoint (WooCommerce / Shopify / Custom REST API / Merchant Portal)
    */
   @Post()
-  async ingestOrder(@Request() req: any, @Body() body: any) {
+  async ingestOrder(@Request() req: any, @Body() body: CreateOrderDto) {
     try {
       const effectiveMerchant = requireScopedMerchant(
         req,
@@ -262,15 +274,16 @@ export class OrderController {
       const headerIdempotencyKey = Array.isArray(rawIdemHeader)
         ? rawIdemHeader[0]
         : rawIdemHeader;
-      const enrichedBody =
+      const enrichedBody: CreateOrderDto =
         headerIdempotencyKey && !body?.idempotencyKey
           ? { ...body, idempotencyKey: String(headerIdempotencyKey) }
           : body;
       return await this.orderService.createOrder(effectiveMerchant, enrichedBody);
     } catch (err: any) {
-      if (err instanceof ForbiddenException) throw err;
-      console.error('[OrderController] Failed to ingest order:', err);
-      throw new BadRequestException(err?.message || 'Database error occurred while saving order');
+      if (err instanceof HttpException) {
+        throw err;
+      }
+      throw err;
     }
   }
 
@@ -278,19 +291,19 @@ export class OrderController {
    * Bulk CSV / Excel Order Import endpoint (max 500 orders per request)
    */
   @Post('bulk')
-  async bulkCreateOrders(@Request() req: any, @Body() body: any) {
+  async bulkCreateOrders(@Request() req: any, @Body() body: BulkCreateOrdersDto) {
     const effectiveMerchant = requireScopedMerchant(
       req,
       body?.merchantId || body?.merchantCode,
     );
-    const ordersList = Array.isArray(body) ? body : body?.orders || [];
+    const ordersList = body?.orders || [];
     if (!Array.isArray(ordersList) || ordersList.length === 0) {
       throw new BadRequestException('Provide a non-empty orders array.');
     }
     if (ordersList.length > 500) {
       throw new BadRequestException('Bulk order import is limited to a maximum of 500 orders per request.');
     }
-    return this.orderService.bulkCreateOrders(effectiveMerchant, ordersList);
+    return this.orderService.bulkCreateOrders(effectiveMerchant, ordersList as any);
   }
 
   /**
@@ -301,7 +314,7 @@ export class OrderController {
   @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
   async batchPrintLock(
     @Request() req: any,
-    @Body() body: { orderIds: string[]; packagingType?: PackagingType },
+    @Body() body: BatchPrintLockDto,
   ) {
     return this.orderService.lockBatchMemoPrintAndPack(
       body.orderIds,
@@ -317,8 +330,7 @@ export class OrderController {
   async cancelOrder(
     @Request() req: any,
     @Param('id') id: string,
-    @Body('reason') reason?: string,
-    @Body() body?: any,
+    @Body() body?: CancelOrderDto,
   ) {
     const rawMerchant = resolveOptionalScopedMerchant(req);
     let effectiveMerchantId: string | undefined = undefined;
@@ -328,7 +340,7 @@ export class OrderController {
     }
     return this.orderService.cancelOrder(
       id,
-      reason,
+      body?.reason,
       effectiveMerchantId,
       this.extractActorFromRequest(req, body),
     );
@@ -340,7 +352,7 @@ export class OrderController {
   @Post('wave-pick')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
-  async generateWavePick(@Body('orderIds') orderIds?: string[]) {
-    return this.orderService.generateWavePickList(orderIds);
+  async generateWavePick(@Body() body?: WavePickDto) {
+    return this.orderService.generateWavePickList(body?.orderIds);
   }
 }
