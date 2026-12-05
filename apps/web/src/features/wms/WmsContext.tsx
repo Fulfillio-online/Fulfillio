@@ -131,8 +131,27 @@ export function WmsProvider({ children }: { children: ReactNode }) {
       refreshOrders();
     };
 
+    const handleFocusOrVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      refreshOrders();
+    };
+
+    const pollInterval = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      refreshOrders();
+    }, 15_000);
+
     window.addEventListener('fulfillio-warehouse-sync', handleWarehouseSync);
-    return () => window.removeEventListener('fulfillio-warehouse-sync', handleWarehouseSync);
+    window.addEventListener('storage', handleWarehouseSync);
+    window.addEventListener('focus', handleFocusOrVisible);
+    document.addEventListener('visibilitychange', handleFocusOrVisible);
+    return () => {
+      window.clearInterval(pollInterval);
+      window.removeEventListener('fulfillio-warehouse-sync', handleWarehouseSync);
+      window.removeEventListener('storage', handleWarehouseSync);
+      window.removeEventListener('focus', handleFocusOrVisible);
+      document.removeEventListener('visibilitychange', handleFocusOrVisible);
+    };
   }, [refreshOrders]);
 
   // Web Audio API tone generator (zero latency, no audio file dependencies)

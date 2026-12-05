@@ -13,6 +13,7 @@ function getAuthHeader(): Record<string, string> {
 async function safeFetch<T>(endpoint: string, options: RequestInit = {}): Promise<T | null> {
   try {
     const res = await fetch(`${API_BASE}${endpoint}`, {
+      cache: 'no-store',
       ...options,
       headers: {
         'Content-Type': 'application/json',
@@ -156,7 +157,7 @@ export const wmsApi = {
    * Fetch all active orders from backend with graceful fallback to local cache
    */
   async getOrders(): Promise<WmsOrder[]> {
-    const res = await safeFetch<BackendOrderListResponse>('/orders?limit=100');
+    const res = await safeFetch<BackendOrderListResponse>('/orders?limit=500');
     if (res && res.items && res.items.length > 0) {
       return res.items.map(mapBackendOrderToWms);
     }

@@ -34,6 +34,7 @@ import {
   getStoredMerchantCategoriesForCode,
   saveMerchantCategoriesForCode,
   getAuthHeaders,
+  notifyOrdersCrossTabSync,
 } from '@/lib/warehouseSync';
 import { clearMerchantQueryCache, merchantQueryKeys } from '@/lib/query-client';
 
@@ -1129,7 +1130,21 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
       queryClient.invalidateQueries({ queryKey: merchantQueryKeys.products(merchantCode) }),
     ]);
 
-    showToast(`অর্ডার ${order.orderNumber || order.id} সফলভাবে PostgreSQL ডাটাবেজে সেভ হয়েছে!`);
+    // Notify any open Admin / Staff portal tabs immediately so they refetch from PostgreSQL
+    notifyOrdersCrossTabSync('MerchantOrderCreated');
+
+    const createdStatus = String(res.data?.status || '').toUpperCase();
+    if (createdStatus === 'ON_HOLD_FRAUD') {
+      showToast(
+        `অর্ডার ${order.orderNumber || order.id} সেভ হয়েছে (Fraud Hold / Waiting স্টেজে — Admin/Staff Waiting ট্যাবে দেখা যাবে)।`
+      );
+    } else if (createdStatus === 'ON_HOLD_STOCK') {
+      showToast(
+        `অর্ডার ${order.orderNumber || order.id} সেভ হয়েছে (Stock Hold / Waiting স্টেজে — Admin/Staff Waiting ট্যাবে দেখা যাবে)।`
+      );
+    } else {
+      showToast(`অর্ডার ${order.orderNumber || order.id} সফলভাবে PostgreSQL ডাটাবেজে সেভ হয়েছে!`);
+    }
     return { ok: true };
   };
 
@@ -1185,6 +1200,8 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
       queryClient.invalidateQueries({ queryKey: merchantQueryKeys.products(merchantCode) }),
     ]);
 
+    notifyOrdersCrossTabSync('MerchantOrderCancelled');
+
     showToast(
       `Order ${displayOrderNum} cancelled successfully & stock restored in PostgreSQL database.`
     );
@@ -1200,6 +1217,7 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
     await queryClient.invalidateQueries({
       queryKey: merchantQueryKeys.orders(merchantCode),
     });
+    notifyOrdersCrossTabSync('MerchantOrderUpdated');
     showToast(`Order ${orderId} status updated to ${status}.`);
   };
 

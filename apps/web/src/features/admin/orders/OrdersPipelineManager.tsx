@@ -190,23 +190,33 @@ export function OrdersPipelineManager({
     };
   }, []);
 
-  // Hydrate orders from localStorage on mount & reconcile with Merchant orders + DB
+  // Hydrate orders from localStorage on mount & keep synced with PostgreSQL DB
   useEffect(() => {
-    const loadOrders = async () => {
+    let isCancelled = false;
+    let isFetching = false;
+
+    const loadOrders = async (isBackgroundRefresh = false) => {
+      if (isFetching) return;
+      isFetching = true;
       try {
-        const stored = localStorage.getItem(STORAGE_KEY_ORDERS);
         let baseOrders = INITIAL_PIPELINE_ORDERS;
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            baseOrders = parsed;
+        try {
+          const stored = localStorage.getItem(STORAGE_KEY_ORDERS);
+          if (stored) {
+            const parsed = JSON.parse(stored);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              baseOrders = parsed;
+            }
           }
+        } catch {
+          // ignore localStorage read errors
         }
         let reconciled = reconcileAdminOrdersWithMerchant(baseOrders);
 
         // Fetch latest orders from PostgreSQL database
         try {
-          const dbOrders = await fetchOrdersFromDatabase();
+          const dbOrders = await fetchOrdersFromDatabase({ limit: 500 });
+          if (isCancelled) return;
           if (dbOrders && dbOrders.length > 0) {
             const merged = [...dbOrders];
             for (const r of reconciled) {
@@ -217,18 +227,25 @@ export function OrdersPipelineManager({
             }
             reconciled = merged;
             localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(reconciled));
+          } else if (isBackgroundRefresh) {
+            return;
           }
         } catch (dbErr) {
           console.warn('[OrdersPipelineManager] DB fetch fallback:', dbErr);
+          if (isBackgroundRefresh) return;
         }
 
-        setOrders(reconciled);
+        if (!isCancelled) {
+          setOrders(reconciled);
+        }
       } catch (e) {
         console.error('Failed to load orders from localStorage:', e);
+      } finally {
+        isFetching = false;
       }
     };
 
-    loadOrders();
+    loadOrders(false);
     loadWarehouseBins();
 
     const handleSync = (e: Event) => {
@@ -237,15 +254,31 @@ export function OrdersPipelineManager({
       if (portalMode === 'worker') {
         setActiveWorker(getActiveWorkerSession());
       }
-      loadOrders();
+      void loadOrders(true);
       loadWarehouseBins();
     };
 
+    const handleFocusOrVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void loadOrders(true);
+    };
+
+    const pollInterval = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void loadOrders(true);
+    }, 15_000);
+
     window.addEventListener('fulfillio-warehouse-sync', handleSync);
     window.addEventListener('storage', handleSync);
+    window.addEventListener('focus', handleFocusOrVisible);
+    document.addEventListener('visibilitychange', handleFocusOrVisible);
     return () => {
+      isCancelled = true;
+      window.clearInterval(pollInterval);
       window.removeEventListener('fulfillio-warehouse-sync', handleSync);
       window.removeEventListener('storage', handleSync);
+      window.removeEventListener('focus', handleFocusOrVisible);
+      document.removeEventListener('visibilitychange', handleFocusOrVisible);
     };
   }, [portalMode, loadWarehouseBins]);
 

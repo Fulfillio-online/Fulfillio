@@ -178,6 +178,25 @@ export function OrdersPickTab({
         </div>
       )}
 
+      {pickSubFilter === 'READY' && counts.pickWaiting > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-4 py-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+            <span>
+              <strong>{counts.pickWaiting}</strong> order{counts.pickWaiting > 1 ? 's are' : ' is'} currently in{' '}
+              <strong>On Hold / Waiting</strong> (Fraud Shield or Stock Hold) and hidden from Ready to Pick.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onPickSubFilterChange('WAITING')}
+            className="shrink-0 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition-colors cursor-pointer"
+          >
+            View On Hold ({counts.pickWaiting})
+          </button>
+        </div>
+      )}
+
       {/* Orders Table Card with Integrated Header & Footer */}
       <OrdersTableCard
         portalMode={portalMode}

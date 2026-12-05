@@ -171,7 +171,7 @@ export function AllOrdersManager({
     setTimeout(() => setToast(null), 3400);
   };
 
-  // Subscribe to cross-tab / cross-module order sync events
+  // Subscribe to cross-tab / cross-module order sync events, focus, and live polling
   useEffect(() => {
     const handleSync = (e: Event) => {
       const customEvent = e as CustomEvent<{ source?: string }>;
@@ -179,11 +179,26 @@ export function AllOrdersManager({
       setSyncTick((t) => t + 1);
     };
 
+    const handleFocusOrVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      setSyncTick((t) => t + 1);
+    };
+
+    const pollInterval = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      setSyncTick((t) => t + 1);
+    }, 15_000);
+
     window.addEventListener('fulfillio-warehouse-sync', handleSync);
     window.addEventListener('storage', handleSync);
+    window.addEventListener('focus', handleFocusOrVisible);
+    document.addEventListener('visibilitychange', handleFocusOrVisible);
     return () => {
+      window.clearInterval(pollInterval);
       window.removeEventListener('fulfillio-warehouse-sync', handleSync);
       window.removeEventListener('storage', handleSync);
+      window.removeEventListener('focus', handleFocusOrVisible);
+      document.removeEventListener('visibilitychange', handleFocusOrVisible);
     };
   }, []);
 

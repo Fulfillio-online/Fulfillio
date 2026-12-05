@@ -473,10 +473,13 @@ export function setActiveWorkerSession(session: ActiveWorkerSession): void {
 export function clearActiveWorkerSession(): void {
   if (typeof window === 'undefined') return;
   try {
+    const workerToken = localStorage.getItem('fulfillio_worker_token');
     localStorage.removeItem(STORAGE_KEY_ACTIVE_WORKER_SESSION);
     localStorage.removeItem('fulfillio_worker_token');
-    localStorage.removeItem('fulfillio_token');
-    localStorage.removeItem('token');
+    if (!workerToken || localStorage.getItem('fulfillio_token') === workerToken) {
+      localStorage.removeItem('fulfillio_token');
+      localStorage.removeItem('token');
+    }
     clearAllPortalQueryCaches();
     window.dispatchEvent(
       new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'WorkerSession' } })
@@ -624,33 +627,87 @@ export async function authenticateStaffLogin(
   }
 }
 
+const STAFF_PORTAL_ROLES = new Set(['SUPER_ADMIN', 'WAREHOUSE_OPERATOR', 'COURIER_AGENT']);
+const ORDERS_SYNC_TS_KEY = 'fulfillio_orders_sync_ts_v1';
+
+function readJwtRole(token: string): string | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length < 2) return null;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const decoded = JSON.parse(atob(padded));
+    return typeof decoded?.role === 'string' ? decoded.role.toUpperCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+function pickFirstTokenMatchingRoles(
+  candidates: Array<string | null>,
+  allowedRoles: Set<string> | null
+): string {
+  for (const raw of candidates) {
+    const token = (raw || '').trim();
+    if (!token) continue;
+    if (!allowedRoles) return token;
+    const role = readJwtRole(token);
+    if (!role || allowedRoles.has(role)) {
+      return token;
+    }
+  }
+  return '';
+}
+
+export function notifyOrdersCrossTabSync(source = 'OrdersSync'): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(ORDERS_SYNC_TS_KEY, `${Date.now()}:${source}`);
+  } catch {
+    // ignore storage quota errors
+  }
+  try {
+    window.dispatchEvent(
+      new CustomEvent('fulfillio-warehouse-sync', { detail: { source } })
+    );
+  } catch {
+    // ignore
+  }
+}
+
 export function getPortalAuthToken(): string {
   if (typeof window === 'undefined') return '';
   try {
     const pathname = window.location?.pathname || '';
     if (pathname.startsWith('/wms')) {
-      return (
-        localStorage.getItem('fulfillio_worker_token') ||
-        localStorage.getItem('fulfillio_admin_token') ||
-        localStorage.getItem('fulfillio_token') ||
-        localStorage.getItem('token') ||
-        ''
+      return pickFirstTokenMatchingRoles(
+        [
+          localStorage.getItem('fulfillio_worker_token'),
+          localStorage.getItem('fulfillio_admin_token'),
+          localStorage.getItem('fulfillio_token'),
+          localStorage.getItem('token'),
+        ],
+        STAFF_PORTAL_ROLES
       );
     }
     if (pathname.startsWith('/admin')) {
-      return (
-        localStorage.getItem('fulfillio_admin_token') ||
-        localStorage.getItem('fulfillio_token') ||
-        localStorage.getItem('token') ||
-        ''
+      return pickFirstTokenMatchingRoles(
+        [
+          localStorage.getItem('fulfillio_admin_token'),
+          localStorage.getItem('fulfillio_token'),
+          localStorage.getItem('token'),
+        ],
+        STAFF_PORTAL_ROLES
       );
     }
     if (pathname.startsWith('/merchant')) {
-      return (
-        localStorage.getItem('fulfillio_merchant_token') ||
-        localStorage.getItem('fulfillio_token') ||
-        localStorage.getItem('token') ||
-        ''
+      return pickFirstTokenMatchingRoles(
+        [
+          localStorage.getItem('fulfillio_merchant_token'),
+          localStorage.getItem('fulfillio_token'),
+          localStorage.getItem('token'),
+        ],
+        new Set(['MERCHANT'])
       );
     }
     return (
@@ -711,9 +768,13 @@ export function isMerchantLoggedIn(): boolean {
     if (!raw) return false;
     const parsed = JSON.parse(raw);
     if (!parsed || !parsed.merchantCode || !parsed.email) return false;
-    const token =
-      localStorage.getItem('fulfillio_merchant_token') ||
-      localStorage.getItem('fulfillio_token');
+    const token = pickFirstTokenMatchingRoles(
+      [
+        localStorage.getItem('fulfillio_merchant_token'),
+        localStorage.getItem('fulfillio_token'),
+      ],
+      new Set(['MERCHANT'])
+    );
     return Boolean(token);
   } catch {
     return false;
@@ -727,10 +788,14 @@ export function isWorkerLoggedIn(): boolean {
     if (!raw) return false;
     const parsed = JSON.parse(raw);
     if (!parsed || (!parsed.email && !parsed.staffCode && !parsed.id)) return false;
-    const token =
-      localStorage.getItem('fulfillio_worker_token') ||
-      localStorage.getItem('fulfillio_admin_token') ||
-      localStorage.getItem('fulfillio_token');
+    const token = pickFirstTokenMatchingRoles(
+      [
+        localStorage.getItem('fulfillio_worker_token'),
+        localStorage.getItem('fulfillio_admin_token'),
+        localStorage.getItem('fulfillio_token'),
+      ],
+      STAFF_PORTAL_ROLES
+    );
     return Boolean(token);
   } catch {
     return false;
@@ -756,9 +821,13 @@ export function isAdminLoggedIn(): boolean {
     if (!raw) return false;
     const parsed = JSON.parse(raw);
     if (!parsed || !parsed.email) return false;
-    const token =
-      localStorage.getItem('fulfillio_admin_token') ||
-      localStorage.getItem('fulfillio_token');
+    const token = pickFirstTokenMatchingRoles(
+      [
+        localStorage.getItem('fulfillio_admin_token'),
+        localStorage.getItem('fulfillio_token'),
+      ],
+      STAFF_PORTAL_ROLES
+    );
     return Boolean(token);
   } catch {
     return false;
@@ -793,10 +862,13 @@ export function setActiveMerchantSession(session: ActiveMerchantSession): void {
 export function clearActiveMerchantSession(): void {
   if (typeof window === 'undefined') return;
   try {
+    const merchantToken = localStorage.getItem('fulfillio_merchant_token');
     localStorage.removeItem(STORAGE_KEY_ACTIVE_MERCHANT_SESSION);
     localStorage.removeItem('fulfillio_merchant_token');
-    localStorage.removeItem('fulfillio_token');
-    localStorage.removeItem('token');
+    if (!merchantToken || localStorage.getItem('fulfillio_token') === merchantToken) {
+      localStorage.removeItem('fulfillio_token');
+      localStorage.removeItem('token');
+    }
     clearAllPortalQueryCaches();
   } catch {
     // ignore
@@ -806,10 +878,13 @@ export function clearActiveMerchantSession(): void {
 export function clearActiveAdminSession(): void {
   if (typeof window === 'undefined') return;
   try {
+    const adminToken = localStorage.getItem('fulfillio_admin_token');
     localStorage.removeItem('fulfillio_active_admin_session_v1');
     localStorage.removeItem('fulfillio_admin_token');
-    localStorage.removeItem('fulfillio_token');
-    localStorage.removeItem('token');
+    if (!adminToken || localStorage.getItem('fulfillio_token') === adminToken) {
+      localStorage.removeItem('fulfillio_token');
+      localStorage.removeItem('token');
+    }
     clearAllPortalQueryCaches();
   } catch {
     // ignore
@@ -4276,12 +4351,16 @@ export async function fetchOrderByIdFromDatabase(
   try {
     const res = await fetch(`${API_BASE}/orders/${encodeURIComponent(orderId)}`, {
       method: 'GET',
+      cache: 'no-store',
       headers: {
         'Content-Type': 'application/json',
         ...getAuthHeaders(),
       },
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      console.warn(`[Sync] Failed to fetch order ${orderId} (HTTP ${res.status})`);
+      return null;
+    }
     const data = await res.json();
     if (!data || !data.id) return null;
     return mapDbOrderToWarehouseOrder(data);
@@ -4325,12 +4404,16 @@ export async function fetchOrdersFromDatabase(params?: {
 
     const res = await fetch(`${API_BASE}/orders?${qs.toString()}`, {
       method: 'GET',
+      cache: 'no-store',
       headers: {
         'Content-Type': 'application/json',
         ...getAuthHeaders(),
       },
     });
-    if (!res.ok) return [];
+    if (!res.ok) {
+      console.warn(`[Sync] Failed to fetch orders from database (HTTP ${res.status})`);
+      return [];
+    }
     const data = await res.json();
     const items = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
     if (items.length === 0) return [];

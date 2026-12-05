@@ -44,22 +44,41 @@ export default function StaffPortalDashboardPage() {
   }, []);
 
   useEffect(() => {
+    let isCancelled = false;
     const load = async () => {
       try {
         const stored = localStorage.getItem(STORAGE_KEY_ORDERS);
         if (stored) {
           const parsed = JSON.parse(stored);
-          if (Array.isArray(parsed) && parsed.length > 0) setPipelineOrders(parsed);
+          if (!isCancelled && Array.isArray(parsed) && parsed.length > 0) setPipelineOrders(parsed);
         }
       } catch {}
       try {
-        const db = await fetchOrdersFromDatabase();
-        if (db && db.length > 0) setPipelineOrders(db);
+        const db = await fetchOrdersFromDatabase({ limit: 500 });
+        if (!isCancelled && db && db.length > 0) setPipelineOrders(db);
       } catch {}
     };
-    load();
+    const handleFocusOrVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void load();
+    };
+    void load();
+    const pollInterval = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void load();
+    }, 15_000);
     window.addEventListener('fulfillio-warehouse-sync', load);
-    return () => window.removeEventListener('fulfillio-warehouse-sync', load);
+    window.addEventListener('storage', load);
+    window.addEventListener('focus', handleFocusOrVisible);
+    document.addEventListener('visibilitychange', handleFocusOrVisible);
+    return () => {
+      isCancelled = true;
+      window.clearInterval(pollInterval);
+      window.removeEventListener('fulfillio-warehouse-sync', load);
+      window.removeEventListener('storage', load);
+      window.removeEventListener('focus', handleFocusOrVisible);
+      document.removeEventListener('visibilitychange', handleFocusOrVisible);
+    };
   }, []);
 
   const staffName = activeWorker?.name || station.operatorName;
