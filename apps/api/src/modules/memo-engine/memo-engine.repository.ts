@@ -6,6 +6,21 @@ import { MemoTemplateLayout } from '@fulfillio/contracts';
 export class MemoEngineRepository {
   constructor(private readonly prisma: PrismaService) {}
 
+  async resolveMerchantId(merchantIdOrCode: string): Promise<string | null> {
+    const clean = (merchantIdOrCode || '').trim();
+    if (!clean) return null;
+    const merchant = await this.prisma.merchant.findFirst({
+      where: {
+        OR: [
+          { id: clean },
+          { merchantCode: { equals: clean, mode: 'insensitive' } },
+        ],
+      },
+      select: { id: true },
+    });
+    return merchant?.id ?? null;
+  }
+
   async findByCode(merchantId: string, memoCode: string) {
     return this.prisma.memoTemplate.findUnique({
       where: {
@@ -48,9 +63,20 @@ export class MemoEngineRepository {
     });
   }
 
-  async listByMerchant(merchantId: string) {
+  async listByMerchant(merchantId?: string) {
     return this.prisma.memoTemplate.findMany({
-      where: { merchantId },
+      where: merchantId ? { merchantId } : undefined,
+      include: {
+        merchant: {
+          select: {
+            id: true,
+            merchantCode: true,
+            businessName: true,
+            phone: true,
+            location: true,
+          },
+        },
+      },
       orderBy: { createdAt: 'desc' },
     });
   }

@@ -1,116 +1,99 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Copy, Printer } from 'lucide-react';
+import { Copy, Printer, RefreshCw, Loader2 } from 'lucide-react';
 import { UnifiedThermalSticker } from '@/features/shared/thermal-print/UnifiedThermalSticker';
-import { getSyncedAdminMemos, SyncedAdminMemoItem } from '@/lib/warehouseSync';
-import { STORAGE_KEY as STORAGE_KEY_MERCHANTS_DIRECTORY, MERCHANTS_DATA } from '@/features/admin/merchants/mockData';
+import { SyncedAdminMemoItem, getAuthHeaders } from '@/lib/warehouseSync';
 
-const INITIAL_MEMOS: SyncedAdminMemoItem[] = [
-  {
-    id: 'memo-1',
-    code: 'MEMO-FESTIVE-01',
-    resellerName: 'Urban Threads Official',
-    merchantName: 'Urban Threads BD',
-    merchantCode: 'MC-101',
-    phone: '+880 1711-234567',
-    address: 'Banani, Dhaka',
-    paperSize: '4x6 Thermal Sticker',
-    isDefault: true,
-    color: '#4f46e5',
-    note: 'Thank you for shopping! Return within 7 days with invoice.',
-    sampleItems: [
-      { name: 'Heavyweight Hoodie (XL)', qty: 1, price: '৳ 3,450' },
-    ],
-    created: '2026-10-15',
-  },
-  {
-    id: 'memo-2',
-    code: 'MEMO-DARAZ-RES',
-    resellerName: 'Daraz Express BD Store',
-    merchantName: 'Urban Threads BD',
-    merchantCode: 'MC-101',
-    phone: '+880 1822-998877',
-    address: 'Tejgaon, Dhaka',
-    paperSize: '4x6 Thermal Sticker',
-    isDefault: false,
-    color: '#059669',
-    note: 'Official Daraz Mall partner fulfilled by Fulfillio.',
-    sampleItems: [
-      { name: 'Oversized Cotton Tee (L)', qty: 2, price: '৳ 2,100' },
-    ],
-    created: '2026-10-19',
-  },
-  {
-    id: 'memo-3',
-    code: 'MEMO-APEX-POS',
-    resellerName: 'Apex Prime Footwear',
-    merchantName: 'Apex Footwear Store',
-    merchantCode: 'MC-102',
-    phone: '+880 1912-334455',
-    address: 'Gulshan-1, Dhaka',
-    paperSize: '4x6 Thermal Sticker',
-    isDefault: true,
-    color: '#dc2626',
-    note: 'Genuine leather warranty card enclosed. No cash refund without slip.',
-    sampleItems: [
-      { name: 'Leather Chelsea Boots (42)', qty: 1, price: '৳ 6,850' },
-    ],
-    created: '2026-10-21',
-  },
-  {
-    id: 'memo-4',
-    code: 'MEMO-TECH-SLIP',
-    resellerName: 'Gadget Freak BD Express',
-    merchantName: 'Gadget Freak Online',
-    merchantCode: 'MC-103',
-    phone: '+880 1611-778899',
-    address: 'Elephant Road, Dhaka',
-    paperSize: '4x6 Thermal Sticker',
-    isDefault: true,
-    color: '#7c3aed',
-    note: '1 Year official replacement warranty. Keep sticker intact.',
-    sampleItems: [
-      { name: 'ANC Wireless Earbuds', qty: 1, price: '৳ 4,200' },
-    ],
-    created: '2026-10-22',
-  },
-];
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
+
+function formatPaperSizeLabel(raw?: string): string {
+  const upper = String(raw || '').trim().toUpperCase();
+  if (upper === 'POS_80MM') return '80mm POS Slip';
+  if (upper === 'A5') return 'A5 Invoice';
+  if (upper === 'A4') return 'A4 Invoice';
+  return '4x6 Thermal Sticker';
+}
+
+function mapApiMemoToAdminItem(m: any): SyncedAdminMemoItem {
+  const cfg = m?.layout || m?.designConfig || {};
+  const header = cfg?.header || {};
+  const footer = cfg?.footer || {};
+  const merchantCode = String(m?.merchant?.merchantCode || m?.merchantCode || 'MC-000').toUpperCase();
+  const merchantName = m?.merchant?.businessName || m?.merchantName || merchantCode;
+  const created = m?.createdAt
+    ? new Date(m.createdAt).toISOString().split('T')[0]
+    : new Date().toISOString().split('T')[0];
+
+  return {
+    id: m.id,
+    code: m.memoCode || m.code || 'MEMO-DEFAULT',
+    resellerName: cfg.resellerName || header.storeName || m.name || merchantName,
+    merchantName,
+    merchantCode,
+    phone: cfg.phone || header.phone || m?.merchant?.phone || '',
+    address: cfg.address || header.address || m?.merchant?.location || '',
+    logoUrl: cfg.logoUrl || header.logoUrl || undefined,
+    paperSize: formatPaperSizeLabel(cfg.paperSize),
+    isDefault: Boolean(m.isDefault),
+    color: cfg.accentColor || header.brandColor || '#4f46e5',
+    note:
+      cfg.note ||
+      footer.thankYouMessage ||
+      footer.terms ||
+      'Thank you for shopping! Return within 7 days with invoice.',
+    sampleItems: [{ name: 'Sample Warehouse Item (XL)', qty: 1, price: '৳ 1,500' }],
+    created,
+  };
+}
 
 export default function AdminMemosPage() {
-  const [memos, setMemos] = useState<SyncedAdminMemoItem[]>(INITIAL_MEMOS);
-  const [merchantsList, setMerchantsList] = useState<any[]>(MERCHANTS_DATA);
+  const [memos, setMemos] = useState<SyncedAdminMemoItem[]>([]);
+  const [merchantsList, setMerchantsList] = useState<any[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
   const [memoFilter, setMemoFilter] = useState<string>('ALL');
   const [printingMemo, setPrintingMemo] = useState<any | null>(null);
 
-  // Sync memos and merchants list from warehouse storage & cross-tab events
-  useEffect(() => {
-    const syncMemos = () => {
-      try {
-        const synced = getSyncedAdminMemos(INITIAL_MEMOS);
-        setMemos(synced);
+  // Load canonical memos & merchants directly from PostgreSQL API
+  const syncMemosFromDatabase = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const headers = getAuthHeaders();
+      const [memosRes, merchantsRes] = await Promise.all([
+        fetch(`${API_BASE}/memos`, { headers }).catch(() => null),
+        fetch(`${API_BASE}/merchants/public-directory`, { headers }).catch(() => null),
+      ]);
 
-        const savedMerchants = localStorage.getItem(STORAGE_KEY_MERCHANTS_DIRECTORY);
-        if (savedMerchants) {
-          const parsed = JSON.parse(savedMerchants);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setMerchantsList(parsed);
-          }
+      if (memosRes?.ok) {
+        const data = await memosRes.json();
+        if (Array.isArray(data)) {
+          setMemos(data.map(mapApiMemoToAdminItem));
         }
-      } catch (err) {
-        console.warn('Error syncing admin memos:', err);
       }
-    };
 
-    syncMemos();
-    window.addEventListener('fulfillio-warehouse-sync', syncMemos);
-    window.addEventListener('storage', syncMemos);
-    return () => {
-      window.removeEventListener('fulfillio-warehouse-sync', syncMemos);
-      window.removeEventListener('storage', syncMemos);
-    };
+      if (merchantsRes?.ok) {
+        const data = await merchantsRes.json();
+        const items = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
+        setMerchantsList(items);
+      }
+    } catch (err) {
+      console.warn('Error loading admin memos from database:', err);
+    } finally {
+      setIsLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void syncMemosFromDatabase();
+    const onSync = () => {
+      void syncMemosFromDatabase();
+    };
+    window.addEventListener('fulfillio-warehouse-sync', onSync);
+    return () => {
+      window.removeEventListener('fulfillio-warehouse-sync', onSync);
+    };
+  }, [syncMemosFromDatabase]);
 
   const handlePrintSingleMemo = (memo: any) => {
     setPrintingMemo(memo);
@@ -154,6 +137,16 @@ export default function AdminMemosPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void syncMemosFromDatabase()}
+            disabled={isLoading}
+            className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-800 dark:text-slate-200 hover:border-orange-500/40 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            title="Refresh memos from database"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            <span>Sync</span>
+          </button>
           <span className="text-xs text-slate-600 dark:text-slate-300">Filter Merchant:</span>
           <select
             value={memoFilter}
@@ -175,7 +168,14 @@ export default function AdminMemosPage() {
 
       {/* Memo Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {filteredMemos.length === 0 ? (
+        {isLoading && memos.length === 0 ? (
+          <div className="col-span-full rounded-2xl border border-slate-200 dark:border-white/10 p-12 text-center bg-white/50 dark:bg-navy-900/50 flex flex-col items-center justify-center gap-2">
+            <Loader2 className="w-6 h-6 text-orange-500 animate-spin" />
+            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              Loading merchant memos from PostgreSQL database...
+            </p>
+          </div>
+        ) : filteredMemos.length === 0 ? (
           <div className="col-span-full rounded-2xl border-2 border-dashed border-slate-200 dark:border-white/10 p-12 text-center bg-white/50 dark:bg-navy-900/50">
             <div className="w-12 h-12 mx-auto rounded-full bg-slate-100 dark:bg-navy-800 flex items-center justify-center text-slate-400 mb-3">
               <Printer className="w-6 h-6" />

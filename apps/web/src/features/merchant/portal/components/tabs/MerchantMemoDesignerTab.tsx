@@ -71,9 +71,9 @@ function getPaperSpec(size?: string): PaperSizeSpec {
 interface MerchantMemoDesignerTabProps {
   profile?: MerchantProfileData;
   memoList: ResellerMemo[];
-  onSaveMemo: (memo: ResellerMemo) => void;
-  onSetDefaultMemo: (id: string) => void;
-  onDeleteMemo: (id: string) => void;
+  onSaveMemo: (memo: ResellerMemo) => Promise<boolean | void> | void;
+  onSetDefaultMemo: (id: string) => Promise<boolean | void> | void;
+  onDeleteMemo: (id: string) => Promise<boolean | void> | void;
   onTriggerToast: (msg: string) => void;
 }
 
@@ -95,6 +95,7 @@ export function MerchantMemoDesignerTab({
   const [resellerLogo, setResellerLogo] = useState<string>(profile?.logoUrl || '');
   const [paperSize, setPaperSize] = useState('THERMAL_4X6');
   const [memoSavedAlert, setMemoSavedAlert] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
   // Track whether user manually edited fields so async profile hydration pre-fills untouched fields
@@ -242,8 +243,9 @@ export function MerchantMemoDesignerTab({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
 
     // Auto-generate unique memo code by system/backend
     const autoCode = `MEMO-${Math.floor(100000 + Math.random() * 900000)}`;
@@ -258,16 +260,20 @@ export function MerchantMemoDesignerTab({
       note: resellerNote,
       logoUrl: resellerLogo || undefined,
       paperSize,
-      isDefault: false,
+      isDefault: memoList.length === 0,
       created: new Date().toISOString().split('T')[0],
     };
 
-    onSaveMemo(newMemo);
-    setMemoSavedAlert(true);
-    setTimeout(() => setMemoSavedAlert(false), 4000);
-    onTriggerToast(
-      `Reseller Memo created with Code: ${autoCode}! You can copy it from the list below.`
-    );
+    setIsSaving(true);
+    try {
+      const ok = await onSaveMemo(newMemo);
+      if (ok !== false) {
+        setMemoSavedAlert(true);
+        setTimeout(() => setMemoSavedAlert(false), 4000);
+      }
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -478,10 +484,11 @@ export function MerchantMemoDesignerTab({
             <div className="pt-2 flex justify-end">
               <button
                 type="submit"
-                className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white font-bold text-xs transition-colors flex items-center justify-center gap-1.5 shadow-md shadow-orange-500/20 dark:shadow-indigo-500/20 cursor-pointer"
+                disabled={isSaving}
+                className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white font-bold text-xs transition-colors flex items-center justify-center gap-1.5 shadow-md shadow-orange-500/20 dark:shadow-indigo-500/20 cursor-pointer"
               >
                 <Sparkles className="h-4 w-4" />
-                <span>Save Reseller Memo</span>
+                <span>{isSaving ? 'Saving to Database...' : 'Save Reseller Memo'}</span>
               </button>
             </div>
           </form>
@@ -655,10 +662,9 @@ export function MerchantMemoDesignerTab({
                   {!memo.isDefault && (
                     <button
                       onClick={() => {
-                        onSetDefaultMemo(memo.id);
-                        onTriggerToast('Default Reseller Memo updated!');
+                        void onSetDefaultMemo(memo.id);
                       }}
-                      className="px-2 py-1 rounded text-[11px] text-slate-400 hover:text-orange-600 dark:hover:text-orange-400 font-semibold transition-colors"
+                      className="px-2 py-1 rounded text-[11px] text-slate-400 hover:text-orange-600 dark:hover:text-orange-400 font-semibold transition-colors cursor-pointer"
                       title="Set as Default"
                     >
                       Set Default
@@ -666,10 +672,9 @@ export function MerchantMemoDesignerTab({
                   )}
                   <button
                     onClick={() => {
-                      onDeleteMemo(memo.id);
-                      onTriggerToast('Reseller Memo removed.');
+                      void onDeleteMemo(memo.id);
                     }}
-                    className="p-1.5 rounded hover:bg-rose-500/10 text-slate-500 hover:text-rose-400 transition-colors"
+                    className="p-1.5 rounded hover:bg-rose-500/10 text-slate-500 hover:text-rose-400 transition-colors cursor-pointer"
                     title="Delete memo"
                   >
                     <Trash2 className="h-4 w-4" />

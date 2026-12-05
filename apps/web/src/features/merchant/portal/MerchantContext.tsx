@@ -222,9 +222,9 @@ interface MerchantContextType {
   cancelOrder: (orderId: string, reason?: string) => Promise<boolean>;
   updateOrderStatus: (orderId: string, status: MerchantOrderItem['status']) => Promise<void>;
   createAsn: (newAsn: MerchantAsnRecord) => Promise<boolean>;
-  saveMemo: (newMemo: ResellerMemo) => Promise<void>;
-  setDefaultMemo: (id: string) => Promise<void>;
-  deleteMemo: (id: string) => Promise<void>;
+  saveMemo: (newMemo: ResellerMemo) => Promise<boolean>;
+  setDefaultMemo: (id: string) => Promise<boolean>;
+  deleteMemo: (id: string) => Promise<boolean>;
   categories: MerchantCategoryItem[];
   addCategory: (item: { name: string; description?: string; subcategories?: string[] }) => void;
   updateCategory: (id: string, updated: Partial<MerchantCategoryItem>) => void;
@@ -1216,40 +1216,43 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
     return true;
   };
 
-  const saveMemo = async (newMemo: ResellerMemo) => {
+  const saveMemo = async (newMemo: ResellerMemo): Promise<boolean> => {
     const res = await merchantApi.createMemo(newMemo, merchantCode);
     if (!res.ok) {
       showToast(res.error || `Failed to save memo template ${newMemo.code}.`);
-      return;
+      return false;
     }
     await queryClient.invalidateQueries({
       queryKey: merchantQueryKeys.memos(merchantCode),
     });
-    showToast(`Memo template ${res.data?.code || newMemo.code} saved!`);
+    showToast(`Memo template ${res.data?.code || newMemo.code} saved to database!`);
+    return true;
   };
 
-  const setDefaultMemo = async (id: string) => {
+  const setDefaultMemo = async (id: string): Promise<boolean> => {
     const res = await merchantApi.setDefaultMemo(id, merchantCode);
     if (!res.ok) {
       showToast(res.error || 'Failed to update default memo design.');
-      return;
+      return false;
     }
     await queryClient.invalidateQueries({
       queryKey: merchantQueryKeys.memos(merchantCode),
     });
     showToast('Default memo design updated.');
+    return true;
   };
 
-  const deleteMemo = async (id: string) => {
+  const deleteMemo = async (id: string): Promise<boolean> => {
     const res = await merchantApi.deleteMemo(id, merchantCode);
     if (!res.ok) {
       showToast(res.error || 'Failed to delete memo design.');
-      return;
+      return false;
     }
     await queryClient.invalidateQueries({
       queryKey: merchantQueryKeys.memos(merchantCode),
     });
     showToast('Memo design deleted.');
+    return true;
   };
 
   const addCategory = (item: { name: string; description?: string; subcategories?: string[] }) => {

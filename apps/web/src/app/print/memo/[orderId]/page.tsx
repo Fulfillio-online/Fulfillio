@@ -12,6 +12,7 @@ import { STORAGE_KEY_ORDERS } from '@/features/admin/orders/mockData';
 import {
   fetchOrderByIdFromDatabase,
   getActiveMerchantSession,
+  getAuthHeaders,
   getPortalAuthToken,
   isAdminLoggedIn,
   isWorkerLoggedIn,
@@ -21,6 +22,8 @@ import {
   getStoredMerchantMemosForCode,
   convertMerchantOrderToWarehouse,
 } from '@/lib/warehouseSync';
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
 
 function buildStickerItemsFromOrder(order: WarehousePipelineOrder): ThermalStickerItem[] {
   if (order.items && order.items.length > 0) {
@@ -125,25 +128,64 @@ export default function DedicatedThermalMemoPrintPage() {
           }
         }
 
-        // Enrich reseller memo branding from the resolved order's own merchant memo cache
-        if (resolved && resolved.merchantCode && typeof window !== 'undefined') {
-          const mProf = getStoredMerchantProfileForCode(resolved.merchantCode);
-          const mMemos = getStoredMerchantMemosForCode(resolved.merchantCode, mProf);
-          const matchedMemo =
-            mMemos.find(
-              (m) => m.code.toUpperCase() === (resolved?.memoCode || '').toUpperCase(),
-            ) || mMemos.find((m) => m.isDefault);
+        // Enrich reseller memo branding directly from PostgreSQL (/api/memos/preview/:orderId),
+        // with localStorage cache fallback only if backend template lookup is unavailable
+        if (resolved && typeof window !== 'undefined') {
+          let enrichedFromDb = false;
+          try {
+            const targetId = resolved.dbId || resolved.id || cleanOrderId;
+            const previewRes = await fetch(
+              `${API_BASE}/memos/preview/${encodeURIComponent(targetId)}`,
+              { headers: getAuthHeaders() },
+            );
+            if (previewRes.ok) {
+              const compiled = await previewRes.json();
+              const tpl = compiled?.template || {};
+              const hdr = tpl?.header || {};
+              const ftr = tpl?.footer || {};
+              if (compiled?.memoCode && compiled.memoCode !== 'MEMO-SYSTEM-DEFAULT') {
+                resolved = {
+                  ...resolved,
+                  memoCode: compiled.memoCode || resolved.memoCode,
+                  resellerName:
+                    tpl.resellerName || hdr.storeName || resolved.resellerName,
+                  resellerPhone:
+                    tpl.phone || hdr.phone || compiled?.merchant?.phone || resolved.resellerPhone,
+                  resellerAddress:
+                    tpl.address || hdr.address || resolved.resellerAddress,
+                  resellerLogo:
+                    tpl.logoUrl || hdr.logoUrl || resolved.resellerLogo,
+                };
+                const dbTerms = tpl.note || ftr.thankYouMessage || ftr.terms;
+                if (dbTerms && !cancelled) {
+                  setFooterTerms(dbTerms);
+                }
+                enrichedFromDb = true;
+              }
+            }
+          } catch {
+            // Fall through to local memo cache fallback
+          }
 
-          if (matchedMemo) {
-            resolved = {
-              ...resolved,
-              resellerName: matchedMemo.resellerName || resolved.resellerName,
-              resellerPhone: matchedMemo.phone || resolved.resellerPhone,
-              resellerAddress: matchedMemo.address || resolved.resellerAddress,
-              resellerLogo: matchedMemo.logoUrl || resolved.resellerLogo,
-            };
-            if (matchedMemo.note && !cancelled) {
-              setFooterTerms(matchedMemo.note);
+          if (!enrichedFromDb && resolved.merchantCode) {
+            const mProf = getStoredMerchantProfileForCode(resolved.merchantCode);
+            const mMemos = getStoredMerchantMemosForCode(resolved.merchantCode, mProf);
+            const matchedMemo =
+              mMemos.find(
+                (m) => m.code.toUpperCase() === (resolved?.memoCode || '').toUpperCase(),
+              ) || mMemos.find((m) => m.isDefault);
+
+            if (matchedMemo) {
+              resolved = {
+                ...resolved,
+                resellerName: matchedMemo.resellerName || resolved.resellerName,
+                resellerPhone: matchedMemo.phone || resolved.resellerPhone,
+                resellerAddress: matchedMemo.address || resolved.resellerAddress,
+                resellerLogo: matchedMemo.logoUrl || resolved.resellerLogo,
+              };
+              if (matchedMemo.note && !cancelled) {
+                setFooterTerms(matchedMemo.note);
+              }
             }
           }
         }

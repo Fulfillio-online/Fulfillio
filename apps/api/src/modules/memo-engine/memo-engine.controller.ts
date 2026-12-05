@@ -1,4 +1,4 @@
-import { Controller, Post, Get, Patch, Delete, Param, Body, UseGuards, Request } from '@nestjs/common';
+import { Controller, Post, Get, Patch, Delete, Param, Query, Body, UseGuards, Request } from '@nestjs/common';
 import { MemoEngineService } from './memo-engine.service';
 import { JwtOrApiKeyGuard } from '../auth/guards/jwt-or-api-key.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -32,12 +32,17 @@ export class MemoEngineController {
   }
 
   /**
-   * List all memo designs for merchant
+   * List memo designs: scoped to the authenticated merchant for MERCHANT callers,
+   * or all / optionally filtered merchants for SUPER_ADMIN / WAREHOUSE_OPERATOR.
    */
   @Get()
-  async listTemplates(@Request() req: any) {
-    const merchantId = requireScopedMerchant(req);
-    return this.memoEngineService.listTemplates(merchantId);
+  async listTemplates(
+    @Request() req: any,
+    @Query('merchantId') merchantId?: string,
+    @Query('merchantCode') merchantCode?: string,
+  ) {
+    const scopedMerchant = resolveOptionalScopedMerchant(req, merchantId || merchantCode);
+    return this.memoEngineService.listTemplates(scopedMerchant);
   }
 
   /**

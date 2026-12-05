@@ -123,6 +123,7 @@ export function useMerchantDirectory() {
   // tab counts / pending badges / status pills on the merchant profile page to blink).
   const dbMerchantsRef = useRef<MerchantRecord[] | null>(null);
   const backendProductsRef = useRef<MerchantProductItem[] | null>(null);
+  const backendMemosRef = useRef<MerchantMemoItem[] | null>(null);
   const lastFetchAtRef = useRef(0);
   const fetchInFlightRef = useRef(false);
   const reloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -239,7 +240,11 @@ export function useMerchantDirectory() {
       mergeProducts(products, backendProductsRef.current, productsRef.current),
     );
     setIfChanged(setOrdersList, orders);
-    setIfChanged(setMemosList, getSyncedMerchantMemos(ALL_MEMOS));
+    if (backendMemosRef.current !== null) {
+      setIfChanged(setMemosList, backendMemosRef.current);
+    } else {
+      setIfChanged(setMemosList, getSyncedMerchantMemos(ALL_MEMOS));
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setIfChanged]);
 
@@ -413,7 +418,37 @@ export function useMerchantDirectory() {
         })
         .catch(() => {});
 
-      Promise.all([merchantsReq, productsReq]).finally(() => {
+      const memosReq = fetch(`${API_BASE}/memos`, {
+        headers: getAuthHeaders(),
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((backendMemos) => {
+          if (!Array.isArray(backendMemos)) return;
+          backendMemosRef.current = backendMemos.map((m: any) => {
+            const cfg = m?.layout || {};
+            const header = cfg?.header || {};
+            const footer = cfg?.footer || {};
+            return {
+              id: m.id,
+              merchantCode: String(m?.merchant?.merchantCode || m?.merchantCode || '').toUpperCase(),
+              code: m.memoCode || m.code || 'MEMO-DEFAULT',
+              resellerName: cfg.resellerName || header.storeName || m.name || m?.merchant?.businessName || 'Brand Store',
+              brandColor: cfg.accentColor || header.brandColor || '#4f46e5',
+              phone: cfg.phone || header.phone || m?.merchant?.phone || '',
+              address: cfg.address || header.address || m?.merchant?.location || '',
+              terms:
+                cfg.note ||
+                footer.thankYouMessage ||
+                footer.terms ||
+                'Thank you for shopping! Return within 7 days with invoice.',
+              isDefault: Boolean(m.isDefault),
+              logoUrl: cfg.logoUrl || header.logoUrl || undefined,
+            } as MerchantMemoItem;
+          });
+        })
+        .catch(() => {});
+
+      Promise.all([merchantsReq, productsReq, memosReq]).finally(() => {
         fetchInFlightRef.current = false;
         applyLocal();
       });

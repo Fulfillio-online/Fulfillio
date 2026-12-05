@@ -10,7 +10,7 @@ export class MemoEngineService {
    * Create or update a custom memo design with a unique Memo Code
    */
   async createTemplate(
-    merchantId: string,
+    merchantIdOrCode: string,
     data: {
       memoCode?: string;
       name: string;
@@ -18,6 +18,8 @@ export class MemoEngineService {
       layout: MemoTemplateLayout;
     },
   ) {
+    const merchantId =
+      (await this.memoRepo.resolveMerchantId(merchantIdOrCode)) || merchantIdOrCode;
     const memoCode = data.memoCode?.trim() || `MEMO-${Math.floor(100000 + Math.random() * 900000)}`;
     const existing = await this.memoRepo.findByCode(merchantId, memoCode);
 
@@ -39,16 +41,26 @@ export class MemoEngineService {
   }
 
   /**
-   * List templates for merchant
+   * List templates for a merchant (or all merchants when called by staff/admin without filter)
    */
-  async listTemplates(merchantId: string) {
-    return this.memoRepo.listByMerchant(merchantId);
+  async listTemplates(merchantIdOrCode?: string) {
+    const clean = (merchantIdOrCode || '').trim();
+    if (!clean || clean.toUpperCase() === 'ALL') {
+      return this.memoRepo.listByMerchant(undefined);
+    }
+    const resolvedId = await this.memoRepo.resolveMerchantId(clean);
+    if (!resolvedId) {
+      return [];
+    }
+    return this.memoRepo.listByMerchant(resolvedId);
   }
 
   /**
    * Set default template for merchant
    */
-  async setDefaultTemplate(merchantId: string, id: string) {
+  async setDefaultTemplate(merchantIdOrCode: string, id: string) {
+    const merchantId =
+      (await this.memoRepo.resolveMerchantId(merchantIdOrCode)) || merchantIdOrCode;
     const existing = await this.memoRepo.findByIdForMerchant(merchantId, id);
     if (!existing) {
       throw new NotFoundException(`Memo template '${id}' not found.`);
@@ -59,7 +71,9 @@ export class MemoEngineService {
   /**
    * Delete a template owned by merchant
    */
-  async deleteTemplate(merchantId: string, id: string) {
+  async deleteTemplate(merchantIdOrCode: string, id: string) {
+    const merchantId =
+      (await this.memoRepo.resolveMerchantId(merchantIdOrCode)) || merchantIdOrCode;
     const existing = await this.memoRepo.findByIdForMerchant(merchantId, id);
     if (!existing) {
       throw new NotFoundException(`Memo template '${id}' not found.`);
