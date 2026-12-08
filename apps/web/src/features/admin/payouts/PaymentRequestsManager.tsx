@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -28,15 +29,28 @@ import {
   useUpdateMerchantBillingSettings,
 } from '@/lib/hooks/useBilling';
 import { Modal } from '@/components/admin/AdminModal';
-import {
-  PayoutDigitalProofModal,
-  PayoutDigitalProofData,
-} from '@/components/billing/PayoutDigitalProofModal';
+import type { PayoutDigitalProofData } from '@/components/billing/PayoutDigitalProofModal';
 import { PaymentRequest, PaymentRequestMethod, PaymentRequestStatus } from './types';
 import { PaymentRequestsFiltersBar } from './components/PaymentRequestsFiltersBar';
 import { PaymentRequestsTable } from './components/PaymentRequestsTable';
 import { PaymentRequestsPagination } from './components/PaymentRequestsPagination';
-import { PayTransactionModal, PayTransactionPayload } from './components/PayTransactionModal';
+import type { PayTransactionPayload } from './components/PayTransactionModal';
+
+const PayoutDigitalProofModal = dynamic(
+  () =>
+    import('@/components/billing/PayoutDigitalProofModal').then(
+      (m) => m.PayoutDigitalProofModal,
+    ),
+  { ssr: false },
+);
+
+const PayTransactionModal = dynamic(
+  () =>
+    import('./components/PayTransactionModal').then(
+      (m) => m.PayTransactionModal,
+    ),
+  { ssr: false },
+);
 import { useMerchantDirectory } from '../merchants/useMerchantDirectory';
 
 function mapDtoToPaymentRequest(r: PayoutRequestDto): PaymentRequest {
@@ -784,12 +798,14 @@ export function PaymentRequestsManager() {
       )}
 
       {/* Pay with Mandatory Digital Proof Modal */}
-      <PayTransactionModal
-        isOpen={Boolean(payingRequest)}
-        onClose={() => setPayingRequest(null)}
-        request={payingRequest}
-        onConfirm={handleConfirmPayout}
-      />
+      {Boolean(payingRequest) && (
+        <PayTransactionModal
+          isOpen={Boolean(payingRequest)}
+          onClose={() => setPayingRequest(null)}
+          request={payingRequest}
+          onConfirm={handleConfirmPayout}
+        />
+      )}
 
       {/* Reject Reason Modal */}
       <Modal
@@ -905,11 +921,13 @@ export function PaymentRequestsManager() {
       </Modal>
 
       {/* Digital Proof Modal */}
-      <PayoutDigitalProofModal
-        isOpen={Boolean(activeProof)}
-        onClose={() => setActiveProof(null)}
-        proof={activeProof}
-      />
+      {Boolean(activeProof) && (
+        <PayoutDigitalProofModal
+          isOpen={Boolean(activeProof)}
+          onClose={() => setActiveProof(null)}
+          proof={activeProof}
+        />
+      )}
     </div>
   );
 }

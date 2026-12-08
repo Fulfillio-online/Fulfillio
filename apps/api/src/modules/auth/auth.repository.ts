@@ -113,6 +113,14 @@ export class AuthRepository {
     });
   }
 
+  async getMerchantApiKeyHash(merchantId: string): Promise<string | null> {
+    const merchant = await this.prisma.merchant.findUnique({
+      where: { id: merchantId },
+      select: { apiKeyHash: true },
+    });
+    return merchant?.apiKeyHash || null;
+  }
+
   async updateMerchantApiKey(merchantId: string, apiKeyHash: string) {
     return this.prisma.merchant.update({
       where: { id: merchantId },

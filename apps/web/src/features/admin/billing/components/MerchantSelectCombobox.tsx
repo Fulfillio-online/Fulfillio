@@ -206,7 +206,7 @@ export function MerchantSelectCombobox({
             {filteredMerchants.length === 0 && searchQuery ? (
               <div className="py-6 px-3 text-center text-xs text-slate-600 dark:text-slate-300 space-y-1">
                 <p>No merchants found matching</p>
-                <p className="tabular-nums text-orange-600 dark:text-orange-400 font-bold">"{searchQuery}"</p>
+                <p className="tabular-nums text-orange-600 dark:text-orange-400 font-bold">&quot;{searchQuery}&quot;</p>
               </div>
             ) : (
               filteredMerchants.map((m) => {

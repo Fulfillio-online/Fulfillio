@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -14,10 +15,15 @@ import {
   Clock,
 } from 'lucide-react';
 import { useSettlements, useBillingOverview } from '@/lib/hooks/useBilling';
-import {
-  PayoutDigitalProofModal,
-  PayoutDigitalProofData,
-} from '@/components/billing/PayoutDigitalProofModal';
+import type { PayoutDigitalProofData } from '@/components/billing/PayoutDigitalProofModal';
+
+const PayoutDigitalProofModal = dynamic(
+  () =>
+    import('@/components/billing/PayoutDigitalProofModal').then(
+      (m) => m.PayoutDigitalProofModal,
+    ),
+  { ssr: false },
+);
 import { MerchantFinancialProfile, SettlementTransaction, PaymentMethod } from './types';
 import { MerchantSelectCombobox } from './components/MerchantSelectCombobox';
 
@@ -601,11 +607,13 @@ export function AdminBillingManager() {
       </div>
 
       {/* Digital Proof Modal */}
-      <PayoutDigitalProofModal
-        isOpen={Boolean(activeProof)}
-        onClose={() => setActiveProof(null)}
-        proof={activeProof}
-      />
+      {Boolean(activeProof) && (
+        <PayoutDigitalProofModal
+          isOpen={Boolean(activeProof)}
+          onClose={() => setActiveProof(null)}
+          proof={activeProof}
+        />
+      )}
     </div>
   );
 }

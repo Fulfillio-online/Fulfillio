@@ -1,9 +1,20 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InventoryRepository } from './inventory.repository';
+import { assertSafeWebOrMediaUrl, sanitizePlainText } from '../../common/utils/url-safety.util';
 
 @Injectable()
 export class InventoryService {
   constructor(private readonly inventoryRepo: InventoryRepository) {}
+
+  private sanitizeOptionalMediaUrl(raw: unknown, fieldName: string): string | undefined {
+    const cleaned = sanitizePlainText(raw);
+    if (!cleaned) return undefined;
+    return assertSafeWebOrMediaUrl(cleaned, fieldName, {
+      allowDataImage: true,
+      allowDataPdf: false,
+      allowRelativeUploads: true,
+    });
+  }
 
   /**
    * Create a new Product with 2-Part SKU Variants ([MerchantCode]-[BaseSKU]-[Variant])
@@ -56,6 +67,13 @@ export class InventoryService {
       binCode: 'A-01-01',
     });
 
+    const cleanTitle = sanitizePlainText(payload.title) || payload.title;
+    const cleanDescription =
+      payload.description !== undefined
+        ? sanitizePlainText(payload.description, { preserveNewlines: true })
+        : undefined;
+    const sanitizedProductImage = this.sanitizeOptionalMediaUrl(payload.imageUrl, 'imageUrl');
+
     const seenSkus = new Set<string>();
     const formattedVariants = payload.variants.map((v, idx) => {
       const rawVar = (v.variantCode || `V${idx + 1}`).trim().toUpperCase().replace(/[^a-zA-Z0-9_-]/g, '-');
@@ -67,44 +85,47 @@ export class InventoryService {
       seenSkus.add(twoPartSku);
 
       const randEntropy = Math.floor(100 + Math.random() * 900);
-      const ean13 = (v as any).barcode?.trim() || `894${Date.now().toString().slice(-7)}${idx % 10}${randEntropy}`;
+      const ean13 = sanitizePlainText((v as any).barcode) || `894${Date.now().toString().slice(-7)}${idx % 10}${randEntropy}`;
+      const variantRawImage = v.imageUrl || (v.attributes as any)?.imageUrl;
+      const safeVariantImage =
+        this.sanitizeOptionalMediaUrl(variantRawImage, `variants[${idx}].imageUrl`) ||
+        sanitizedProductImage;
 
       return {
         sku: twoPartSku,
         barcode: ean13,
-        title: v.title,
+        title: sanitizePlainText(v.title) || v.title,
         price: v.price,
         wholesalePrice: v.wholesalePrice ?? v.price * 0.75,
-        defaultBinCode: v.defaultBinCode || 'A-01-01',
+        defaultBinCode: sanitizePlainText(v.defaultBinCode) || 'A-01-01',
         initialStock: Math.max(0, Number(v.initialStock) || 0),
-        imageUrl: v.imageUrl || (v.attributes as any)?.imageUrl || payload.imageUrl,
+        imageUrl: safeVariantImage,
         attributes: v.attributes || {},
       };
     });
 
-    // Sanitize and compile all distinct images
-    const sanitizedImage = payload.imageUrl
-      ? payload.imageUrl.replace(/\0/g, '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim()
-      : undefined;
+    const validatedImages = (payload.images || [])
+      .map((u, idx) => this.sanitizeOptionalMediaUrl(u, `images[${idx}]`))
+      .filter((u): u is string => Boolean(u));
 
     const allImages = Array.from(
       new Set(
         [
-          sanitizedImage,
-          ...(payload.images || []).map((u) => u?.replace(/\0/g, '').trim()),
-          ...formattedVariants.map((fv) => fv.imageUrl?.replace(/\0/g, '').trim()),
-        ].filter((u): u is string => Boolean(u && u.trim()))
-      )
+          sanitizedProductImage,
+          ...validatedImages,
+          ...formattedVariants.map((fv) => fv.imageUrl),
+        ].filter((u): u is string => Boolean(u && u.trim())),
+      ),
     );
 
     return this.inventoryRepo.createProductWithVariants({
       merchantId: merchant.id,
-      title: payload.title,
-      description: payload.description,
+      title: cleanTitle,
+      description: cleanDescription,
       baseSku: finalBaseSku,
-      imageUrl: sanitizedImage || allImages[0],
+      imageUrl: sanitizedProductImage || allImages[0],
       images: allImages,
-      status: payload.status,
+      status: payload.status ? sanitizePlainText(payload.status) : undefined,
       defaultLocationId: defaultLocation.id,
       variants: formattedVariants,
     });
@@ -156,48 +177,66 @@ export class InventoryService {
     });
 
     const merchantPrefix = merchant.merchantCode.toUpperCase();
-    const cleanBaseSku = (payload.baseSku || 'SKU').trim().toUpperCase().replace(/\s+/g, '-');
+    const cleanBaseSku = sanitizePlainText(payload.baseSku || 'SKU')
+      .toUpperCase()
+      .replace(/\s+/g, '-');
+    const cleanTitle = payload.title !== undefined ? sanitizePlainText(payload.title) : undefined;
+    const cleanDescription =
+      payload.description !== undefined
+        ? sanitizePlainText(payload.description, { preserveNewlines: true })
+        : undefined;
+    const sanitizedProductImage = this.sanitizeOptionalMediaUrl(payload.imageUrl, 'imageUrl');
 
     const formattedVariants = (payload.variants || []).map((v, idx) => {
-      let finalSku = v.sku;
+      let finalSku = v.sku ? sanitizePlainText(v.sku) : undefined;
       if (!finalSku) {
-        const cleanVar = (v.variantCode || `VAR-${idx}`).trim().toUpperCase().replace(/\s+/g, '-');
+        const cleanVar = sanitizePlainText(v.variantCode || `VAR-${idx}`)
+          .toUpperCase()
+          .replace(/\s+/g, '-');
         finalSku = `${merchantPrefix}-${cleanBaseSku}-${cleanVar}`;
       }
-      const ean13 = v.barcode || `894${Date.now().toString().slice(-9)}${idx % 10}`;
+      const ean13 = sanitizePlainText(v.barcode) || `894${Date.now().toString().slice(-9)}${idx % 10}`;
+      const variantRawImage = v.imageUrl || (v.attributes as any)?.imageUrl;
+      const safeVariantImage =
+        this.sanitizeOptionalMediaUrl(variantRawImage, `variants[${idx}].imageUrl`) ||
+        sanitizedProductImage;
 
       return {
         id: v.id,
         sku: finalSku,
         barcode: ean13,
-        title: v.title,
+        title: sanitizePlainText(v.title) || v.title,
         price: v.price,
         wholesalePrice: v.wholesalePrice ?? v.price * 0.75,
-        defaultBinCode: v.defaultBinCode || 'A-01-01',
+        defaultBinCode: sanitizePlainText(v.defaultBinCode) || 'A-01-01',
         initialStock: Math.max(0, Number(v.initialStock) || 0),
-        imageUrl: v.imageUrl || (v.attributes as any)?.imageUrl || payload.imageUrl,
+        imageUrl: safeVariantImage,
         attributes: v.attributes || {},
       };
     });
 
+    const validatedImages = (payload.images || [])
+      .map((u, idx) => this.sanitizeOptionalMediaUrl(u, `images[${idx}]`))
+      .filter((u): u is string => Boolean(u));
+
     const allImages = Array.from(
       new Set(
         [
-          payload.imageUrl,
-          ...(payload.images || []),
+          sanitizedProductImage,
+          ...validatedImages,
           ...formattedVariants.map((fv) => fv.imageUrl),
-        ].filter((u): u is string => Boolean(u && u.trim()))
-      )
+        ].filter((u): u is string => Boolean(u && u.trim())),
+      ),
     );
 
     return this.inventoryRepo.updateProductWithVariants(productId, {
       merchantId: merchant.id,
-      title: payload.title,
-      description: payload.description,
+      title: cleanTitle,
+      description: cleanDescription,
       baseSku: payload.baseSku ? cleanBaseSku : undefined,
-      imageUrl: payload.imageUrl || allImages[0],
+      imageUrl: sanitizedProductImage || allImages[0],
       images: allImages,
-      status: payload.status,
+      status: payload.status ? sanitizePlainText(payload.status) : undefined,
       defaultLocationId: defaultLocation.id,
       variants: formattedVariants.length > 0 ? formattedVariants : undefined,
     });

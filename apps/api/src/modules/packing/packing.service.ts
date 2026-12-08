@@ -32,13 +32,18 @@ export class PackingService {
           include: {
             variant: {
               include: {
-                product: true,
+                product: {
+                  select: {
+                    title: true,
+                  },
+                },
               },
             },
           },
         },
       },
       orderBy: { createdAt: 'desc' },
+      take: 250,
     });
 
     return orders.map((o) => ({
@@ -222,6 +227,37 @@ export class PackingService {
       orderIds: uniqueOrderIds,
       packedAt: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
+  }
+
+  /**
+   * Fetch single order and items for packing station verification
+   */
+  async getOrderForPacking(orderId: string) {
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      include: {
+        items: {
+          include: {
+            variant: {
+              include: {
+                product: {
+                  select: {
+                    id: true,
+                    title: true,
+                    baseSku: true,
+                    imageUrl: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!order) {
+      throw new NotFoundException(`Order '${orderId}' not found.`);
+    }
+    return order;
   }
 
   /**

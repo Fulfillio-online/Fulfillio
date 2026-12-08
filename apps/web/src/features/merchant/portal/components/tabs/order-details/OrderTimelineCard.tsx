@@ -165,7 +165,7 @@ export function computeFulfillmentPipeline(
   }
 
   // Active Flow: 5 Steps
-  const step1Status: 'COMPLETED' = 'COMPLETED';
+  const step1Status = 'COMPLETED' as const;
   const step2Status: 'COMPLETED' | 'CURRENT' | 'PENDING' =
     activeStage > 2 ? 'COMPLETED' : activeStage === 2 ? 'CURRENT' : activeStage === 1 ? 'CURRENT' : 'PENDING';
   const step3Status: 'COMPLETED' | 'CURRENT' | 'PENDING' =

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import {
@@ -23,7 +24,11 @@ import {
   CreditCard,
 } from 'lucide-react';
 import { Modal } from '@/components/admin/AdminModal';
-import { DocumentViewerModal } from '@/components/ui';
+
+const DocumentViewerModal = dynamic(
+  () => import('@/components/ui/DocumentViewerModal').then((m) => m.DocumentViewerModal),
+  { ssr: false },
+);
 import { PaymentRequestsPagination } from '@/features/admin/payouts/components/PaymentRequestsPagination';
 import { useMerchantDirectory } from '@/features/admin/merchants/useMerchantDirectory';
 import { MerchantRecord } from '@/features/admin/merchants/types';
@@ -1155,17 +1160,19 @@ export function PaymentAccountVerificationsManager() {
       </Modal>
 
       {/* Cheque Document Viewer Modal */}
-      <DocumentViewerModal
-        isOpen={Boolean(chequePreviewMerchant)}
-        onClose={() => setChequePreviewMerchant(null)}
-        title={`Cheque Leaf · ${chequePreviewMerchant?.storeName || ''}`}
-        subtitle={
-          chequePreviewMerchant
-            ? `${chequePreviewMerchant.payoutAccount?.provider} — A/C: ${chequePreviewMerchant.payoutAccount?.accountNumber}`
-            : undefined
-        }
-        documentUrl={chequePreviewMerchant?.payoutAccount?.chequeLeafUrl}
-      />
+      {Boolean(chequePreviewMerchant) && (
+        <DocumentViewerModal
+          isOpen={Boolean(chequePreviewMerchant)}
+          onClose={() => setChequePreviewMerchant(null)}
+          title={`Cheque Leaf · ${chequePreviewMerchant?.storeName || ''}`}
+          subtitle={
+            chequePreviewMerchant
+              ? `${chequePreviewMerchant.payoutAccount?.provider} — A/C: ${chequePreviewMerchant.payoutAccount?.accountNumber}`
+              : undefined
+          }
+          documentUrl={chequePreviewMerchant?.payoutAccount?.chequeLeafUrl}
+        />
+      )}
     </div>
   );
 }

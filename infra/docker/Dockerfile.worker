@@ -42,6 +42,11 @@ RUN pnpm --filter=@fulfillio/contracts build
 RUN pnpm --filter=@fulfillio/shared build
 RUN pnpm --filter=@fulfillio/worker build
 
+# Prune devDependencies while keeping Prisma runtime client and Puppeteer
+RUN pnpm prune --prod --ignore-scripts
+RUN pnpm --filter=@fulfillio/api exec prisma generate
+RUN node -e "require('./apps/worker/node_modules/@prisma/client'); require('./apps/worker/node_modules/puppeteer'); require('./packages/contracts/dist/index.js'); require('./packages/shared/dist/index.js');"
+
 # Stage 2: Production Runner
 FROM base AS runner
 WORKDIR /app
@@ -52,9 +57,13 @@ RUN mkdir -p /app/uploads/invoices && chown -R node:node /app/uploads
 COPY --from=builder --chown=node:node /app/package.json ./package.json
 COPY --from=builder --chown=node:node /app/pnpm-workspace.yaml ./pnpm-workspace.yaml
 COPY --from=builder --chown=node:node /app/node_modules ./node_modules
-COPY --from=builder --chown=node:node /app/packages ./packages
-COPY --from=builder --chown=node:node /app/apps/worker ./apps/worker
-COPY --from=builder --chown=node:node /app/apps/api/node_modules ./apps/api/node_modules
+COPY --from=builder --chown=node:node /app/packages/contracts/package.json ./packages/contracts/package.json
+COPY --from=builder --chown=node:node /app/packages/contracts/dist ./packages/contracts/dist
+COPY --from=builder --chown=node:node /app/packages/shared/package.json ./packages/shared/package.json
+COPY --from=builder --chown=node:node /app/packages/shared/dist ./packages/shared/dist
+COPY --from=builder --chown=node:node /app/apps/worker/package.json ./apps/worker/package.json
+COPY --from=builder --chown=node:node /app/apps/worker/node_modules ./apps/worker/node_modules
+COPY --from=builder --chown=node:node /app/apps/worker/dist ./apps/worker/dist
 
 USER node
 

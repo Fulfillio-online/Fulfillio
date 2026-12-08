@@ -274,18 +274,15 @@ describe('OrderService Custom Order Selling Price Calculation', () => {
     const consumeCalls: any[] = [];
     const billingReversals: string[] = [];
     let currentStatus: string = 'ALLOCATED';
-    let rawSqlCalls = 0;
+    let lastUpdateData: any = null;
 
     const mockPrisma: any = {
       order: {
         update: async ({ data }: any) => {
           currentStatus = data.status;
-          return { id: 'ORD-RES-1', merchantId: 'm-1', status: data.status };
+          lastUpdateData = data;
+          return { id: 'ORD-RES-1', merchantId: 'm-1', ...data };
         },
-      },
-      $executeRaw: async () => {
-        rawSqlCalls += 1;
-        return 1;
       },
     };
 
@@ -340,10 +337,12 @@ describe('OrderService Custom Order Selling Price Calculation', () => {
       BadRequestException,
     );
 
-    // 4. ON_HOLD_STOCK cancel marks isRestocked = true ('N/A (No Stock Reserved)')
+    // 4. ON_HOLD_STOCK cancel marks isRestocked = true ('N/A (No Stock Reserved)') via typed Prisma update
     currentStatus = 'ON_HOLD_STOCK';
     const cancelRes: any = await service.cancelOrder('ORD-RES-1', 'Out of stock');
-    assert.equal(rawSqlCalls, 1);
+    assert.equal(lastUpdateData.isRestocked, true);
+    assert.equal(lastUpdateData.restockedBin, 'N/A (No Stock Reserved)');
+    assert.equal(lastUpdateData.cancelReason, 'Out of stock');
     assert.equal(cancelRes.isRestocked, true);
     assert.equal(cancelRes.restockedBin, 'N/A (No Stock Reserved)');
     assert.deepEqual(billingReversals, ['ORD-RES-1']);

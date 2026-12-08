@@ -17,6 +17,7 @@ export class MemoHeaderDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(2000000)
   logoUrl?: string;
 
   @IsOptional()
@@ -101,6 +102,7 @@ export class MemoLayoutDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(2000000)
   logoUrl?: string;
 
   @IsOptional()

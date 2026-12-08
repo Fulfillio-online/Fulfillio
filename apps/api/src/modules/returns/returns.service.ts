@@ -206,9 +206,9 @@ export class ReturnsService {
       return {
         totalReturnedOrders: 0,
         totalCancelledOrders: 0,
-        pendingRestockCount: 0,
-        restockedUnits: 0,
-        damagedUnits: 0,
+        totalDispatchedOrders: 0,
+        totalRestockedUnits: 0,
+        totalQuarantineUnits: 0,
         returnRate: 0,
       };
     }
@@ -239,33 +239,33 @@ export class ReturnsService {
     this.inFlightReturnOrders.add(stateOrder.id);
 
     try {
-      const recheck = await this.repository.findOrderReturnProcessingState(stateOrder.id);
-      if (recheck.alreadyProcessed) {
-        throw new BadRequestException(
-          `Return stock for order '${orderId}' has already been processed.`,
-        );
-      }
+      const order = await this.repository.runInTransaction(async (tx) => {
+        const markedOrder = await this.repository.markOrderReturned(stateOrder.id, tx, {
+          expectedPriorStatus: String(stateOrder.status),
+        });
+        const shouldReleaseReserved = [
+          'ALLOCATED',
+          'PICKING',
+          'PACKED',
+          'ON_HOLD_FRAUD',
+        ].includes((markedOrder as any).previousStatus || '');
 
-      const order = await this.repository.markOrderReturned(stateOrder.id);
-      const shouldReleaseReserved = [
-        'ALLOCATED',
-        'PICKING',
-        'PACKED',
-        'ON_HOLD_FRAUD',
-      ].includes((order as any).previousStatus || '');
+        for (const item of markedOrder.items) {
+          if (!item.variantId) continue;
+          await this.repository.restockOrQuarantineVariant(
+            markedOrder.merchantId,
+            markedOrder.id,
+            item.variantId,
+            item.quantity,
+            isUndamaged,
+            reasonNotes,
+            shouldReleaseReserved,
+            tx,
+          );
+        }
 
-      for (const item of order.items) {
-        if (!item.variantId) continue;
-        await this.repository.restockOrQuarantineVariant(
-          order.merchantId,
-          order.id,
-          item.variantId,
-          item.quantity,
-          isUndamaged,
-          reasonNotes,
-          shouldReleaseReserved,
-        );
-      }
+        return markedOrder;
+      });
 
       try {
         await this.billingService.reverseOrderEarning(
@@ -358,47 +358,48 @@ export class ReturnsService {
     this.inFlightReturnOrders.add(stateOrder.id);
 
     try {
-      const recheck = await this.repository.findOrderReturnProcessingState(stateOrder.id);
-      if (recheck.alreadyProcessed) {
-        throw new BadRequestException(
-          `Return stock for order '${orderId}' has already been processed.`,
-        );
-      }
+      const order = await this.repository.runInTransaction(async (tx) => {
+        const markedOrder = await this.repository.markOrderReturned(stateOrder.id, tx, {
+          expectedPriorStatus: String(stateOrder.status),
+        });
+        const shouldReleaseReserved = [
+          'ALLOCATED',
+          'PICKING',
+          'PACKED',
+          'ON_HOLD_FRAUD',
+        ].includes((markedOrder as any).previousStatus || '');
 
-      const order = await this.repository.markOrderReturned(stateOrder.id);
-      const shouldReleaseReserved = [
-        'ALLOCATED',
-        'PICKING',
-        'PACKED',
-        'ON_HOLD_FRAUD',
-      ].includes((order as any).previousStatus || '');
+        for (const d of decisions) {
+          const goodQty = Math.round(Number(d.restockGoodQty ?? d.restockQty) || 0);
+          const dmgQty = Math.round(Number(d.quarantineDamageQty ?? d.damagedQty) || 0);
+          if (goodQty > 0) {
+            await this.repository.restockOrQuarantineVariant(
+              markedOrder.merchantId,
+              markedOrder.id,
+              d.variantId,
+              goodQty,
+              true,
+              d.notes || 'QC Passed: Restocked to shelf',
+              shouldReleaseReserved,
+              tx,
+            );
+          }
+          if (dmgQty > 0) {
+            await this.repository.restockOrQuarantineVariant(
+              markedOrder.merchantId,
+              markedOrder.id,
+              d.variantId,
+              dmgQty,
+              false,
+              d.notes || 'QC Failed: Routed to Quarantine Bin',
+              shouldReleaseReserved,
+              tx,
+            );
+          }
+        }
 
-      for (const d of decisions) {
-        const goodQty = Math.round(Number(d.restockGoodQty ?? d.restockQty) || 0);
-        const dmgQty = Math.round(Number(d.quarantineDamageQty ?? d.damagedQty) || 0);
-        if (goodQty > 0) {
-          await this.repository.restockOrQuarantineVariant(
-            order.merchantId,
-            order.id,
-            d.variantId,
-            goodQty,
-            true,
-            d.notes || 'QC Passed: Restocked to shelf',
-            shouldReleaseReserved,
-          );
-        }
-        if (dmgQty > 0) {
-          await this.repository.restockOrQuarantineVariant(
-            order.merchantId,
-            order.id,
-            d.variantId,
-            dmgQty,
-            false,
-            d.notes || 'QC Failed: Routed to Quarantine Bin',
-            shouldReleaseReserved,
-          );
-        }
-      }
+        return markedOrder;
+      });
 
       try {
         await this.billingService.reverseOrderEarning(

@@ -57,9 +57,16 @@ export class ReturnsRepository {
     }
   }
 
-  async findOrderReturnProcessingState(orderId: string) {
+  async runInTransaction<T>(fn: (tx: any) => Promise<T>): Promise<T> {
+    if (typeof (this.prisma as any)?.$transaction === 'function') {
+      return this.prisma.$transaction((tx) => fn(tx));
+    }
+    return fn(this.prisma);
+  }
+
+  async findOrderReturnProcessingState(orderId: string, tx: any = this.prisma) {
     const cleanId = (orderId || '').replace(/^#/, '').trim();
-    const order = await this.prisma.order.findFirst({
+    const order = await tx.order.findFirst({
       where: {
         OR: [{ id: orderId }, { id: cleanId }, { externalOrderId: orderId }, { externalOrderId: cleanId }],
       },
@@ -69,8 +76,8 @@ export class ReturnsRepository {
       throw new NotFoundException(`Order '${orderId}' not found.`);
     }
     const existingLog =
-      typeof (this.prisma as any).inventoryAuditLog?.findFirst === 'function'
-        ? await (this.prisma as any).inventoryAuditLog.findFirst({
+      typeof tx.inventoryAuditLog?.findFirst === 'function'
+        ? await tx.inventoryAuditLog.findFirst({
             where: {
               referenceId: order.id,
               reason: {
@@ -83,20 +90,78 @@ export class ReturnsRepository {
     return { order, alreadyProcessed: order.status === 'RETURNED' && Boolean(existingLog) };
   }
 
-  async markOrderReturned(orderId: string) {
+  async markOrderReturned(
+    orderId: string,
+    tx: any = this.prisma,
+    options?: { expectedPriorStatus?: string },
+  ) {
     const cleanId = (orderId || '').replace(/^#/, '').trim();
-    const existing = await this.prisma.order.findFirst({
+    const initial = await tx.order.findFirst({
       where: {
         OR: [{ id: orderId }, { id: cleanId }, { externalOrderId: orderId }, { externalOrderId: cleanId }],
       },
       select: { id: true, status: true },
     });
-    if (!existing) {
+    if (!initial) {
       throw new NotFoundException(`Order '${orderId}' not found.`);
     }
-    const previousStatus = existing.status;
-    const updated = await this.prisma.order.update({
-      where: { id: existing.id },
+
+    let lockedStatus: string | undefined;
+    if (typeof tx.$queryRaw === 'function') {
+      const lockedRows = await tx.$queryRaw<Array<{ id: string; status: string }>>`
+        SELECT "id", "status" FROM "orders" WHERE "id" = ${initial.id} FOR UPDATE
+      `;
+      lockedStatus = lockedRows?.[0]?.status;
+    }
+
+    // Re-read authoritative order & audit state AFTER FOR UPDATE lock is acquired
+    const existing = await tx.order.findFirst({
+      where: {
+        OR: [{ id: initial.id }, { id: cleanId }, { externalOrderId: orderId }, { externalOrderId: cleanId }],
+      },
+      select: { id: true, status: true, isRestocked: true },
+    });
+    const currentStatus = String(lockedStatus ?? existing?.status ?? initial.status);
+
+    const disallowedRtoStatuses = ['CANCELLED', 'ON_HOLD_STOCK', 'PENDING'];
+    if (disallowedRtoStatuses.includes(currentStatus)) {
+      throw new BadRequestException(
+        `Cannot process return for order '${orderId}' in status '${currentStatus}'.`,
+      );
+    }
+
+    const existingLog =
+      typeof tx.inventoryAuditLog?.findFirst === 'function'
+        ? await tx.inventoryAuditLog.findFirst({
+            where: {
+              referenceId: initial.id,
+              reason: {
+                in: [StockMovementReason.RETURN_RESTOCK, StockMovementReason.DAMAGED_QUARANTINE],
+              },
+            },
+            select: { id: true },
+          })
+        : null;
+
+    const transitionedConcurrently =
+      (options?.expectedPriorStatus &&
+        options.expectedPriorStatus !== 'RETURNED' &&
+        currentStatus === 'RETURNED') ||
+      (initial.status !== 'RETURNED' && currentStatus === 'RETURNED');
+
+    if (
+      transitionedConcurrently ||
+      existing?.isRestocked === true ||
+      (currentStatus === 'RETURNED' && Boolean(existingLog))
+    ) {
+      throw new BadRequestException(
+        `Return stock for order '${orderId}' has already been processed.`,
+      );
+    }
+
+    const previousStatus = currentStatus;
+    const updated = await tx.order.update({
+      where: { id: initial.id },
       data: { status: 'RETURNED', returnedAt: new Date() },
       include: { items: true },
     });
@@ -543,11 +608,12 @@ export class ReturnsRepository {
     isUndamaged: boolean,
     reasonNotes?: string,
     releaseReservedFirst: boolean = false,
+    txClient?: any,
   ) {
     const qty = Math.max(0, Number(quantity) || 0);
     if (qty <= 0) return;
 
-    return this.prisma.$transaction(async (tx) => {
+    const executeOnTx = async (tx: any) => {
       const existingItems = await tx.inventoryItem.findMany({
         where: { variantId },
         include: { location: true },
@@ -627,6 +693,11 @@ export class ReturnsRepository {
               : 'Damaged return routed to warehouse quarantine bin'),
         },
       });
-    });
+    };
+
+    if (txClient) {
+      return executeOnTx(txClient);
+    }
+    return this.runInTransaction(executeOnTx);
   }
 }

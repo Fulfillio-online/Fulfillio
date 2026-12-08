@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { X, Play, Loader2, CheckCircle2, AlertTriangle, KeyRound, Globe } from 'lucide-react';
 import { ApiEndpointDoc } from './types';
+import { sanitizeSafeHref } from '@/lib/urlSafety';
 
 interface ApiPlaygroundModalProps {
   endpoint: ApiEndpointDoc | null;
@@ -49,7 +50,10 @@ export function ApiPlaygroundModal({
   if (!endpoint) return null;
 
   const hasBody = ['POST', 'PUT', 'PATCH'].includes(endpoint.method);
-  const targetUrl = `${baseUrl.replace(/\/$/, '')}${resolvedPath.startsWith('/') ? resolvedPath : `/${resolvedPath}`}`;
+  const rawTargetUrl = `${baseUrl.replace(/\/$/, '')}${resolvedPath.startsWith('/') ? resolvedPath : `/${resolvedPath}`}`;
+  const isSafeTarget =
+    (rawTargetUrl.startsWith('/') && !rawTargetUrl.startsWith('//') && !rawTargetUrl.includes('\\')) ||
+    Boolean(sanitizeSafeHref(rawTargetUrl) && /^https?:\/\//i.test(rawTargetUrl));
 
   const handleRun = async () => {
     setLoading(true);
@@ -57,6 +61,12 @@ export function ApiPlaygroundModal({
     setResponseBody('');
     setResponseStatus(null);
     const start = performance.now();
+
+    if (!isSafeTarget) {
+      setErrorMsg('Blocked unsafe request URL. Only HTTP(S) or relative /api paths are allowed.');
+      setLoading(false);
+      return;
+    }
 
     try {
       const headers: Record<string, string> = {
@@ -75,7 +85,7 @@ export function ApiPlaygroundModal({
         }
       }
 
-      const res = await fetch(targetUrl, {
+      const res = await fetch(rawTargetUrl, {
         method: endpoint.method,
         headers,
         body: hasBody && bodyText.trim() ? bodyText : undefined,

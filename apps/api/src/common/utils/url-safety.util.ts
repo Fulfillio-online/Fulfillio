@@ -18,6 +18,22 @@ const SAFE_DATA_IMAGE_REGEX =
 const SAFE_DATA_PDF_REGEX =
   /^data:application\/pdf;base64,[A-Za-z0-9+/]+=*$/i;
 const CONTROL_CHAR_REGEX = /[\u0000-\u001f\u007f]/;
+const PLAIN_TEXT_CONTROL_CHARS_NO_NEWLINE = /[\u0000-\u001f\u007f]/g;
+const PLAIN_TEXT_CONTROL_CHARS_KEEP_NEWLINE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+
+/**
+ * Strips NUL bytes and unsafe ASCII control characters from plain-text inputs.
+ */
+export function sanitizePlainText(
+  raw: unknown,
+  options?: { preserveNewlines?: boolean },
+): string {
+  if (raw === null || raw === undefined) return '';
+  const pattern = options?.preserveNewlines
+    ? PLAIN_TEXT_CONTROL_CHARS_KEEP_NEWLINE
+    : PLAIN_TEXT_CONTROL_CHARS_NO_NEWLINE;
+  return String(raw).replace(pattern, '').trim();
+}
 
 function isSafeRelativeUploadPath(raw: string): boolean {
   if (!raw.startsWith('/uploads/')) return false;

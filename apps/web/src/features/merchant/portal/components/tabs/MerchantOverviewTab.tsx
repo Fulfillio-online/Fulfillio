@@ -28,7 +28,7 @@ import {
 import { MerchantTab, MerchantOrderItem } from '../../types';
 import { useMerchant } from '../../MerchantContext';
 import { useMerchantEarnings } from '@/lib/hooks/useBilling';
-import { MiniSparkline } from '@/features/admin/finance/components/MuiFinanceCharts';
+import { MiniSparkline } from '@/components/ui/MiniSparkline';
 import type { MerchantVelocityPoint } from './MuiMerchantCharts';
 
 const MuiMerchantSalesChart = dynamic(

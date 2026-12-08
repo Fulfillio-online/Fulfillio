@@ -16,6 +16,18 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1536M
+        reservations:
+          memory: 512M
     networks:
       - fulfillio-network
 
@@ -36,23 +48,70 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+        reservations:
+          memory: 128M
     networks:
       - fulfillio-network
 
-  # Reverse Proxy with automatic HTTPS for fulfillio.online
-  caddy:
-    image: caddy:2-alpine
-    container_name: fulfillio-caddy
+  # NestJS Modular Monolith API
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.api
+    container_name: fulfillio-api
     restart: unless-stopped
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     ports:
-      - "80:80"
-      - "443:443"
+      - "127.0.0.1:4000:4000"
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      TRUST_PROXY: ${TRUST_PROXY:-true}
+      USE_PRISMA_MIGRATE: ${USE_PRISMA_MIGRATE:-false}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-fulfillio}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@postgres:5432/${POSTGRES_DB:-fulfillio_db}?schema=public
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      JWT_SECRET: ${JWT_SECRET:-}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-}
+      COURIER_ENCRYPTION_KEY: ${COURIER_ENCRYPTION_KEY:-}
+      CORS_ORIGIN: ${CORS_ORIGIN:-https://fulfillio.online}
+      INVOICES_DIR: /app/uploads/invoices
     volumes:
-      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
+      - invoices_data:/app/uploads/invoices
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start-period: 25s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 1536M
+        reservations:
+          memory: 512M
     networks:
       - fulfillio-network
 
@@ -79,12 +138,109 @@ services:
       PATHAO_CLIENT_SECRET: ${PATHAO_CLIENT_SECRET:-}
       REDX_API_TOKEN: ${REDX_API_TOKEN:-}
     volumes:
-      - ./uploads/invoices:/app/uploads/invoices
+      - invoices_data:/app/uploads/invoices
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "const net=require('net');const s=net.createConnection({host:process.env.REDIS_HOST||'redis',port:Number(process.env.REDIS_PORT)||6379});s.setTimeout(3000);s.on('connect',()=>{s.destroy();process.exit(0);});s.on('timeout',()=>{s.destroy();process.exit(1);});s.on('error',()=>process.exit(1));"]
+      interval: 30s
+      timeout: 5s
+      start-period: 15s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 1536M
+        reservations:
+          memory: 512M
+    networks:
+      - fulfillio-network
+
+  # Next.js 15 Standalone Frontend
+  web:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.web
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://api.fulfillio.online/api}
+        NEXT_PUBLIC_APP_DOMAIN: ${NEXT_PUBLIC_APP_DOMAIN:-fulfillio.online}
+        INTERNAL_API_URL: ${INTERNAL_API_URL:-http://api:4000/api}
+    container_name: fulfillio-web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOSTNAME: 0.0.0.0
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://api.fulfillio.online/api}
+      NEXT_PUBLIC_APP_DOMAIN: ${NEXT_PUBLIC_APP_DOMAIN:-fulfillio.online}
+      INTERNAL_API_URL: ${INTERNAL_API_URL:-http://api:4000/api}
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start-period: 20s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1024M
+        reservations:
+          memory: 256M
+    networks:
+      - fulfillio-network
+
+  # Reverse Proxy with automatic HTTPS for fulfillio.online
+  caddy:
+    image: caddy:2-alpine
+    container_name: fulfillio-caddy
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      start-period: 10s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+        reservations:
+          memory: 64M
     networks:
       - fulfillio-network
 
@@ -93,6 +249,7 @@ volumes:
   redis_data:
   caddy_data:
   caddy_config:
+  invoices_data:
 
 networks:
   fulfillio-network:

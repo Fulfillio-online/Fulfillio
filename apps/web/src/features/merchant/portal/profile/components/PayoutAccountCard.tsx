@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   CreditCard,
   Eye,
@@ -15,7 +16,12 @@ import {
   PlusCircle,
 } from 'lucide-react';
 import { PayoutAccount } from '../types';
-import { VerificationStatusBadge, DocumentViewerModal } from '@/components/ui';
+import { VerificationStatusBadge } from '@/components/ui/VerificationStatusBadge';
+
+const DocumentViewerModal = dynamic(
+  () => import('@/components/ui/DocumentViewerModal').then((m) => m.DocumentViewerModal),
+  { ssr: false },
+);
 
 interface PayoutAccountCardProps {
   payoutAccount: PayoutAccount;
@@ -285,13 +291,15 @@ export function PayoutAccountCard({
       )}
 
       {/* Cheque Document Viewer Modal */}
-      <DocumentViewerModal
-        isOpen={isViewerOpen}
-        onClose={() => setIsViewerOpen(false)}
-        title="Disbursement Bank Cheque Leaf"
-        subtitle={`Submitted for ${payoutAccount.accountHolder} (${payoutAccount.provider})`}
-        documentUrl={payoutAccount.chequeLeafUrl}
-      />
+      {isViewerOpen && (
+        <DocumentViewerModal
+          isOpen={isViewerOpen}
+          onClose={() => setIsViewerOpen(false)}
+          title="Disbursement Bank Cheque Leaf"
+          subtitle={`Submitted for ${payoutAccount.accountHolder} (${payoutAccount.provider})`}
+          documentUrl={payoutAccount.chequeLeafUrl}
+        />
+      )}
     </div>
   );
 }

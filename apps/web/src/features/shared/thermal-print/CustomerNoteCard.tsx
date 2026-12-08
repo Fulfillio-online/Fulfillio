@@ -2,6 +2,8 @@
 
 import React from 'react';
 import type { CustomerNoteDesignPreset } from './customerNoteDesigns';
+import { NOTE_FONT_FAMILIES, NOTE_FONT_VARIABLES_CLASS } from './noteFonts';
+import { sanitizeSafeMediaSrc } from '@/lib/urlSafety';
 
 export type CustomerNoteTheme = 'botanical' | 'editorial' | 'thermal';
 export type CustomerNoteFont = 'signature' | 'natural' | 'calligraphy';
@@ -40,19 +42,19 @@ export const CUSTOMER_NOTE_FONT_STACKS: Record<
   signature: {
     label: 'Signature Script',
     subtitle: 'Warm flowing cursive',
-    family: "'Dancing Script', 'Galada', 'Segoe Script', cursive",
+    family: NOTE_FONT_FAMILIES.signature,
     lineHeight: 1.48,
   },
   natural: {
     label: 'Natural Pen',
     subtitle: 'Personal hand-penned feel',
-    family: "'Caveat', 'Atma', 'Segoe Script', cursive",
+    family: NOTE_FONT_FAMILIES.natural,
     lineHeight: 1.42,
   },
   calligraphy: {
     label: 'Royal Calligraphy',
     subtitle: 'Luxury boutique script',
-    family: "'Great Vibes', 'Galada', 'Brush Script MT', cursive",
+    family: NOTE_FONT_FAMILIES.calligraphy,
     lineHeight: 1.55,
   },
 };
@@ -75,7 +77,7 @@ export const CUSTOMER_NOTE_THEMES: Record<
   },
 };
 
-const SERIF_FONT = "'Cormorant Garamond', Georgia, 'Times New Roman', serif";
+const SERIF_FONT = NOTE_FONT_FAMILIES.serif;
 
 function computeBodyFontSize(text: string, font: CustomerNoteFont): number {
   const len = (text || '').trim().length;
@@ -294,14 +296,14 @@ export function CustomerNoteCard({
     design?.eyebrowText?.trim() || (isEditorial ? 'Personal Message' : 'With Love & Care');
   const headingLabel = design?.headingText?.trim() || 'A Note For You';
   const signoffLabel = design?.signoffLabel?.trim() || 'Warmly,';
-  const backgroundImageUrl = design?.backgroundImageUrl?.trim();
+  const backgroundImageUrl = sanitizeSafeMediaSrc(design?.backgroundImageUrl);
 
   const resolvedSender = (senderName || storeName || '').trim();
   const monogram = getInitials(resolvedSender || recipientName);
 
   return (
     <div
-      className="mx-auto select-none overflow-hidden shadow-2xl print:shadow-none"
+      className={`mx-auto select-none overflow-hidden shadow-2xl print:shadow-none ${NOTE_FONT_VARIABLES_CLASS}`}
       style={{
         width: '384px',
         height: '576px',
@@ -319,7 +321,7 @@ export function CustomerNoteCard({
           style={{
             position: 'absolute',
             inset: 0,
-            backgroundImage: `url(${backgroundImageUrl})`,
+            backgroundImage: `url("${backgroundImageUrl.replace(/"/g, '%22')}")`,
             backgroundSize: 'cover',
             backgroundPosition: 'center',
             opacity: 0.24,

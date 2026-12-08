@@ -1,6 +1,8 @@
-import { Injectable, NestMiddleware, UnauthorizedException } from '@nestjs/common';
+import { Injectable, NestMiddleware, Optional, UnauthorizedException } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { RedisService } from '../../../redis/redis.service';
+import { resolveApprovedMerchantByApiKeyHash } from '../guards/api-key-lookup.util';
 
 /**
  * Global middleware that resolves X-Fulfillio-Api-Key / X-Api-Key headers
@@ -11,7 +13,10 @@ import { PrismaService } from '../../../prisma/prisma.service';
  */
 @Injectable()
 export class ApiKeyContextMiddleware implements NestMiddleware {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly redis?: RedisService,
+  ) {}
 
   async use(req: any, _res: any, next: () => void) {
     const rawKey = req.headers?.['x-fulfillio-api-key'] || req.headers?.['x-api-key'];
@@ -23,12 +28,7 @@ export class ApiKeyContextMiddleware implements NestMiddleware {
 
     const hashedKey = crypto.createHash('sha256').update(apiKey.trim()).digest('hex');
 
-    const merchant = await this.prisma.merchant.findFirst({
-      where: {
-        apiKeyHash: hashedKey,
-        status: 'APPROVED',
-      },
-    });
+    const merchant = await resolveApprovedMerchantByApiKeyHash(hashedKey, this.prisma, this.redis);
 
     if (!merchant) {
       throw new UnauthorizedException('Invalid or inactive X-Fulfillio-Api-Key');

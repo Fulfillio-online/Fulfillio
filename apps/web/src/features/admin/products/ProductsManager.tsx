@@ -1311,7 +1311,7 @@ syncAdminProductsToMerchant(next);
 
     setProducts((prev) => {
       const next = prev.map((p) => {
-        let updated = { ...p };
+        const updated = { ...p };
         if (approvedProductIds.has(p.id)) {
           updated.status = 'APPROVED';
           updated.binCode = p.binCode && p.binCode !== 'Pending Approval' ? p.binCode : bins[0]?.code || 'A-01-02';
@@ -1437,7 +1437,7 @@ syncAdminProductsToMerchant(next);
     const prod = products.find((p) => p.id === productId);
     if (!prod) return;
 
-    let updatedStock = prod.stock + quantity;
+    const updatedStock = prod.stock + quantity;
 
     setProducts((prev) => {
       const next = prev.map((p) =>

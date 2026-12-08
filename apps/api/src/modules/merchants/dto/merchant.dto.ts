@@ -80,10 +80,12 @@ export class UpdateMerchantProfileDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(2000000)
   logoUrl?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(2000000)
   avatarUrl?: string;
 
   @IsOptional()

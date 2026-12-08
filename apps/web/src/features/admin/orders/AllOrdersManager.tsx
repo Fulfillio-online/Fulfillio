@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo, useEffect } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   Boxes,
@@ -31,9 +32,21 @@ import {
   AllOrdersProductsSummary,
   buildProductSummaryRows,
 } from './components/all/AllOrdersProductsSummary';
-import { CreateOrderModal } from './components/modals/CreateOrderModal';
-import { MemoPreviewModal } from './components/modals/MemoPreviewModal';
-import { IsolatedPrintPortal } from './components/print/IsolatedPrintPortal';
+const CreateOrderModal = dynamic(
+  () => import('./components/modals/CreateOrderModal').then((m) => m.CreateOrderModal),
+  { ssr: false },
+);
+
+const MemoPreviewModal = dynamic(
+  () => import('./components/modals/MemoPreviewModal').then((m) => m.MemoPreviewModal),
+  { ssr: false },
+);
+
+const IsolatedPrintPortal = dynamic(
+  () =>
+    import('./components/print/IsolatedPrintPortal').then((m) => m.IsolatedPrintPortal),
+  { ssr: false },
+);
 import {
   fetchOrdersFromDatabase,
   reconcileAdminOrdersWithMerchant,
@@ -843,23 +856,29 @@ export function AllOrdersManager({
       )}
 
       {/* Modals & Print Portal */}
-      <CreateOrderModal
-        isOpen={isCreateModalOpen}
-        onClose={() => setIsCreateModalOpen(false)}
-        ordersCount={orders.length}
-        onCreateOrder={handleCreateOrder}
-      />
+      {isCreateModalOpen && (
+        <CreateOrderModal
+          isOpen={isCreateModalOpen}
+          onClose={() => setIsCreateModalOpen(false)}
+          ordersCount={orders.length}
+          onCreateOrder={handleCreateOrder}
+        />
+      )}
 
-      <MemoPreviewModal
-        isOpen={Boolean(previewMemoOrder)}
-        onClose={() => setPreviewMemoOrder(null)}
-        order={previewMemoOrder}
-        onPrint={() => {
-          if (previewMemoOrder) handlePrintMemoOrder(previewMemoOrder);
-        }}
-      />
+      {Boolean(previewMemoOrder) && (
+        <MemoPreviewModal
+          isOpen={Boolean(previewMemoOrder)}
+          onClose={() => setPreviewMemoOrder(null)}
+          order={previewMemoOrder}
+          onPrint={() => {
+            if (previewMemoOrder) handlePrintMemoOrder(previewMemoOrder);
+          }}
+        />
+      )}
 
-      <IsolatedPrintPortal printMode={printMode} orders={printingOrders} />
+      {Boolean(printMode) && printingOrders.length > 0 && (
+        <IsolatedPrintPortal printMode={printMode} orders={printingOrders} />
+      )}
     </div>
   );
 }

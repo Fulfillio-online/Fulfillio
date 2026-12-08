@@ -138,6 +138,7 @@ export class CompletePayoutRequestDto {
 
   @IsString()
   @IsNotEmpty()
+  @MaxLength(10000000)
   proofDocumentUrl: string;
 
   @IsOptional()
@@ -216,6 +217,7 @@ export class RecordDisbursementDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(10000000)
   proofDocumentUrl?: string;
 
   @IsOptional()

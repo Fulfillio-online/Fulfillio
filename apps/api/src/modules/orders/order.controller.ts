@@ -19,6 +19,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { JwtOrApiKeyGuard } from '../auth/guards/jwt-or-api-key.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { RateLimit } from '../../common/decorators/rate-limit.decorator';
 import {
   isStaffRole,
   requireScopedMerchant,
@@ -185,6 +186,7 @@ export class OrderController {
    * (Declared before :id route to ensure clean route matching)
    */
   @Get('fraud-check/:phone')
+  @RateLimit({ limit: 30, windowMs: 60_000, scope: 'orders:fraud-check' })
   @Roles(
     UserRole.SUPER_ADMIN,
     UserRole.WAREHOUSE_OPERATOR,

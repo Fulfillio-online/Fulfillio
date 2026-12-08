@@ -3,7 +3,6 @@
 import React, { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { AlertCircle, CheckCircle2, RefreshCw } from 'lucide-react';
-import { QueryProvider } from '@/lib/providers/QueryProvider';
 import { MerchantProvider, useMerchant } from '@/features/merchant/portal/MerchantContext';
 import { MerchantSidebar } from '@/features/merchant/portal/components/MerchantSidebar';
 import { MerchantHeader } from '@/features/merchant/portal/components/MerchantHeader';
@@ -124,10 +123,8 @@ export default function MerchantLayout({ children }: { children: React.ReactNode
   }
 
   return (
-    <QueryProvider>
-      <MerchantProvider>
-        <MerchantLayoutInner>{children}</MerchantLayoutInner>
-      </MerchantProvider>
-    </QueryProvider>
+    <MerchantProvider>
+      <MerchantLayoutInner>{children}</MerchantLayoutInner>
+    </MerchantProvider>
   );
 }

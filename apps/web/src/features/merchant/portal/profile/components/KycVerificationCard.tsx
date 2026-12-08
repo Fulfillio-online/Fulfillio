@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   ShieldCheck,
   Eye,
@@ -13,7 +14,12 @@ import {
   XCircle,
 } from 'lucide-react';
 import { KycDocumentData } from '../types';
-import { VerificationStatusBadge, DocumentViewerModal } from '@/components/ui';
+import { VerificationStatusBadge } from '@/components/ui/VerificationStatusBadge';
+
+const DocumentViewerModal = dynamic(
+  () => import('@/components/ui/DocumentViewerModal').then((m) => m.DocumentViewerModal),
+  { ssr: false },
+);
 
 interface KycVerificationCardProps {
   kycData?: KycDocumentData;

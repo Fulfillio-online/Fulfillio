@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   AlertTriangle,
@@ -35,13 +36,25 @@ import { OrdersPickTab } from './components/tabs/OrdersPickTab';
 import { OrdersPackTab } from './components/tabs/OrdersPackTab';
 import { OrdersDispatchTab } from './components/tabs/OrdersDispatchTab';
 import { ActionConfirmModal } from './components/modals/ActionConfirmModal';
-import { MemoPreviewModal } from './components/modals/MemoPreviewModal';
-import { CustomerNotePrintModal } from './components/modals/CustomerNotePrintModal';
-import {
-  IsolatedPrintMode,
-  IsolatedPrintPortal,
-} from './components/print/IsolatedPrintPortal';
+import type { IsolatedPrintMode } from './components/print/IsolatedPrintPortal';
 import type { CustomerNotePrintOptions } from '@/features/shared/thermal-print/CustomerNoteCard';
+
+const MemoPreviewModal = dynamic(
+  () => import('./components/modals/MemoPreviewModal').then((m) => m.MemoPreviewModal),
+  { ssr: false },
+);
+
+const CustomerNotePrintModal = dynamic(
+  () =>
+    import('./components/modals/CustomerNotePrintModal').then((m) => m.CustomerNotePrintModal),
+  { ssr: false },
+);
+
+const IsolatedPrintPortal = dynamic(
+  () =>
+    import('./components/print/IsolatedPrintPortal').then((m) => m.IsolatedPrintPortal),
+  { ssr: false },
+);
 import {
   reconcileAdminOrdersWithMerchant,
   refreshLocalOrderBinsFromCatalog,
@@ -1698,41 +1711,47 @@ export function OrdersPipelineManager({
         onConfirm={handleConfirmAction}
       />
 
-      <MemoPreviewModal
-        isOpen={Boolean(previewMemoOrder)}
-        onClose={() => setPreviewMemoOrder(null)}
-        order={previewMemoOrder}
-        onCustomizeNoteDesign={(ord) => {
-          setPreviewMemoOrder(null);
-          setPreviewNoteOrder(ord);
-        }}
-        onPrint={() => {
-          if (!previewMemoOrder) return;
-          const targetOrder = previewMemoOrder;
-          setPreviewMemoOrder(null);
-          if (targetOrder.stage === 'PACK') {
-            setPendingAction({ type: 'PRINT_AND_PACK', orders: [targetOrder] });
-            return;
-          }
-          triggerIsolatedPrint('MEMOS', [targetOrder]);
-        }}
-      />
+      {Boolean(previewMemoOrder) && (
+        <MemoPreviewModal
+          isOpen={Boolean(previewMemoOrder)}
+          onClose={() => setPreviewMemoOrder(null)}
+          order={previewMemoOrder}
+          onCustomizeNoteDesign={(ord) => {
+            setPreviewMemoOrder(null);
+            setPreviewNoteOrder(ord);
+          }}
+          onPrint={() => {
+            if (!previewMemoOrder) return;
+            const targetOrder = previewMemoOrder;
+            setPreviewMemoOrder(null);
+            if (targetOrder.stage === 'PACK') {
+              setPendingAction({ type: 'PRINT_AND_PACK', orders: [targetOrder] });
+              return;
+            }
+            triggerIsolatedPrint('MEMOS', [targetOrder]);
+          }}
+        />
+      )}
 
-      <CustomerNotePrintModal
-        isOpen={Boolean(previewNoteOrder) || isNoteDesignStudioOpen}
-        onClose={() => {
-          setPreviewNoteOrder(null);
-          setIsNoteDesignStudioOpen(false);
-        }}
-        order={previewNoteOrder}
-        onPrintNote={handlePrintCustomerNote}
-      />
+      {(Boolean(previewNoteOrder) || isNoteDesignStudioOpen) && (
+        <CustomerNotePrintModal
+          isOpen={Boolean(previewNoteOrder) || isNoteDesignStudioOpen}
+          onClose={() => {
+            setPreviewNoteOrder(null);
+            setIsNoteDesignStudioOpen(false);
+          }}
+          order={previewNoteOrder}
+          onPrintNote={handlePrintCustomerNote}
+        />
+      )}
 
-      <IsolatedPrintPortal
-        printMode={printMode}
-        orders={printingOrders}
-        customerNoteOptions={customerNotePrintOptions}
-      />
+      {Boolean(printMode) && printingOrders.length > 0 && (
+        <IsolatedPrintPortal
+          printMode={printMode}
+          orders={printingOrders}
+          customerNoteOptions={customerNotePrintOptions}
+        />
+      )}
     </div>
   );
 }

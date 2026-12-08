@@ -31,7 +31,7 @@ import {
   PerformanceTrendChart,
   MerchantBreakdownTable,
 } from './components/OrderVolumeAndMerchantsSection';
-import { MiniSparkline } from './components/MuiFinanceCharts';
+import { MiniSparkline } from '@/components/ui/MiniSparkline';
 import { FinanceEntryModal } from './components/modals/FinanceEntryModal';
 
 const PRESET_OPTIONS: Array<{ id: FinanceTimeframePreset; label: string }> = [

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   Download,
   RefreshCw,
@@ -23,18 +24,40 @@ import {
   useCancelPayoutRequest,
 } from '@/lib/hooks/useBilling';
 import { getActiveMerchantSession } from '@/lib/warehouseSync';
-import {
-  PayoutDigitalProofModal,
-  PayoutDigitalProofData,
-} from '@/components/billing/PayoutDigitalProofModal';
+import type { PayoutDigitalProofData } from '@/components/billing/PayoutDigitalProofModal';
 import { PayoutAccount } from '../../types';
 import { EarningsWalletBanner } from '../billing/EarningsWalletBanner';
 import { EarningsKpiCards } from '../billing/EarningsKpiCards';
-import { EarningsOverviewChart } from '../billing/EarningsOverviewChart';
 import { EarningsOrdersTable } from '../billing/EarningsOrdersTable';
 import { PayoutHistorySection } from '../billing/PayoutHistorySection';
-import { RequestPayoutModal } from '../billing/RequestPayoutModal';
-import { ManagePayoutAccountModal } from '../billing/ManagePayoutAccountModal';
+
+const EarningsOverviewChart = dynamic(
+  () => import('../billing/EarningsOverviewChart').then((m) => m.EarningsOverviewChart),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-[320px] w-full rounded-2xl bg-slate-100/70 dark:bg-navy-800/50 animate-pulse" />
+    ),
+  },
+);
+
+const RequestPayoutModal = dynamic(
+  () => import('../billing/RequestPayoutModal').then((m) => m.RequestPayoutModal),
+  { ssr: false },
+);
+
+const ManagePayoutAccountModal = dynamic(
+  () => import('../billing/ManagePayoutAccountModal').then((m) => m.ManagePayoutAccountModal),
+  { ssr: false },
+);
+
+const PayoutDigitalProofModal = dynamic(
+  () =>
+    import('@/components/billing/PayoutDigitalProofModal').then(
+      (m) => m.PayoutDigitalProofModal,
+    ),
+  { ssr: false },
+);
 
 interface MerchantBillingTabProps {
   merchantCode?: string;
@@ -475,31 +498,37 @@ export function MerchantBillingTab({
       />
 
       {/* Request Payout Modal */}
-      <RequestPayoutModal
-        isOpen={isRequestModalOpen}
-        onClose={() => setIsRequestModalOpen(false)}
-        availableBalance={summary.availableBalance}
-        readyToClaim={summary.readyToClaim}
-        withdrawableTotal={summary.withdrawableTotal}
-        minPayoutAmount={merchant.minPayoutAmount}
-        payoutAccount={resolvedPayoutAccount}
-        onSubmit={handleSubmitPayoutRequest}
-      />
+      {isRequestModalOpen && (
+        <RequestPayoutModal
+          isOpen={isRequestModalOpen}
+          onClose={() => setIsRequestModalOpen(false)}
+          availableBalance={summary.availableBalance}
+          readyToClaim={summary.readyToClaim}
+          withdrawableTotal={summary.withdrawableTotal}
+          minPayoutAmount={merchant.minPayoutAmount}
+          payoutAccount={resolvedPayoutAccount}
+          onSubmit={handleSubmitPayoutRequest}
+        />
+      )}
 
       {/* Manage Payout Account Modal */}
-      <ManagePayoutAccountModal
-        isOpen={isAccountModalOpen}
-        onClose={() => setIsAccountModalOpen(false)}
-        payoutAccount={resolvedPayoutAccount}
-        onSave={handleSaveAccount}
-      />
+      {isAccountModalOpen && (
+        <ManagePayoutAccountModal
+          isOpen={isAccountModalOpen}
+          onClose={() => setIsAccountModalOpen(false)}
+          payoutAccount={resolvedPayoutAccount}
+          onSave={handleSaveAccount}
+        />
+      )}
 
       {/* Digital Proof Modal */}
-      <PayoutDigitalProofModal
-        isOpen={Boolean(activeProof)}
-        onClose={() => setActiveProof(null)}
-        proof={activeProof}
-      />
+      {Boolean(activeProof) && (
+        <PayoutDigitalProofModal
+          isOpen={Boolean(activeProof)}
+          onClose={() => setActiveProof(null)}
+          proof={activeProof}
+        />
+      )}
     </div>
   );
 }

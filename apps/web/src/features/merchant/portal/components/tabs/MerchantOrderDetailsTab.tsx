@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -18,7 +19,11 @@ import { OrderItemsCard } from './order-details/OrderItemsCard';
 import { OrderCustomerShippingCard } from './order-details/OrderCustomerShippingCard';
 import { OrderPaymentCard } from './order-details/OrderPaymentCard';
 import { OrderTimelineCard } from './order-details/OrderTimelineCard';
-import { CancelOrderModal } from './order-details/CancelOrderModal';
+
+const CancelOrderModal = dynamic(
+  () => import('./order-details/CancelOrderModal').then((m) => m.CancelOrderModal),
+  { ssr: false },
+);
 
 interface MerchantOrderDetailsTabProps {
   order: MerchantOrderItem;
@@ -371,18 +376,20 @@ export function MerchantOrderDetailsTab({
       </div>
 
       {/* Cancel Order Confirmation Modal */}
-      <CancelOrderModal
-        isOpen={isCancelConfirmOpen}
-        orderNumber={order.orderNumber || `#${order.id}`}
-        customerName={order.customer}
-        amount={order.amount}
-        qty={order.qty}
-        onClose={() => setIsCancelConfirmOpen(false)}
-        onConfirm={async (reason) => {
-          await onCancelOrder(order.orderNumber || order.id, reason);
-          setIsCancelConfirmOpen(false);
-        }}
-      />
+      {isCancelConfirmOpen && (
+        <CancelOrderModal
+          isOpen={isCancelConfirmOpen}
+          orderNumber={order.orderNumber || `#${order.id}`}
+          customerName={order.customer}
+          amount={order.amount}
+          qty={order.qty}
+          onClose={() => setIsCancelConfirmOpen(false)}
+          onConfirm={async (reason) => {
+            await onCancelOrder(order.orderNumber || order.id, reason);
+            setIsCancelConfirmOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }

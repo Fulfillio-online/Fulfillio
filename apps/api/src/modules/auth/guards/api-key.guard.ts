@@ -1,11 +1,16 @@
-import { Injectable, CanActivate, ExecutionContext, UnauthorizedException } from '@nestjs/common';
+import { Injectable, CanActivate, ExecutionContext, Optional, UnauthorizedException } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { UserRole } from '@fulfillio/contracts';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { RedisService } from '../../../redis/redis.service';
+import { resolveApprovedMerchantByApiKeyHash } from './api-key-lookup.util';
 
 @Injectable()
 export class ApiKeyGuard implements CanActivate {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly redis?: RedisService,
+  ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest();
@@ -19,12 +24,7 @@ export class ApiKeyGuard implements CanActivate {
     // Hash incoming key using SHA-256
     const hashedKey = crypto.createHash('sha256').update(apiKey.trim()).digest('hex');
 
-    const merchant = await this.prisma.merchant.findFirst({
-      where: {
-        apiKeyHash: hashedKey,
-        status: 'APPROVED',
-      },
-    });
+    const merchant = await resolveApprovedMerchantByApiKeyHash(hashedKey, this.prisma, this.redis);
 
     if (!merchant) {
       throw new UnauthorizedException('Invalid or inactive API Key');

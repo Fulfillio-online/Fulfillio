@@ -11,6 +11,7 @@ import { InventoryService } from '../inventory/inventory.service';
 import { BillingService } from '../billing/billing.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
+import { assertSafeExternalEndpointUrl } from '../../common/utils/url-safety.util';
 import {
   OrderStatus,
   FraudRiskLevel,
@@ -75,33 +76,32 @@ export class OrderService {
     // 2. Optionally enrich with real external BD Courier Fraud API if configured via env
     const externalApiKey = process.env.BD_COURIER_FRAUD_API_KEY?.trim();
     if (externalApiKey && cleanPhone.length >= 10) {
-      const externalApiUrl =
+      const rawExternalApiUrl =
         process.env.BD_COURIER_FRAUD_API_URL?.trim() || 'https://bdcourier.com/api/courier-check';
       try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 3000);
-        try {
-          const res = await fetch(externalApiUrl, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${externalApiKey}`,
-            },
-            body: JSON.stringify({ phone: cleanPhone }),
-            signal: controller.signal,
-          });
-          if (res.ok) {
-            const data: any = await res.json();
-            const courierData = data?.courierData || data?.data || data || {};
-            sfDelivered = Math.max(0, Number(courierData?.steadfast?.success_parcel ?? courierData?.steadfast?.delivered ?? 0) || 0);
-            sfCancelled = Math.max(0, Number(courierData?.steadfast?.cancelled_parcel ?? courierData?.steadfast?.cancelled ?? 0) || 0);
-            pathaoDelivered = Math.max(0, Number(courierData?.pathao?.success_parcel ?? courierData?.pathao?.delivered ?? 0) || 0);
-            pathaoCancelled = Math.max(0, Number(courierData?.pathao?.cancelled_parcel ?? courierData?.pathao?.cancelled ?? 0) || 0);
-            redxDelivered = Math.max(0, Number(courierData?.redx?.success_parcel ?? courierData?.redx?.delivered ?? 0) || 0);
-            redxCancelled = Math.max(0, Number(courierData?.redx?.cancelled_parcel ?? courierData?.redx?.cancelled ?? 0) || 0);
-          }
-        } finally {
-          clearTimeout(timeout);
+        const externalApiUrl = assertSafeExternalEndpointUrl(
+          rawExternalApiUrl,
+          'BD_COURIER_FRAUD_API_URL',
+        );
+        const res = await fetch(externalApiUrl, {
+          method: 'POST',
+          redirect: 'error',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${externalApiKey}`,
+          },
+          body: JSON.stringify({ phone: cleanPhone }),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (res.ok) {
+          const data: any = await res.json();
+          const courierData = data?.courierData || data?.data || data || {};
+          sfDelivered = Math.max(0, Number(courierData?.steadfast?.success_parcel ?? courierData?.steadfast?.delivered ?? 0) || 0);
+          sfCancelled = Math.max(0, Number(courierData?.steadfast?.cancelled_parcel ?? courierData?.steadfast?.cancelled ?? 0) || 0);
+          pathaoDelivered = Math.max(0, Number(courierData?.pathao?.success_parcel ?? courierData?.pathao?.delivered ?? 0) || 0);
+          pathaoCancelled = Math.max(0, Number(courierData?.pathao?.cancelled_parcel ?? courierData?.pathao?.cancelled ?? 0) || 0);
+          redxDelivered = Math.max(0, Number(courierData?.redx?.success_parcel ?? courierData?.redx?.delivered ?? 0) || 0);
+          redxCancelled = Math.max(0, Number(courierData?.redx?.cancelled_parcel ?? courierData?.redx?.cancelled ?? 0) || 0);
         }
       } catch (err: any) {
         console.warn('[OrderService] External BD Courier Fraud API unavailable, using internal history only:', err?.message || err);
@@ -1404,12 +1404,15 @@ export class OrderService {
     const finalReason = (reason || '').trim() || 'Cancelled from Order Pipeline — Pending Warehouse Restock';
     const hadNoReservedStock =
       order.status === OrderStatus.ON_HOLD_STOCK || order.status === OrderStatus.PENDING;
+    const now = new Date();
+    const isRestockedFlag = hadNoReservedStock;
+    const restockedBinValue = hadNoReservedStock ? 'N/A (No Stock Reserved)' : null;
     const existingTimeline = Array.isArray((order as any).timeline) ? (order as any).timeline : [];
     const nextTimeline = [
       ...existingTimeline,
       {
         stage: 'CANCELLED',
-        timestamp: new Date().toISOString(),
+        timestamp: now.toISOString(),
         note: finalReason,
         actor: resolvedActor?.staffName || undefined,
       },
@@ -1420,10 +1423,15 @@ export class OrderService {
       data: {
         status: OrderStatus.CANCELLED,
         timeline: nextTimeline,
+        cancelReason: finalReason,
+        cancelledAt: now,
+        isRestocked: isRestockedFlag,
+        restockedAt: isRestockedFlag ? now : null,
+        restockedBin: restockedBinValue,
         ...(resolvedActor
           ? {
               lastHandledByStaffId: resolvedActor.staffId || undefined,
-              lastHandledAt: new Date(),
+              lastHandledAt: now,
             }
           : {}),
       },
@@ -1444,32 +1452,6 @@ export class OrderService {
         .catch(() => {});
     }
 
-    const isRestockedFlag = hadNoReservedStock;
-    const restockedBinValue = hadNoReservedStock ? 'N/A (No Stock Reserved)' : null;
-
-    // Persist cancel metadata columns directly (compatible even before prisma generate refresh)
-    if (hadNoReservedStock) {
-      await this.prisma.$executeRaw`
-        UPDATE "orders"
-        SET "cancelReason" = ${finalReason},
-            "cancelledAt" = NOW(),
-            "isRestocked" = true,
-            "restockedAt" = NOW(),
-            "restockedBin" = ${restockedBinValue}
-        WHERE "id" = ${order.id}
-      `;
-    } else {
-      await this.prisma.$executeRaw`
-        UPDATE "orders"
-        SET "cancelReason" = ${finalReason},
-            "cancelledAt" = NOW(),
-            "isRestocked" = false,
-            "restockedAt" = NULL,
-            "restockedBin" = NULL
-        WHERE "id" = ${order.id}
-      `;
-    }
-
     try {
       await this.billingService.reverseOrderEarning(order.id, finalReason);
     } catch (err: any) {
@@ -1479,9 +1461,9 @@ export class OrderService {
     return {
       ...updated,
       cancelReason: finalReason,
-      cancelledAt: new Date().toISOString(),
+      cancelledAt: now.toISOString(),
       isRestocked: isRestockedFlag,
-      restockedAt: isRestockedFlag ? new Date().toISOString() : null,
+      restockedAt: isRestockedFlag ? now.toISOString() : null,
       restockedBin: restockedBinValue,
     };
   }

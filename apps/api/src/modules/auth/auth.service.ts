@@ -15,6 +15,7 @@ import { AuthRepository } from './auth.repository';
 import { UserRole } from '@fulfillio/contracts';
 import { getJwtAccessSecret, getJwtRefreshSecret } from './jwt-secret.util';
 import { RedisService } from '../../redis/redis.service';
+import { getApiKeyCacheKey } from './guards/api-key-lookup.util';
 import {
   computeRemainingTokenTtlMs,
   isTokenJtiRevoked,
@@ -371,10 +372,19 @@ export class AuthService {
     if (!merchantId) {
       throw new BadRequestException('A valid merchant account is required to generate an API key.');
     }
+    const previousHash =
+      typeof this.authRepo.getMerchantApiKeyHash === 'function'
+        ? await this.authRepo.getMerchantApiKeyHash(merchantId).catch(() => null)
+        : null;
+
     const rawKey = `ful_live_${crypto.randomBytes(24).toString('hex')}`;
     const apiKeyHash = crypto.createHash('sha256').update(rawKey).digest('hex');
 
     await this.authRepo.updateMerchantApiKey(merchantId, apiKeyHash);
+
+    if (previousHash) {
+      await this.redis?.del(getApiKeyCacheKey(previousHash));
+    }
 
     return {
       apiKey: rawKey,

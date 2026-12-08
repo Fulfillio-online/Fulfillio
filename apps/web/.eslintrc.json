@@ -1,0 +1,10 @@
+{
+  "extends": ["next/core-web-vitals", "next/typescript"],
+  "rules": {
+    "react/no-danger": "error",
+    "prefer-const": "error",
+    "react/no-unescaped-entities": "error",
+    "@typescript-eslint/prefer-as-const": "error",
+    "@typescript-eslint/no-explicit-any": "warn"
+  }
+}

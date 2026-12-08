@@ -19,7 +19,7 @@ export class StaffRepository {
 
   async generateNextStaffCode(): Promise<string> {
     const existing = await this.prisma.user.findMany({
-      where: { staffCode: { not: null } },
+      where: { staffCode: { startsWith: 'STF-' } },
       select: { staffCode: true },
     });
     const maxNum = existing.reduce((max, row) => {
@@ -67,6 +67,26 @@ export class StaffRepository {
 
     return this.prisma.user.findMany({
       where,
+      select: {
+        id: true,
+        staffCode: true,
+        name: true,
+        email: true,
+        phone: true,
+        role: true,
+        designation: true,
+        department: true,
+        shift: true,
+        assignedStation: true,
+        assignedZone: true,
+        assignedBins: true,
+        isActive: true,
+        avatarUrl: true,
+        notes: true,
+        lastActiveAt: true,
+        createdAt: true,
+        updatedAt: true,
+      },
       orderBy: [{ isActive: 'desc' }, { createdAt: 'asc' }],
     });
   }

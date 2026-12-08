@@ -493,17 +493,35 @@ export class BillingRepository {
     const [earnings, payoutRequests, settlements, merchants] = await Promise.all([
       this.prisma.orderEarning.findMany({
         where: { ...(merchantId ? { merchantId } : {}) },
-        include: {
-          merchant: {
-            select: { id: true, merchantCode: true, businessName: true, ownerName: true, phone: true, payoutAccount: true },
-          },
+        select: {
+          id: true,
+          merchantId: true,
+          status: true,
+          grossAmount: true,
+          packagingFee: true,
+          deliveryFee: true,
+          handlingFee: true,
+          netAmount: true,
         },
       }),
       this.prisma.payoutRequest.findMany({
         where: { ...(merchantId ? { merchantId } : {}) },
+        select: {
+          id: true,
+          merchantId: true,
+          status: true,
+          amount: true,
+        },
       }),
       this.prisma.settlement.findMany({
         where: { ...(merchantId ? { merchantId } : {}) },
+        select: {
+          id: true,
+          merchantId: true,
+          isPaid: true,
+          payoutRequestId: true,
+          netPayout: true,
+        },
       }),
       this.prisma.merchant.findMany({
         where: { ...(merchantId ? { id: merchantId } : {}) },
@@ -722,12 +740,43 @@ export class BillingRepository {
         }),
         this.prisma.orderEarning.findMany({
           where: merchantId ? { merchantId } : {},
+          select: {
+            id: true,
+            merchantId: true,
+            status: true,
+            grossAmount: true,
+            deliveryFee: true,
+            handlingFee: true,
+            packagingFee: true,
+            feeAmount: true,
+            netAmount: true,
+            completedAt: true,
+            claimableAt: true,
+          },
         }),
         this.prisma.payoutRequest.findMany({
           where: merchantId ? { merchantId } : {},
+          select: {
+            id: true,
+            merchantId: true,
+            status: true,
+            amount: true,
+            paidAt: true,
+            updatedAt: true,
+            requestedAt: true,
+          },
         }),
         this.prisma.settlement.findMany({
           where: merchantId ? { merchantId } : {},
+          select: {
+            id: true,
+            merchantId: true,
+            isPaid: true,
+            payoutRequestId: true,
+            netPayout: true,
+            paidAt: true,
+            createdAt: true,
+          },
         }),
         this.prisma.merchant.findMany({
           select: {
@@ -817,7 +866,11 @@ export class BillingRepository {
         : Promise.resolve(0),
       typeof (this.prisma as any).inventoryLocation?.findMany === 'function'
         ? (this.prisma as any).inventoryLocation.findMany({
-            include: {
+            select: {
+              id: true,
+              zone: true,
+              binCode: true,
+              isDamaged: true,
               items: {
                 select: {
                   variantId: true,
@@ -833,6 +886,14 @@ export class BillingRepository {
         : Promise.resolve([]),
       typeof (this.prisma as any).activityLog?.findMany === 'function'
         ? (this.prisma as any).activityLog.findMany({
+            select: {
+              id: true,
+              action: true,
+              entityType: true,
+              entityId: true,
+              notes: true,
+              createdAt: true,
+            },
             orderBy: { createdAt: 'desc' },
             take: 12,
           })

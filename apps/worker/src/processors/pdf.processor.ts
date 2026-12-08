@@ -107,16 +107,29 @@ export async function processPdfJob(job: Job<PdfJobData>) {
 
   const prisma = getPrismaClient();
 
-  // 1. Fetch Order with Items and Merchant
+  // 1. Fetch Order with Items and Merchant (explicit safe select on merchant — no PII/secrets)
   const order = await prisma.order.findUnique({
     where: { id: orderId },
     include: {
-      merchant: true,
+      merchant: {
+        select: {
+          id: true,
+          merchantCode: true,
+          businessName: true,
+          phone: true,
+          location: true,
+        },
+      },
       items: {
         include: {
           variant: {
             include: {
-              product: true,
+              product: {
+                select: {
+                  id: true,
+                  title: true,
+                },
+              },
             },
           },
         },
@@ -246,10 +259,10 @@ export async function processPdfJob(job: Job<PdfJobData>) {
 
   // 5. Render via Puppeteer (hardened: JS disabled + all external network requests blocked to prevent SSRF)
   try {
-    let puppeteer: any;
+    let puppeteer: any = null;
     try {
-      // Dynamic import so lack of local chromium does not fail build
-      puppeteer = await (Function('return import("puppeteer")')());
+      const mod: any = await import('puppeteer');
+      puppeteer = mod?.default ?? mod;
     } catch {
       puppeteer = null;
     }

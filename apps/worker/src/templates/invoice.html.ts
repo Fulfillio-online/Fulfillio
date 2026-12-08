@@ -1,4 +1,5 @@
 import { MemoPaperSize, MemoTemplateLayout } from '@fulfillio/contracts';
+import { sanitizeInvoiceMediaUrl } from '../utils/url-safety';
 
 /**
  * Strictly escape dynamic text before injecting into HTML or SVG to prevent XSS/SSRF in headless Chromium.
@@ -142,6 +143,9 @@ export function compileInvoiceHtml(data: InvoiceTemplateData): string {
   const trackingBarcodeSvg = data.courier?.trackingCode ? generateSvgBarcode(String(data.courier.trackingCode), 35) : '';
 
   const brandColor = sanitizeCssColor(header.brandColor);
+  const safeLogoUrl = header.showLogo !== false
+    ? sanitizeInvoiceMediaUrl(header.logoUrl || (data.template as any)?.logoUrl)
+    : '';
   const safeStoreName = escapeHtml(header.storeName || data.merchant?.name || 'Fulfillio Store');
   const safeOrderId = escapeHtml(data.orderId);
   const safeMemoCode = escapeHtml(data.memoCode);
@@ -286,6 +290,7 @@ export function compileInvoiceHtml(data: InvoiceTemplateData): string {
 <body>
   <div class="header">
     <div>
+      ${safeLogoUrl ? `<img src="${escapeHtml(safeLogoUrl)}" alt="${safeStoreName}" style="max-height:36px;max-width:160px;object-fit:contain;display:block;margin-bottom:4px;" />` : ''}
       <h1 class="brand-title">${safeStoreName}</h1>
       <div class="brand-subtitle">${data.merchant.phone ? 'Phone: ' + escapeHtml(data.merchant.phone) : ''} ${data.merchant.address ? '| ' + escapeHtml(data.merchant.address) : ''}</div>
       <div style="margin-top: 4px;">

@@ -2,6 +2,20 @@ packages:
   - 'apps/*'
   - 'packages/*'
 
+overrides:
+  'body-parser': '>=2.4.0'
+  'multer': '>=2.5.0'
+  'postcss': '>=8.5.23'
+  'tar': '>=8.0.2'
+  'terser': '>=5.51.3'
+  'ws': '>=8.23.0'
+  'effect': '^3.22.1'
+  'deepmerge-ts': '>=8.0.0'
+  'basic-ftp': '>=6.2.4'
+  'zod': '>=4.6.6'
+  '@nestjs/cli>glob': '>=14.0.6'
+  'glob@^14>minimatch': '>=11.0.8'
+
 allowBuilds:
   '@prisma/client': true
   '@prisma/engines': true

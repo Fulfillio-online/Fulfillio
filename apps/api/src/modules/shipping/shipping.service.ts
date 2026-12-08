@@ -78,10 +78,18 @@ export class ShippingService {
     return `${apiPublicBase}/shipping/webhooks/${provider.toLowerCase()}`;
   }
 
-  private buildRuntimeConfig(row: any): CourierRuntimeConfig {
+  private buildRuntimeConfig(
+    row: any,
+    options?: { validateOutboundBaseUrl?: boolean },
+  ): CourierRuntimeConfig {
     const provider = row.provider as CourierProvider;
     const decryptedCreds = decryptJson<Record<string, string>>(row.encryptedCredentials);
     const decryptedWebhookSecret = decryptString(row.webhookSecret);
+    const rawBaseUrl = typeof row.baseUrl === 'string' ? row.baseUrl.trim() : '';
+    const safeBaseUrl =
+      options?.validateOutboundBaseUrl && rawBaseUrl
+        ? assertSafeExternalEndpointUrl(rawBaseUrl, 'baseUrl').replace(/\/+$/, '')
+        : rawBaseUrl;
 
     // Optional env fallback only if DB has no credentials saved yet
     const credentials: Record<string, string> = { ...decryptedCreds };
@@ -96,7 +104,7 @@ export class ShippingService {
 
     return {
       provider,
-      baseUrl: row.baseUrl,
+      baseUrl: safeBaseUrl,
       isSandbox: Boolean(row.isSandbox || row.status === CourierConnectionStatus.SANDBOX),
       storeId: row.storeId || null,
       webhookSecret: decryptedWebhookSecret,
@@ -225,7 +233,7 @@ export class ShippingService {
     }
 
     const adapter = this.adapterRegistry.getAdapter(provider);
-    const runtimeConfig = this.buildRuntimeConfig(row);
+    const runtimeConfig = this.buildRuntimeConfig(row, { validateOutboundBaseUrl: true });
     const checkedAt = new Date();
 
     const result = await adapter.testConnection(runtimeConfig);
@@ -264,7 +272,7 @@ export class ShippingService {
       throw new BadRequestException(`${provider} does not expose a balance endpoint.`);
     }
 
-    const runtimeConfig = this.buildRuntimeConfig(row);
+    const runtimeConfig = this.buildRuntimeConfig(row, { validateOutboundBaseUrl: true });
     const bal = await adapter.getBalance(runtimeConfig);
     const checkedAt = new Date();
 
@@ -422,7 +430,7 @@ export class ShippingService {
 
       // Strict Real Mode: call official courier API directly, surface real errors
       const adapter = this.adapterRegistry.getAdapter(provider);
-      const runtimeConfig = this.buildRuntimeConfig(integration);
+      const runtimeConfig = this.buildRuntimeConfig(integration, { validateOutboundBaseUrl: true });
       const bookInput = this.buildBookInputFromOrder(order, options);
       const booked = await adapter.bookOrder(runtimeConfig, bookInput);
 
@@ -549,7 +557,7 @@ export class ShippingService {
         }
       } else {
         const adapter = this.adapterRegistry.getAdapter(provider);
-        const runtimeConfig = this.buildRuntimeConfig(integration);
+        const runtimeConfig = this.buildRuntimeConfig(integration, { validateOutboundBaseUrl: true });
         const inputs = eligibleOrders.map((ord) => this.buildBookInputFromOrder(ord));
         const bulkResults = await adapter.bookBulkOrders(runtimeConfig, inputs);
 
@@ -612,7 +620,7 @@ export class ShippingService {
     }
 
     const adapter = this.adapterRegistry.getAdapter(provider);
-    const runtimeConfig = this.buildRuntimeConfig(integration);
+    const runtimeConfig = this.buildRuntimeConfig(integration, { validateOutboundBaseUrl: true });
     const statusOutput = await adapter.getDeliveryStatus(runtimeConfig, {
       consignmentId: order.consignmentId,
       trackingCode: order.trackingCode,
@@ -677,7 +685,7 @@ export class ShippingService {
       return { orderId, provider, steps: [] };
     }
 
-    const runtimeConfig = this.buildRuntimeConfig(integration);
+    const runtimeConfig = this.buildRuntimeConfig(integration, { validateOutboundBaseUrl: true });
     const steps = await adapter.getTrackingHistory(runtimeConfig, {
       consignmentId: order.consignmentId,
       trackingCode: order.trackingCode,
@@ -707,7 +715,7 @@ export class ShippingService {
       throw new BadRequestException(`${provider} does not support API return requests.`);
     }
 
-    const runtimeConfig = this.buildRuntimeConfig(integration);
+    const runtimeConfig = this.buildRuntimeConfig(integration, { validateOutboundBaseUrl: true });
     const result = await adapter.createReturnRequest(runtimeConfig, {
       consignmentId: order.consignmentId,
       trackingCode: order.trackingCode,
@@ -805,6 +813,11 @@ export class ShippingService {
     // 1. Verify X-Signature (HMAC-SHA256) / Authorization Bearer token FIRST
     //    (Never check or persist idempotencyKey before authentication to prevent poisoning DoS)
     const runtimeConfig = this.buildRuntimeConfig(integration);
+    if (!runtimeConfig.webhookSecret || !runtimeConfig.webhookSecret.trim()) {
+      throw new UnauthorizedException(
+        `Courier integration '${provider}' does not have a webhookSecret configured.`,
+      );
+    }
     const verification = adapter.verifyWebhook(runtimeConfig, rawBody, headers);
     const parsed = adapter.parseWebhook(payload);
 

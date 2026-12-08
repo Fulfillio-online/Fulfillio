@@ -14,6 +14,7 @@ import { RedisService } from '../../../redis/redis.service';
 import { getJwtAccessSecret } from '../jwt-secret.util';
 import { verifyActiveJwtSubject } from './jwt-subject-verifier.util';
 import { isTokenJtiRevoked } from '../token-revocation.util';
+import { resolveApprovedMerchantByApiKeyHash } from './api-key-lookup.util';
 
 @Injectable()
 export class JwtOrApiKeyGuard implements CanActivate {
@@ -72,12 +73,7 @@ export class JwtOrApiKeyGuard implements CanActivate {
     // 2. Try SHA-256 verified Merchant API Key
     if (typeof apiKey === 'string' && apiKey.trim()) {
       const hashedKey = crypto.createHash('sha256').update(apiKey.trim()).digest('hex');
-      const merchant = await this.prisma.merchant.findFirst({
-        where: {
-          apiKeyHash: hashedKey,
-          status: 'APPROVED',
-        },
-      });
+      const merchant = await resolveApprovedMerchantByApiKeyHash(hashedKey, this.prisma, this.redis);
 
       if (!merchant) {
         throw new UnauthorizedException('Invalid or inactive X-Fulfillio-Api-Key.');

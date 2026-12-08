@@ -41,8 +41,8 @@ const imgSources = [
 const cspDirectives = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isProd ? '' : " 'unsafe-eval'"}`,
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-  "font-src 'self' https://fonts.gstatic.com data:",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self' data:",
   `img-src ${imgSources}`,
   `connect-src ${connectSources}`,
   "frame-ancestors 'none'",
@@ -50,12 +50,22 @@ const cspDirectives = [
   "object-src 'none'",
 ].join('; ');
 
+const enableStandalone =
+  process.env.NEXT_OUTPUT_STANDALONE === 'true' ||
+  (process.env.NEXT_OUTPUT_STANDALONE !== 'false' && process.platform !== 'win32');
+
 const nextConfig = {
+  ...(enableStandalone ? { output: 'standalone' } : {}),
+  compress: true,
   poweredByHeader: false,
+  experimental: {
+    optimizePackageImports: ['lucide-react', '@tanstack/react-query', 'recharts'],
+  },
   env: {
     NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api',
   },
   images: {
+    formats: ['image/avif', 'image/webp'],
     remotePatterns: [],
   },
   async headers() {
@@ -75,6 +85,18 @@ const nextConfig = {
     }
 
     return [
+      {
+        source: '/_next/static/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+        ],
+      },
+      {
+        source: '/images/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+        ],
+      },
       {
         source: '/:path*',
         headers: securityHeaders,

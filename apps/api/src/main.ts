@@ -1,5 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
+import * as compression from 'compression';
 import { json, urlencoded } from 'express';
 import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
@@ -49,6 +50,8 @@ async function bootstrap() {
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
     const reqPath = String(req?.path || req?.url || '').split('?')[0];
     if (reqPath === '/api/auth' || reqPath.startsWith('/api/auth/')) {
       res.setHeader('Cache-Control', 'no-store');
@@ -58,6 +61,26 @@ async function bootstrap() {
     }
     next();
   });
+
+  app.use(
+    compression({
+      threshold: 1024,
+      filter: (req: any, res: any) => {
+        if (req.method === 'HEAD' || res.statusCode === 204 || res.statusCode === 304) {
+          return false;
+        }
+        const accept = String(req.headers?.accept || '').toLowerCase();
+        const contentType = String(res.getHeader('content-type') || '').toLowerCase();
+        if (accept.includes('text/event-stream') || contentType.includes('text/event-stream')) {
+          return false;
+        }
+        if (res.getHeader('content-encoding') || req.headers?.['x-no-compression']) {
+          return false;
+        }
+        return compression.filter(req, res);
+      },
+    }),
+  );
 
   // Cap payload limit at 10MB and capture rawBody for HMAC webhook signature verification
   app.use(

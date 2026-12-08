@@ -2,6 +2,7 @@ import { Job, UnrecoverableError } from 'bullmq';
 import { getPrismaClient } from '../db/prisma.client';
 import { workerConfig } from '../config/worker.config';
 import { decryptJson } from '../crypto/credential-cipher';
+import { assertSafeOutboundEndpointUrl } from '../utils/url-safety';
 import { CourierProvider } from '@fulfillio/contracts';
 
 export interface CourierJobData {
@@ -41,11 +42,23 @@ const NON_BOOKABLE_STATUSES = new Set([
   'ON_HOLD_FRAUD',
 ]);
 
-const BLOCKED_COURIER_HOSTS = new Set([
-  'metadata',
-  'metadata.google.internal',
-  '169.254.169.254',
-]);
+async function assertSafeCourierBaseUrl(rawUrl: string): Promise<string> {
+  const isProd = process.env.NODE_ENV === 'production';
+  const allowInsecureHttp = process.env.ALLOW_INSECURE_COURIER_HTTP === 'true';
+
+  try {
+    const validated = await assertSafeOutboundEndpointUrl(rawUrl, {
+      label: 'courier baseUrl',
+      allowHttp: allowInsecureHttp,
+      allowHttpLocalhostInDev: !isProd,
+    });
+    return validated.replace(/\/+$/, '');
+  } catch (err: any) {
+    throw new UnrecoverableError(
+      err?.message || `Blocked unsafe courier baseUrl configured: '${rawUrl}'.`,
+    );
+  }
+}
 
 function stripControlChars(value: unknown): string {
   return String(value ?? '').replace(/[\u0000-\u001F\u007F]/g, ' ');
@@ -97,31 +110,6 @@ function normalizeBdPhone(rawPhone: unknown): string {
   return normalized;
 }
 
-function assertSafeCourierBaseUrl(rawUrl: string): string {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    throw new UnrecoverableError(`Invalid courier baseUrl configured: '${rawUrl}'.`);
-  }
-
-  const host = parsed.hostname.toLowerCase();
-  const isDevLocalhost =
-    process.env.NODE_ENV !== 'production' && (host === 'localhost' || host === '127.0.0.1');
-
-  if (parsed.protocol !== 'https:' && !(isDevLocalhost && parsed.protocol === 'http:')) {
-    throw new UnrecoverableError(`Blocked insecure courier baseUrl protocol: '${parsed.protocol}'. HTTPS is required.`);
-  }
-  if (parsed.username || parsed.password) {
-    throw new UnrecoverableError('Blocked courier baseUrl containing embedded credentials.');
-  }
-  if (BLOCKED_COURIER_HOSTS.has(host) || host.startsWith('169.254.')) {
-    throw new UnrecoverableError(`Blocked restricted courier baseUrl host: '${host}'.`);
-  }
-
-  return parsed.toString().replace(/\/+$/, '');
-}
-
 async function resolveCourierConfig(
   prisma: ReturnType<typeof getPrismaClient>,
   provider: CourierProvider,
@@ -152,7 +140,7 @@ async function resolveCourierConfig(
 
     return {
       source: 'database',
-      baseUrl: assertSafeCourierBaseUrl(integration.baseUrl || defaultBaseUrl),
+      baseUrl: await assertSafeCourierBaseUrl(integration.baseUrl || defaultBaseUrl),
       credentials,
     };
   }
@@ -162,7 +150,7 @@ async function resolveCourierConfig(
     case CourierProvider.STEADFAST:
       return {
         source: 'env',
-        baseUrl: assertSafeCourierBaseUrl(workerConfig.couriers.steadfast.baseUrl),
+        baseUrl: await assertSafeCourierBaseUrl(workerConfig.couriers.steadfast.baseUrl),
         credentials: {
           apiKey: workerConfig.couriers.steadfast.apiKey,
           secretKey: workerConfig.couriers.steadfast.secretKey,
@@ -171,7 +159,7 @@ async function resolveCourierConfig(
     case CourierProvider.PATHAO:
       return {
         source: 'env',
-        baseUrl: assertSafeCourierBaseUrl(workerConfig.couriers.pathao.baseUrl),
+        baseUrl: await assertSafeCourierBaseUrl(workerConfig.couriers.pathao.baseUrl),
         credentials: {
           clientId: workerConfig.couriers.pathao.clientId,
           clientSecret: workerConfig.couriers.pathao.clientSecret,
@@ -182,7 +170,7 @@ async function resolveCourierConfig(
     case CourierProvider.REDX:
       return {
         source: 'env',
-        baseUrl: assertSafeCourierBaseUrl(workerConfig.couriers.redx.baseUrl),
+        baseUrl: await assertSafeCourierBaseUrl(workerConfig.couriers.redx.baseUrl),
         credentials: {
           apiToken: workerConfig.couriers.redx.token,
         },
@@ -231,7 +219,8 @@ async function bookSteadfastParcel(
     `Fulfillio Order ${invoice}`;
   const note = sanitizeCourierText(rawNote, 480) || `Fulfillio Order ${invoice}`;
 
-  const response = await fetch(`${config.baseUrl}/create_order`, {
+  const safeBaseUrl = await assertSafeCourierBaseUrl(config.baseUrl);
+  const response = await fetch(`${safeBaseUrl}/create_order`, {
     method: 'POST',
     redirect: 'error',
     headers: {
@@ -290,7 +279,13 @@ export async function processCourierJob(job: Job<CourierJobData>): Promise<Couri
     where: { id: orderId },
     include: {
       items: true,
-      merchant: true,
+      merchant: {
+        select: {
+          id: true,
+          merchantCode: true,
+          businessName: true,
+        },
+      },
     },
   });
 

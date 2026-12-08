@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -22,10 +23,18 @@ import {
 } from 'lucide-react';
 import { FraudRatioBadge } from '@/components/ui/FraudRatioBadge';
 import { MerchantOrderItem, MerchantProductItem, ResellerMemo, isOrderCancellable } from '../../types';
-import { CreateManualOrderModal } from '../modals/CreateManualOrderModal';
-import { CancelOrderModal } from './order-details/CancelOrderModal';
 import { MerchantExpandableCard } from '../common/MerchantExpandableCard';
 import { useMerchant } from '../../MerchantContext';
+
+const CreateManualOrderModal = dynamic(
+  () => import('../modals/CreateManualOrderModal').then((m) => m.CreateManualOrderModal),
+  { ssr: false },
+);
+
+const CancelOrderModal = dynamic(
+  () => import('./order-details/CancelOrderModal').then((m) => m.CancelOrderModal),
+  { ssr: false },
+);
 
 interface MerchantOrdersTabProps {
   orders: MerchantOrderItem[];
@@ -665,7 +674,7 @@ export function MerchantOrdersTab({
                       title="Print 2-in-1 4x6 Thermal Memo Slip"
                     >
                       <Printer className="h-3.5 w-3.5 text-orange-600 dark:text-orange-400" />
-                      <span>Print 4x6" Memo</span>
+                      <span>Print 4x6&quot; Memo</span>
                     </Link>
 
                     {isOrderCancellable(o.status, o.courierStatus) && (
@@ -877,15 +886,17 @@ export function MerchantOrdersTab({
       </div>
 
       {/* Create Manual Order Modal */}
-      <CreateManualOrderModal
-        isOpen={isCreateOrderOpen}
-        onClose={() => setIsCreateOrderOpen(false)}
-        products={products}
-        memoList={memoList}
-        baseHandlingFee={profile?.baseHandlingFee ?? 45}
-        onCreateOrder={onCreateOrder}
-        onTriggerToast={onTriggerToast}
-      />
+      {isCreateOrderOpen && (
+        <CreateManualOrderModal
+          isOpen={isCreateOrderOpen}
+          onClose={() => setIsCreateOrderOpen(false)}
+          products={products}
+          memoList={memoList}
+          baseHandlingFee={profile?.baseHandlingFee ?? 45}
+          onCreateOrder={onCreateOrder}
+          onTriggerToast={onTriggerToast}
+        />
+      )}
 
       {/* Cancel Order Confirmation Modal */}
       {cancellingOrder && (

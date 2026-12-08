@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   Boxes,
@@ -35,9 +36,22 @@ import {
 } from './docsData';
 import { ApiEndpointDoc, CodeLang } from './types';
 import { EndpointCard } from './EndpointCard';
-import { WebhookPlayground } from './WebhookPlayground';
-import { ApiPlaygroundModal } from './ApiPlaygroundModal';
 import { CodeBlock } from './CodeBlock';
+
+const WebhookPlayground = dynamic(
+  () => import('./WebhookPlayground').then((m) => m.WebhookPlayground),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-[360px] w-full rounded-3xl bg-slate-100/70 dark:bg-navy-800/50 animate-pulse" />
+    ),
+  },
+);
+
+const ApiPlaygroundModal = dynamic(
+  () => import('./ApiPlaygroundModal').then((m) => m.ApiPlaygroundModal),
+  { ssr: false },
+);
 
 const STATUS_BADGE_TONES: Record<string, string> = {
   emerald: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30',
@@ -720,15 +734,17 @@ export function DocsPortal() {
       </div>
 
       {/* Interactive Try-It Live Playground Modal */}
-      <ApiPlaygroundModal
-        endpoint={playgroundEndpoint}
-        baseUrl={baseUrl}
-        apiKey={apiKey}
-        bearerToken={bearerToken}
-        onChangeApiKey={setApiKey}
-        onChangeBearerToken={setBearerToken}
-        onClose={() => setPlaygroundEndpoint(null)}
-      />
+      {Boolean(playgroundEndpoint) && (
+        <ApiPlaygroundModal
+          endpoint={playgroundEndpoint}
+          baseUrl={baseUrl}
+          apiKey={apiKey}
+          bearerToken={bearerToken}
+          onChangeApiKey={setApiKey}
+          onChangeBearerToken={setBearerToken}
+          onClose={() => setPlaygroundEndpoint(null)}
+        />
+      )}
     </div>
   );
 }

@@ -124,20 +124,7 @@ export class PackingController {
   @Get('orders/:id')
   @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async getOrderForPacking(@Param('id') orderId: string) {
-    return this.prisma.order.findUnique({
-      where: { id: orderId },
-      include: {
-        items: {
-          include: {
-            variant: {
-              include: {
-                product: true,
-              },
-            },
-          },
-        },
-      },
-    });
+    return this.packingService.getOrderForPacking(orderId);
   }
 
   /**

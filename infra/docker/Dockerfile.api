@@ -26,21 +26,34 @@ COPY apps/web/package.json ./apps/web/package.json
 COPY apps/worker/package.json ./apps/worker/package.json
 
 RUN pnpm install --frozen-lockfile
-RUN pnpm --filter=@fulfillio/api exec prisma generate
 RUN pnpm --filter=@fulfillio/contracts build
 RUN pnpm --filter=@fulfillio/shared build
+RUN pnpm --filter=@fulfillio/api exec prisma generate
 RUN pnpm --filter=@fulfillio/api build
+
+# Prune devDependencies while keeping Prisma runtime client, engines, and CLI
+RUN pnpm prune --prod --ignore-scripts
+RUN pnpm --filter=@fulfillio/api exec prisma generate
+RUN node -e "require('./apps/api/node_modules/@prisma/client'); require('./packages/contracts/dist/index.js'); require('./packages/shared/dist/index.js');"
 
 # Stage 2: Production Runner
 FROM base AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 
+RUN mkdir -p /app/uploads/invoices && chown -R node:node /app/uploads
+
 COPY --from=builder --chown=node:node /app/package.json ./package.json
 COPY --from=builder --chown=node:node /app/pnpm-workspace.yaml ./pnpm-workspace.yaml
 COPY --from=builder --chown=node:node /app/node_modules ./node_modules
-COPY --from=builder --chown=node:node /app/packages ./packages
-COPY --from=builder --chown=node:node /app/apps/api ./apps/api
+COPY --from=builder --chown=node:node /app/packages/contracts/package.json ./packages/contracts/package.json
+COPY --from=builder --chown=node:node /app/packages/contracts/dist ./packages/contracts/dist
+COPY --from=builder --chown=node:node /app/packages/shared/package.json ./packages/shared/package.json
+COPY --from=builder --chown=node:node /app/packages/shared/dist ./packages/shared/dist
+COPY --from=builder --chown=node:node /app/apps/api/package.json ./apps/api/package.json
+COPY --from=builder --chown=node:node /app/apps/api/node_modules ./apps/api/node_modules
+COPY --from=builder --chown=node:node /app/apps/api/prisma ./apps/api/prisma
+COPY --from=builder --chown=node:node /app/apps/api/dist ./apps/api/dist
 
 WORKDIR /app/apps/api
 USER node
@@ -49,4 +62,4 @@ EXPOSE 4000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
-CMD ["sh", "-c", "./node_modules/.bin/prisma db push --skip-generate && node dist/main.js"]
+CMD ["sh", "-c", "if [ \"$USE_PRISMA_MIGRATE\" = \"true\" ]; then ./node_modules/.bin/prisma migrate deploy; else ./node_modules/.bin/prisma db push --skip-generate; fi && node dist/main.js"]

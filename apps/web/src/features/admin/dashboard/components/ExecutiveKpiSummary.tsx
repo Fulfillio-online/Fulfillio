@@ -8,7 +8,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { AdminOperationsDashboardDto } from '@fulfillio/contracts';
-import { MiniSparkline } from '@/features/admin/finance/components/MuiFinanceCharts';
+import { MiniSparkline } from '@/components/ui/MiniSparkline';
 
 interface ExecutiveKpiSummaryProps {
   pipeline: AdminOperationsDashboardDto['pipeline'];

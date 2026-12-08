@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, Suspense, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import { useSearchParams, useRouter, usePathname } from 'next/navigation';
 import { CheckCircle2 } from 'lucide-react';
 import {
@@ -35,15 +36,45 @@ import {
 } from '@/lib/warehouseSync';
 import { MerchantSidebar } from './components/MerchantSidebar';
 import { MerchantHeader } from './components/MerchantHeader';
-import { MerchantOverviewTab } from './components/tabs/MerchantOverviewTab';
-import { MerchantProductsTab } from './products';
-import { MerchantOrdersTab } from './components/tabs/MerchantOrdersTab';
-import { MerchantMemoDesignerTab } from './components/tabs/MerchantMemoDesignerTab';
-import { MerchantInboundAsnTab } from './components/tabs/MerchantInboundAsnTab';
-import { MerchantBillingTab } from './components/tabs/MerchantBillingTab';
-import { MerchantReturnsTab } from './components/tabs/MerchantReturnsTab';
-import { MerchantApiKeysTab } from './components/tabs/MerchantApiKeysTab';
-import { MerchantProfileTab, StoreProfileData } from './profile';
+import type { StoreProfileData } from './profile';
+
+const MerchantOverviewTab = dynamic(
+  () => import('./components/tabs/MerchantOverviewTab').then((m) => m.MerchantOverviewTab),
+  { ssr: false },
+);
+const MerchantProductsTab = dynamic(
+  () => import('./products').then((m) => m.MerchantProductsTab),
+  { ssr: false },
+);
+const MerchantOrdersTab = dynamic(
+  () => import('./components/tabs/MerchantOrdersTab').then((m) => m.MerchantOrdersTab),
+  { ssr: false },
+);
+const MerchantMemoDesignerTab = dynamic(
+  () =>
+    import('./components/tabs/MerchantMemoDesignerTab').then((m) => m.MerchantMemoDesignerTab),
+  { ssr: false },
+);
+const MerchantInboundAsnTab = dynamic(
+  () => import('./components/tabs/MerchantInboundAsnTab').then((m) => m.MerchantInboundAsnTab),
+  { ssr: false },
+);
+const MerchantBillingTab = dynamic(
+  () => import('./components/tabs/MerchantBillingTab').then((m) => m.MerchantBillingTab),
+  { ssr: false },
+);
+const MerchantReturnsTab = dynamic(
+  () => import('./components/tabs/MerchantReturnsTab').then((m) => m.MerchantReturnsTab),
+  { ssr: false },
+);
+const MerchantApiKeysTab = dynamic(
+  () => import('./components/tabs/MerchantApiKeysTab').then((m) => m.MerchantApiKeysTab),
+  { ssr: false },
+);
+const MerchantProfileTab = dynamic(
+  () => import('./profile').then((m) => m.MerchantProfileTab),
+  { ssr: false },
+);
 
 function MerchantPortalInner() {
   const router = useRouter();

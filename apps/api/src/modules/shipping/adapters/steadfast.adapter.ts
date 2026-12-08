@@ -189,6 +189,7 @@ export class SteadfastAdapter implements CourierAdapter {
     try {
       const response = await fetch(url, {
         ...options,
+        redirect: 'error',
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       const latencyMs = Date.now() - started;

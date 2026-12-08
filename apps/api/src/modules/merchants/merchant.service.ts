@@ -5,6 +5,7 @@ import { MerchantStatus } from '@fulfillio/contracts';
 import { validateOutboundWebhookUrl } from '../../common/utils/webhook-url.util';
 import { assertSafeWebOrMediaUrl } from '../../common/utils/url-safety.util';
 import { RedisService } from '../../redis/redis.service';
+import { getApiKeyCacheKey } from '../auth/guards/api-key-lookup.util';
 
 @Injectable()
 export class MerchantService {
@@ -485,6 +486,9 @@ export class MerchantService {
     if (payload.status) {
       await this.redis?.del(`auth:merchant:status:${updated.id}`);
     }
+    if (updated?.apiKeyHash) {
+      await this.redis?.del(getApiKeyCacheKey(updated.apiKeyHash));
+    }
     return this.sanitizeMerchant(updated);
   }
 
@@ -499,6 +503,9 @@ export class MerchantService {
       webhookUrl: safeWebhookUrl,
       webhookSecret,
     });
+    if (merchant?.apiKeyHash) {
+      await this.redis?.del(getApiKeyCacheKey(merchant.apiKeyHash));
+    }
 
     return {
       success: true,

@@ -78,10 +78,13 @@ courierWorker.on('failed', (job, err) => {
 console.log('[Fulfillio Worker] All workers active and listening to queues: [jobs.pdf, jobs.webhooks, jobs.couriers]');
 
 // Graceful Shutdown
+let isShuttingDown = false;
 async function shutdown(signal: string) {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
   console.log(`\n[Fulfillio Worker] Received ${signal}. Gracefully stopping workers...`);
   try {
-    await Promise.all([
+    await Promise.allSettled([
       pdfWorker.close(),
       webhookWorker.close(),
       courierWorker.close(),

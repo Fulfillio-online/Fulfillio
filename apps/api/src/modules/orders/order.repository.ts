@@ -182,7 +182,16 @@ export class OrderRepository {
           include: {
             variant: {
               include: {
-                product: true,
+                product: {
+                  select: {
+                    id: true,
+                    title: true,
+                    baseSku: true,
+                    merchantId: true,
+                    status: true,
+                    imageUrl: true,
+                  },
+                },
                 inventoryItems: {
                   include: {
                     location: true,
@@ -249,7 +258,16 @@ export class OrderRepository {
           include: {
             variant: {
               include: {
-                product: true,
+                product: {
+                  select: {
+                    id: true,
+                    title: true,
+                    baseSku: true,
+                    merchantId: true,
+                    status: true,
+                    imageUrl: true,
+                  },
+                },
                 inventoryItems: {
                   include: {
                     location: true,
@@ -269,9 +287,20 @@ export class OrderRepository {
 
   async countCustomerOrders(cleanPhone: string, status: OrderStatus | OrderStatus[]) {
     const statusClause = Array.isArray(status) ? { in: status } : status;
+    const digits = String(cleanPhone || '').replace(/\D/g, '').slice(-11);
+    const candidates = Array.from(
+      new Set(
+        digits.length === 11 && digits.startsWith('01')
+          ? [digits, `88${digits}`, `+88${digits}`]
+          : [cleanPhone],
+      ),
+    );
     return this.prisma.order.count({
       where: {
-        customerPhone: { contains: cleanPhone },
+        OR: [
+          { customerPhone: { in: candidates } },
+          { customerPhone: { endsWith: cleanPhone } },
+        ],
         status: statusClause,
       },
     });
@@ -509,7 +538,16 @@ export class OrderRepository {
           include: {
             variant: {
               include: {
-                product: true,
+                product: {
+                  select: {
+                    id: true,
+                    title: true,
+                    baseSku: true,
+                    merchantId: true,
+                    status: true,
+                    imageUrl: true,
+                  },
+                },
                 inventoryItems: {
                   include: {
                     location: true,

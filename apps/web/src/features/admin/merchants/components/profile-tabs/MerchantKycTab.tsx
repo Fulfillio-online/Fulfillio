@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   ShieldCheck,
   CheckCircle2,
@@ -10,7 +11,12 @@ import {
   Camera,
   FileText,
 } from 'lucide-react';
-import { DocumentUploadDropzone, DocumentViewerModal } from '@/components/ui';
+import { DocumentUploadDropzone } from '@/components/ui/DocumentUploadDropzone';
+
+const DocumentViewerModal = dynamic(
+  () => import('@/components/ui/DocumentViewerModal').then((m) => m.DocumentViewerModal),
+  { ssr: false },
+);
 import { Modal } from '@/components/admin/AdminModal';
 import { MerchantRecord } from '../../types';
 

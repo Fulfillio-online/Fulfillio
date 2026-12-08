@@ -267,35 +267,73 @@ export class BillingPayoutsService {
       resolvedMerchantId = m.id;
     }
 
-    const [filtered, all] = await Promise.all([
-      this.repository.findAllPayoutRequests({
-        merchantId: resolvedMerchantId,
-        status: filters?.status,
-        method: filters?.method,
-        search: filters?.search,
-      }),
-      this.repository.findAllPayoutRequests(
-        resolvedMerchantId ? { merchantId: resolvedMerchantId } : undefined,
-      ),
-    ]);
+    const statsWhere = resolvedMerchantId ? { merchantId: resolvedMerchantId } : undefined;
+    const payoutDelegate = (this.prisma as any)?.payoutRequest;
+    const hasGroupBy = typeof payoutDelegate?.groupBy === 'function';
+    const hasLightFindMany = typeof payoutDelegate?.findMany === 'function';
 
+    const filteredPromise = this.repository.findAllPayoutRequests({
+      merchantId: resolvedMerchantId,
+      status: filters?.status,
+      method: filters?.method,
+      search: filters?.search,
+    });
+
+    const statsPromise = hasGroupBy
+      ? payoutDelegate
+          .groupBy({
+            by: ['status'],
+            where: statsWhere,
+            _count: { _all: true },
+            _sum: { amount: true },
+          })
+          .then((groups: any[]) => {
+            const byStatus = new Map<string, { count: number; amount: number }>();
+            let totalRequests = 0;
+            for (const g of groups || []) {
+              const count = Number(g?._count?._all ?? g?._count ?? 0);
+              const amount = Number(g?._sum?.amount ?? 0);
+              totalRequests += count;
+              byStatus.set(String(g.status), { count, amount });
+            }
+            const getCount = (s: string) => byStatus.get(s)?.count || 0;
+            const getAmount = (s: string) => byStatus.get(s)?.amount || 0;
+            return {
+              totalRequests,
+              pendingRequests: getCount('PENDING'),
+              acceptedRequests: getCount('ACCEPTED'),
+              paidRequests: getCount('PAID'),
+              rejectedRequests: getCount('REJECTED'),
+              cancelledRequests: getCount('CANCELLED'),
+              totalPendingAmount: round2(getAmount('PENDING') + getAmount('ACCEPTED')),
+              totalPaidAmount: round2(getAmount('PAID')),
+            };
+          })
+      : (hasLightFindMany
+          ? payoutDelegate.findMany({
+              where: statsWhere,
+              select: { status: true, amount: true },
+            })
+          : this.repository.findAllPayoutRequests(statsWhere)
+        ).then((all: any[]) => ({
+          totalRequests: all.length,
+          pendingRequests: all.filter((r) => r.status === 'PENDING').length,
+          acceptedRequests: all.filter((r) => r.status === 'ACCEPTED').length,
+          paidRequests: all.filter((r) => r.status === 'PAID').length,
+          rejectedRequests: all.filter((r) => r.status === 'REJECTED').length,
+          cancelledRequests: all.filter((r) => r.status === 'CANCELLED').length,
+          totalPendingAmount: round2(
+            all
+              .filter((r) => r.status === 'PENDING' || r.status === 'ACCEPTED')
+              .reduce((s, r) => s + Number(r.amount), 0),
+          ),
+          totalPaidAmount: round2(
+            all.filter((r) => r.status === 'PAID').reduce((s, r) => s + Number(r.amount), 0),
+          ),
+        }));
+
+    const [filtered, stats] = await Promise.all([filteredPromise, statsPromise]);
     const items = filtered.map((r) => mapPayoutRequestToDto(r));
-    const stats = {
-      totalRequests: all.length,
-      pendingRequests: all.filter((r) => r.status === 'PENDING').length,
-      acceptedRequests: all.filter((r) => r.status === 'ACCEPTED').length,
-      paidRequests: all.filter((r) => r.status === 'PAID').length,
-      rejectedRequests: all.filter((r) => r.status === 'REJECTED').length,
-      cancelledRequests: all.filter((r) => r.status === 'CANCELLED').length,
-      totalPendingAmount: round2(
-        all
-          .filter((r) => r.status === 'PENDING' || r.status === 'ACCEPTED')
-          .reduce((s, r) => s + Number(r.amount), 0),
-      ),
-      totalPaidAmount: round2(
-        all.filter((r) => r.status === 'PAID').reduce((s, r) => s + Number(r.amount), 0),
-      ),
-    };
 
     return { items, stats };
   }

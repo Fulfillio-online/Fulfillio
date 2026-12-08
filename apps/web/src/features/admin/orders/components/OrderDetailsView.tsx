@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -51,13 +52,23 @@ import {
 } from '../types';
 import { INITIAL_PIPELINE_ORDERS, STORAGE_KEY_ORDERS } from '../mockData';
 import { ActionConfirmModal } from './modals/ActionConfirmModal';
-import { MemoPreviewModal } from './modals/MemoPreviewModal';
-import { CustomerNotePrintModal } from './modals/CustomerNotePrintModal';
-import {
-  IsolatedPrintMode,
-  IsolatedPrintPortal,
-} from './print/IsolatedPrintPortal';
+import type { IsolatedPrintMode } from './print/IsolatedPrintPortal';
 import type { CustomerNotePrintOptions } from '@/features/shared/thermal-print/CustomerNoteCard';
+
+const MemoPreviewModal = dynamic(
+  () => import('./modals/MemoPreviewModal').then((m) => m.MemoPreviewModal),
+  { ssr: false },
+);
+
+const CustomerNotePrintModal = dynamic(
+  () => import('./modals/CustomerNotePrintModal').then((m) => m.CustomerNotePrintModal),
+  { ssr: false },
+);
+
+const IsolatedPrintPortal = dynamic(
+  () => import('./print/IsolatedPrintPortal').then((m) => m.IsolatedPrintPortal),
+  { ssr: false },
+);
 import { FraudRatioBadge } from '@/components/ui/FraudRatioBadge';
 import {
   getStoredMerchantOrdersForCode,
@@ -1930,37 +1941,43 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
         onConfirm={handleConfirmAction}
       />
 
-      <MemoPreviewModal
-        isOpen={!!previewMemo}
-        order={previewMemo}
-        onClose={() => setPreviewMemo(null)}
-        onCustomizeNoteDesign={(ord) => {
-          setPreviewMemo(null);
-          setPreviewNote(ord);
-        }}
-        onPrint={() => {
-          const target = previewMemo;
-          setPreviewMemo(null);
-          if (target?.stage === 'PACK') {
-            setPendingAction({ type: 'PRINT_AND_PACK', orders: [target] });
-            return;
-          }
-          handlePrint();
-        }}
-      />
+      {Boolean(previewMemo) && (
+        <MemoPreviewModal
+          isOpen={!!previewMemo}
+          order={previewMemo}
+          onClose={() => setPreviewMemo(null)}
+          onCustomizeNoteDesign={(ord) => {
+            setPreviewMemo(null);
+            setPreviewNote(ord);
+          }}
+          onPrint={() => {
+            const target = previewMemo;
+            setPreviewMemo(null);
+            if (target?.stage === 'PACK') {
+              setPendingAction({ type: 'PRINT_AND_PACK', orders: [target] });
+              return;
+            }
+            handlePrint();
+          }}
+        />
+      )}
 
-      <CustomerNotePrintModal
-        isOpen={Boolean(previewNote)}
-        order={previewNote}
-        onClose={() => setPreviewNote(null)}
-        onPrintNote={handlePrintCustomerNote}
-      />
+      {Boolean(previewNote) && (
+        <CustomerNotePrintModal
+          isOpen={Boolean(previewNote)}
+          order={previewNote}
+          onClose={() => setPreviewNote(null)}
+          onPrintNote={handlePrintCustomerNote}
+        />
+      )}
 
-      <IsolatedPrintPortal
-        printMode={activePrintMode}
-        orders={[order]}
-        customerNoteOptions={customerNoteOptions}
-      />
+      {Boolean(activePrintMode) && (
+        <IsolatedPrintPortal
+          printMode={activePrintMode}
+          orders={[order]}
+          customerNoteOptions={customerNoteOptions}
+        />
+      )}
     </div>
   );
 }

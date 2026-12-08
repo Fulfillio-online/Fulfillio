@@ -1,5 +1,5 @@
 # ==========================================
-# Fulfillio Next.js Web Dockerfile
+# Fulfillio Next.js Web Dockerfile (Standalone)
 # ==========================================
 
 FROM node:20-slim AS base
@@ -32,6 +32,7 @@ COPY apps/worker/package.json ./apps/worker/package.json
 RUN pnpm install --frozen-lockfile
 RUN pnpm --filter=@fulfillio/contracts build
 RUN pnpm --filter=@fulfillio/shared build
+ENV NEXT_OUTPUT_STANDALONE=true
 RUN pnpm --filter=@fulfillio/web build
 
 # Stage 2: Production Runner
@@ -39,18 +40,16 @@ FROM base AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
+ENV HOSTNAME=0.0.0.0
 
-COPY --from=builder --chown=node:node /app/package.json ./package.json
-COPY --from=builder --chown=node:node /app/pnpm-workspace.yaml ./pnpm-workspace.yaml
-COPY --from=builder --chown=node:node /app/node_modules ./node_modules
-COPY --from=builder --chown=node:node /app/packages ./packages
-COPY --from=builder --chown=node:node /app/apps/web ./apps/web
+COPY --from=builder --chown=node:node /app/apps/web/.next/standalone ./
+COPY --from=builder --chown=node:node /app/apps/web/.next/static ./apps/web/.next/static
+COPY --from=builder --chown=node:node /app/apps/web/public ./apps/web/public
 
-WORKDIR /app/apps/web
 USER node
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"
 
-CMD ["./node_modules/.bin/next", "start", "-H", "0.0.0.0", "-p", "3000"]
+CMD ["node", "apps/web/server.js"]

@@ -273,6 +273,8 @@ model Product {
 
   @@unique([merchantId, baseSku])
   @@index([merchantId])
+  @@index([merchantId, createdAt])
+  @@index([status, createdAt])
   @@index([lifecycleStatus])
   @@map("products")
 }
@@ -461,6 +463,7 @@ model Order {
 
   @@index([merchantId, status])
   @@index([merchantId, createdAt])
+  @@index([status, createdAt])
   @@index([assignedStaffId, status])
   @@index([lastHandledByStaffId])
   @@index([pickedByStaffId])
@@ -529,6 +532,7 @@ model MemoTemplate {
 
   @@unique([merchantId, memoCode])
   @@index([merchantId])
+  @@index([merchantId, isDefault])
   @@map("memo_templates")
 }
 

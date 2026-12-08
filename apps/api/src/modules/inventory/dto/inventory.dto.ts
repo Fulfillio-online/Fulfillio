@@ -61,6 +61,7 @@ export class ProductVariantInputDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(2000000)
   imageUrl?: string;
 
   @IsOptional()
@@ -121,11 +122,13 @@ export class CreateProductDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(2000000)
   imageUrl?: string;
 
   @IsOptional()
   @IsArray()
   @IsString({ each: true })
+  @MaxLength(2000000, { each: true })
   images?: string[];
 
   @IsOptional()
@@ -189,6 +192,7 @@ export class UpdateProductVariantInputDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(2000000)
   imageUrl?: string;
 
   @IsOptional()
@@ -249,11 +253,13 @@ export class UpdateProductDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(2000000)
   imageUrl?: string;
 
   @IsOptional()
   @IsArray()
   @IsString({ each: true })
+  @MaxLength(2000000, { each: true })
   images?: string[];
 
   @IsOptional()

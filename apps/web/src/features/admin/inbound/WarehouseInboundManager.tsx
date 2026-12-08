@@ -116,8 +116,8 @@ export function WarehouseInboundManager() {
       }
     } catch {}
 
-    let dbReplenishments: InboundStockReplenishment[] = [];
-    let dbWithdrawals: StockWithdrawalRequest[] = [];
+    const dbReplenishments: InboundStockReplenishment[] = [];
+    const dbWithdrawals: StockWithdrawalRequest[] = [];
     try {
       const res = await authorizedPortalFetch(`${API_BASE}/inventory/stock-manage-requests`, {
         portal: 'admin',
