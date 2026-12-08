@@ -214,7 +214,7 @@ export function WebhookPlayground() {
             Up to 5 Exponential Retries
           </p>
           <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-            Non-2xx responses retry automatically with exponential backoff (<code className="font-mono">3s → 6s → 12s → 24s → 48s</code>) via BullMQ.
+            Non-2xx responses retry automatically with exponential backoff (<code className="font-mono">3s → 6s → 12s → 24s → 48s</code>).
           </p>
         </div>
 

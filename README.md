@@ -8,7 +8,8 @@
 [![Tailwind CSS](https://img.shields.io/badge/Styling-Tailwind%20CSS-38bdf8?style=flat-square&logo=tailwind-css)](https://tailwindcss.com/)
 [![License](https://img.shields.io/badge/License-Proprietary-blue?style=flat-square)]()
 
-> **Domain:** [fulfillio.online](https://fulfillio.online)  
+> **Website:** [fulfillio.online](https://fulfillio.online)  
+> **Merchant API Docs:** [fulfillio.online/docs](https://fulfillio.online/docs)  
 > **Target Audience:** Third-Party Logistics (3PL) Operators, D2C Brands, Resellers & E-Commerce Merchants.  
 > **Platform Type:** Warehouse Management System (WMS) + 3PL Fulfillment Engine + Multi-Channel Integrations (WooCommerce/Shopify/REST).
 
@@ -23,41 +24,43 @@ To become the premier operating system for modern e-commerce logistics across em
 To empower independent e-commerce merchants and 3PL warehouse operators with enterprise-grade warehousing technology: automated 2-part SKU intelligence, real-time stock reservation locks, custom thermal reseller memos, warehouse worker handheld workflows, and instant courier dispatch.
 
 ### 🏆 Core Strategic Goals
-1. **Zero Stock Collision:** Atomic PostgreSQL `FOR UPDATE` transaction locks guaranteeing 100% reservation integrity under high-concurrency flash sales.
-2. **Sub-60s Pick-Pack-Ship Cycle:** Streamlined handheld mobile interface for warehouse workers to pick by shelf bins and verify items with barcode scanners.
-3. **Reseller Brand Protection:** Built-in 4x6 thermal memo designer with custom merchant branding, preventing 3PL warehouse identity leaks to end customers.
-4. **Transparent Financial Reconciliation:** Automated weekly COD settlements subtracting 3PL handling/storage fees with instant disbursal tracking.
+1. **Zero Stock Collision:** Atomic PostgreSQL transaction locks guaranteeing 100% reservation integrity under high-concurrency sales.
+2. **Sub-60s Pick-Pack-Ship Cycle:** Streamlined handheld interface for warehouse operators to pick by shelf bins and verify items with barcode scanners.
+3. **Reseller Brand Protection:** Built-in 4x6 thermal memo designer with custom merchant branding and separate inside-parcel personal gift notes.
+4. **Transparent Financial Reconciliation:** Automated COD earnings tracking, return-window maturation, and payout settlement workflows.
 
 ---
 
 ## 🏗️ Architecture & Monorepo Topology
 
-Fulfillio is architected as a **Pragmatic Modular Monolith** inside a high-speed `pnpm` + `Turborepo` workspace. This guarantees zero network microservice overhead while enforcing strict domain separation and shared type safety.
+Fulfillio is architected as a **Pragmatic Modular Monolith** inside a `pnpm` + `Turborepo` workspace. This eliminates microservice network overhead while enforcing strict domain separation and shared type safety.
 
 ```mermaid
 flowchart TD
     subgraph Clients["User Portals & Integrations"]
-        Admin["Super Admin Portal\n(:3000/admin)"]
-        Merchant["Merchant Dashboard\n(:3000/merchant)"]
-        Worker["WMS Handheld App\n(:3000/wms/worker)"]
-        Packing["Packing Station Scanner\n(:3000/wms/packing)"]
-        StoreWebhooks["WooCommerce / Shopify\n(REST Webhooks)"]
+        Admin["Super Admin Portal\n(/admin)"]
+        Merchant["Merchant Dashboard\n(/merchant)"]
+        WMS["WMS & Packing Station\n(/wms, /wms/packing)"]
+        Docs["Developer API Docs\n(/docs)"]
+        StoreWebhooks["WooCommerce / Shopify / REST\n(Webhooks & API)"]
     end
 
     subgraph Gateway["Reverse Proxy & Gateway"]
-        Caddy["Caddy Reverse Proxy / Gateway\n(Auto TLS / Port 80, 443)"]
+        Caddy["Reverse Proxy / TLS Gateway\n(Ports 80, 443)"]
     end
 
     subgraph Backend["NestJS 11 Modular Monolith (:4000)"]
-        Auth["Auth & RBAC Module"]
-        Merchants["Merchants & Kyc Module"]
+        Auth["Auth, JWT Rotation & API Keys"]
+        Merchants["Merchants & KYC Module"]
         Inventory["Inventory & 2-Part SKU"]
-        Orders["Order State Machine"]
-        Fulfillment["Pick & Pack Orchestrator"]
+        Inbound["Inbound Stock (ASN) Module"]
+        Orders["Order State Machine & Fraud Shield"]
+        Fulfillment["Pick, Pack & Staff Orchestration"]
         MemoEngine["Memo & Thermal Template Engine"]
         Shipping["Courier Adapters (Steadfast, Pathao, RedX)"]
-        Billing["Billing & COD Settlements"]
-        Integrations["Public Webhook Receiver"]
+        Returns["Returns & QC Restocking"]
+        Billing["Billing, Earnings & COD Payouts"]
+        Integrations["Storefront Integrations"]
     end
 
     subgraph Infrastructure["Data & Workers"]
@@ -79,19 +82,20 @@ Fulfillio/
 ├── apps/
 │   ├── api/                   # NestJS 11 Core Backend API (Port 4000)
 │   │   ├── prisma/            # Single PostgreSQL schema & migrations
-│   │   └── src/modules/       # Domain modules (auth, merchants, inventory, orders, etc.)
+│   │   └── src/modules/       # Domain modules (auth, merchants, inventory, inbound, orders, etc.)
 │   ├── web/                   # Next.js 15 App Router Frontend (Port 3000)
-│   │   ├── src/app/           # Routes: /admin, /merchant, /wms/worker, /wms/packing, /login
-│   │   ├── src/components/ui/ # Atomic dark-mode UI library (Button, Card, Badge, Input, etc.)
-│   │   └── src/features/      # Domain components (Memo designer, SKU generator, etc.)
-│   └── worker/                # BullMQ Background Job Processors (Port 4001)
+│   │   ├── src/app/           # Routes: /, /docs, /login, /admin, /merchant, /wms, /wms/packing
+│   │   ├── src/components/ui/ # Atomic UI library (Button, Card, Badge, Input, etc.)
+│   │   └── src/features/      # Domain components (Memo designer, Docs portal, WMS, etc.)
+│   └── worker/                # BullMQ Background Job Processors (PDFs, webhooks, courier sync)
 ├── packages/
 │   ├── contracts/             # Shared TypeScript DTOs, Enums, Interfaces (@fulfillio/contracts)
+│   ├── shared/                # Shared domain utilities (@fulfillio/shared)
 │   ├── ui/                    # Monorepo shared React UI library (@fulfillio/ui)
 │   └── config/                # Shared ESLint and TypeScript configs
-├── docs/                      # Technical specifications, state machines & architecture docs
-├── infra/                     # Dockerfiles & Caddy configuration
-├── docker-compose.yml         # Local development database and Redis stack
+├── docs/                      # Architecture specs & engineering blueprints
+├── infra/                     # Dockerfiles & reverse proxy configuration
+├── docker-compose.yml         # Local development database, Redis & Caddy stack
 └── turbo.json                 # Turborepo task pipeline
 ```
 
@@ -101,15 +105,17 @@ Fulfillio/
 
 | # | Module | Description & Capabilities | Portal Route |
 |---|---|---|---|
-| **01** | **Auth & RBAC** | Multi-role JWT authentication supporting `SUPER_ADMIN`, `MERCHANT`, and `WAREHOUSE_WORKER`. | `/login` |
-| **02** | **Merchant Identity** | Merchant profiles (`MC-101`), verified cheque leaf uploads for payout verification, and balance ledger. | `/merchant` |
-| **03** | **Products & 2-Part SKU** | Dynamic SKU formatting (`MC-101-PRODUCT-VAR`), EAN-13 barcodes, stock adjusters & 2x1" thermal stickers. | `/merchant` |
-| **04** | **Custom Memo Designer** | Custom reseller memo codes (`MEMO-DARAZ-BD`), brand color picker, and live 4x6 thermal invoice compiler. | `/merchant` |
-| **05** | **Order & Stock Lock** | Real-time stock validation modal, atomic stock reservation on placement, and instant stock refund on cancel. | `/merchant` |
-| **06** | **WMS Handheld App** | Mobile-responsive worker UI: Shelf bin picking, multi-order 4x6 packing slip printing, and courier handovers. | `/wms/worker` |
-| **07** | **Courier Shipping** | Multi-courier dispatch (Steadfast, Pathao, RedX), real-time tracking webhook logs, and dispatch manifests. | `/admin` |
-| **08** | **Billing & Settlements**| Automated weekly COD statements subtracting fulfillment fees with clear breakdown ($\text{COD} - \text{Fees} = \text{Payout}$). | `/admin` |
-| **09** | **Integrations & REST** | Secure WooCommerce & Shopify webhook ingestion endpoints with secret signature validation. | `/api/integrations` |
+| **01** | **Auth & RBAC** | Multi-role JWT authentication with refresh-token rotation, logout revocation, scoped API keys, and roles (`SUPER_ADMIN`, `MERCHANT`, `RESELLER`, `WAREHOUSE_OPERATOR`, `COURIER_AGENT`). | `/login` |
+| **02** | **Merchant Identity** | Merchant profiles, onboarding approval, KYC & bank/mobile payout verification, and store ledger. | `/merchant` |
+| **03** | **Products & 2-Part SKU** | Dynamic SKU formatting (`MC-XXX-PRODUCT-VAR`), EAN-13 barcodes, stock adjusters & thermal stickers. | `/merchant` |
+| **04** | **Inbound Stock (ASN)** | Advance Shipping Notices, dock receiving counts (good vs. damaged), and shelf bin put-away. | `/merchant`, `/admin` |
+| **05** | **Custom Memo Designer** | Branded reseller memo templates (`MEMO-DEFAULT`, custom codes) persisted in PostgreSQL with 4x6 thermal invoice compilation. | `/merchant` |
+| **06** | **Orders & Fraud Shield** | Single/bulk (`POST /api/orders/bulk`) order ingestion, atomic stock reservation, separate `personalNote` (inside-parcel card) & `courierNote` (invoice/courier), and BD Courier Fraud Shield. | `/merchant`, `/admin` |
+| **07** | **WMS & Packing Station** | Warehouse bin picking, barcode-verified packing, batch thermal slip printing, and courier handover. | `/wms`, `/wms/packing` |
+| **08** | **Courier Shipping** | Multi-courier dispatch (Steadfast, Pathao, RedX), public tracking endpoint, webhook logs, and return recalls. | `/admin` |
+| **09** | **Returns & QC** | Reverse logistics intake, QC inspection (`RESTOCKED_GOOD` vs. damaged quarantine), and stock recovery metrics. | `/admin`, `/merchant` |
+| **10** | **Billing & COD Payouts** | Automated COD earnings breakdown, return-window maturation, claimable wallet balance, and bKash/Nagad/Bank payout requests. | `/admin`, `/merchant` |
+| **11** | **Integrations & API Docs** | WooCommerce product/order ingestion (`X-Fulfillio-Api-Key`), outbound HMAC-SHA256 webhooks, and interactive developer portal. | `/docs` |
 
 ---
 
@@ -119,11 +125,9 @@ Follow these steps to run the complete Fulfillio stack locally on your workstati
 
 ### 1. Prerequisites
 Ensure you have the following installed:
-- **Node.js:** v18.0.0 or higher (Recommended: v20+ or v25+)
-- **pnpm:** v9.0.0 or higher (`corepack enable && corepack prepare pnpm@latest --activate`)
-- **Docker Desktop:** For running PostgreSQL and Redis containers.
-
----
+- **Node.js:** v20.0.0 or higher
+- **pnpm:** v10+ (`corepack enable`)
+- **Docker Desktop** (or local PostgreSQL 16+ & Redis 7+)
 
 ### 2. Clone the Repository
 ```bash
@@ -131,138 +135,112 @@ git clone https://github.com/Fulfillio-online/Fulfillio.git
 cd Fulfillio
 ```
 
----
-
 ### 3. Install Workspace Dependencies
 ```bash
 pnpm install
 ```
 
----
-
 ### 4. Setup Environment Variables
-Create your local environment file from `.env.example`:
-```bash
+Create your local environment file from `.env.example` and populate strong random secrets:
+```powershell
 # Windows PowerShell
 Copy-Item .env.example .env
-
+```
+```bash
 # macOS / Linux
 cp .env.example .env
 ```
 
-Ensure `.env` contains:
-```env
-DATABASE_URL=postgresql://postgres:password@localhost:5432/fulfillio
-REDIS_HOST=localhost
-REDIS_PORT=6379
-JWT_SECRET=super-secret-jwt-key-fulfillio-2026
-PORT=4000
-NODE_ENV=development
-```
+Review `.env.example` and set local values for:
+- `DATABASE_URL` / `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB`
+- `REDIS_HOST` / `REDIS_PORT` (and `REDIS_PASSWORD` / `REDIS_URL` if enabled)
+- `JWT_ACCESS_SECRET` & `JWT_REFRESH_SECRET` (generate distinct secrets with `openssl rand -hex 32`)
+- `JWT_ACCESS_EXPIRY=15m` & `JWT_REFRESH_EXPIRY=7d`
+- `COURIER_ENCRYPTION_KEY` (generate with `openssl rand -hex 32`)
+- `CORS_ORIGINS=http://localhost:3000`
+- `PORT=4000` & `NODE_ENV=development`
 
----
-
-### 5. Launch Local Services (Postgres & Redis)
-Start the PostgreSQL 16 and Redis 7 containers using Docker Compose:
+### 5. Launch Local Services (PostgreSQL & Redis)
 ```bash
-docker compose up -d
-```
-
-Verify containers are running:
-```bash
+docker compose up -d db redis
 docker ps
 ```
 
----
-
-### 6. Run Database Migrations & Prisma Client
-Generate the Prisma Client and sync the database schema:
+### 6. Sync Database Schema & Generate Prisma Client
 ```bash
 # Generate Prisma Client
 pnpm --filter=@fulfillio/api exec prisma generate
 
-# Apply Migrations
-pnpm --filter=@fulfillio/api exec prisma migrate deploy
+# Sync schema to local database
+pnpm --filter=@fulfillio/api exec prisma db push
 ```
-
----
 
 ### 7. Build Shared Packages
-Build shared TypeScript contracts used across frontend and backend:
 ```bash
 pnpm --filter=@fulfillio/contracts build
+pnpm --filter=@fulfillio/shared build
 ```
 
----
-
-### 8. Run the Application
-You can run the entire monorepo simultaneously using Turborepo:
+### 8. Run the Application & Tests
 ```bash
-pnpm dev
-```
-
-Or run services individually in dedicated terminals:
-```bash
-# Terminal 1 — Backend API (NestJS)
+# Run API (port 4000) and Web (port 3000) in separate terminals
 pnpm --filter=@fulfillio/api start:dev
-
-# Terminal 2 — Frontend Portal (Next.js)
 pnpm --filter=@fulfillio/web dev
+
+# Optional: run background worker
+pnpm --filter=@fulfillio/worker dev
+
+# Run backend unit tests
+pnpm --filter=@fulfillio/api test
 ```
 
 ---
 
-## 🌐 Local Endpoints & Test Credentials
+## 🌐 Local Routes
 
-Once running, access the portals using the URLs below:
-
-| Application / Screen | URL | Recommended Role |
+| Screen / Endpoint | Local URL | Purpose |
 |---|---|---|
-| **Role Selector / Auth** | [http://localhost:3000/login](http://localhost:3000/login) | Switch between Admin, Merchant, Worker |
-| **Merchant Dashboard** | [http://localhost:3000/merchant](http://localhost:3000/merchant) | Merchant (`MC-101`) |
-| **Super Admin Portal** | [http://localhost:3000/admin](http://localhost:3000/admin) | Super Admin (`ADMIN-01`) |
-| **WMS Worker Handheld** | [http://localhost:3000/wms/worker](http://localhost:3000/wms/worker) | Warehouse Worker |
-| **Packing Station Scanner** | [http://localhost:3000/wms/packing](http://localhost:3000/wms/packing) | Warehouse Packer |
-| **NestJS REST API** | [http://localhost:4000/api](http://localhost:4000/api) | API Consumer / Postman |
-
-### 🔑 Instant Test Logins
-- **Super Admin:** `admin@fulfillio.online` / `admin123`
-- **Merchant:** `merchant@daraz-seller.com` / `merchant123`
-- **Warehouse Worker:** `worker1@fulfillio.online` / `worker123`
+| **Marketing Home** | [http://localhost:3000](http://localhost:3000) | Public landing page |
+| **Developer API Docs** | [http://localhost:3000/docs](http://localhost:3000/docs) | Interactive REST & Webhook documentation |
+| **Role Login** | [http://localhost:3000/login](http://localhost:3000/login) | Sign in for Merchant, Admin, or WMS Staff |
+| **Merchant Dashboard** | [http://localhost:3000/merchant](http://localhost:3000/merchant) | Store catalog, orders, memos, payouts, API keys |
+| **Super Admin Portal** | [http://localhost:3000/admin](http://localhost:3000/admin) | Warehouse operations, merchant approvals, finance |
+| **WMS Handheld & Packing** | [http://localhost:3000/wms](http://localhost:3000/wms) / [`/wms/packing`](http://localhost:3000/wms/packing) | Shelf picking, barcode packing, courier handover |
+| **NestJS REST API** | [http://localhost:4000/api](http://localhost:4000/api) | Backend API (`/api/health` for healthcheck) |
 
 ---
 
 ## 🛠️ Engineering Standards & Contributing Workflow
 
-To maintain code velocity and prevent breaking changes across teams, all developers must adhere to the rules outlined in [`GEMINI.md`](./GEMINI.md) and [`CONTRIBUTING.md`](./CONTRIBUTING.md):
+All developers must adhere to [`GEMINI.md`](./GEMINI.md) and [`CONTRIBUTING.md`](./CONTRIBUTING.md):
 
 1. **Branching Strategy:**
-   - Feature branches: `feat/<module-name>-<short-description>` (e.g. `feat/memo-engine-template-preview`)
+   - Feature branches: `feat/<module-name>-<short-description>`
    - Bugfix branches: `fix/<module-name>-<issue-description>`
-   - Hotfixes: `hotfix/<description>`
+   - Docs branches: `docs/<short-description>`
 2. **Commit Convention:**
    - Follow Conventional Commits: `feat:`, `fix:`, `docs:`, `refactor:`, `perf:`, `chore:`.
 3. **Frontend Rules:**
    - **Never** run `next dev` and `next build` concurrently in the same directory (prevents chunk manifest corruption).
    - Use atomic components from `apps/web/src/components/ui/`.
-   - All interactive controls must support high-contrast dark mode styling.
 4. **Backend Rules:**
-   - Every multi-tenant entity must include `merchantId String` with `@@index([merchantId, ...])`.
+   - Every multi-tenant entity must include `merchantId String` with `@@index([merchantId, ...])`, and tenant identity must always be resolved from verified auth context.
    - Inventory stock changes must use atomic PostgreSQL transactions with row-level locks.
+   - Never commit real `.env` files, API keys, passwords, or private secrets.
 
 ---
 
 ## 🗺️ Roadmap & Milestones
 
 - [x] **Phase 1: Foundation & Monorepo Scaffold** — Turborepo, NestJS 11, Next.js 15, Prisma schema.
-- [x] **Phase 2: Core 3PL WMS Execution** — 2-part SKU generator, custom 4x6 memo designer, worker handheld interface.
-- [x] **Phase 3: Financials & Couriers** — COD settlement reconciliation, courier adapters (Steadfast, Pathao).
+- [x] **Phase 2: Core 3PL WMS Execution** — 2-part SKU generator, custom 4x6 memo designer, WMS pick-pack-ship & packing station.
+- [x] **Phase 3: Financials, Couriers & Developer Docs** — COD settlement & payout workflows, Steadfast/Pathao/RedX adapters, public `/docs` portal & Postman export.
 - [ ] **Phase 4: Official Plugin Distribution** — Official WordPress/WooCommerce plugin and Shopify App Store listing.
-- [ ] **Phase 5: Automated Billing Invoicing** — Automated bKash/Nagad merchant payout integration.
+- [ ] **Phase 5: Automated Billing Disbursements** — Automated bKash/Nagad payout disbursement integration.
 
 ---
 
 ## 📄 License & Attribution
 
 Copyright © 2026 **Fulfillio Technologies Ltd.** All rights reserved.  
-Maintained with ❤️ by the **Fulfillio Core Engineering Team** ([@Fulfillio-online](https://github.com/Fulfillio-online)).
+Maintained by the **Fulfillio Core Engineering Team** ([@Fulfillio-online](https://github.com/Fulfillio-online)).

@@ -23,7 +23,7 @@
 | **Object / Media Storage** | **Cloudflare R2** (or **AWS S3 / MinIO**) | Presigned direct uploads; stores only short CDN URLs in PostgreSQL *(never base64 blobs in DB)*. |
 | **Logging & Monitoring** | **Pino** (`nestjs-pino`) + **Sentry** + `/api/health` | Fast structured JSON logs with `requestId`/`tenantId`, real-time error alerts, uptime checks. |
 | **Auth & Security** | **HttpOnly Secure Cookies** (or short-lived JWT + Refresh Rotation) + **SHA-256 API Keys** + `bcrypt`/`argon2` | Protects against XSS token theft, allows instant session revocation, safe machine-to-machine webhooks. |
-| **Container & Deployment** | **Docker** + **Dokploy** (built-in Traefik + Auto SSL) | Self-hosted Vercel/Render experience on your own VPS at a fraction of the cost. *(Use **Caddy** only if deploying via raw `docker-compose` without Dokploy.)* |
+| **Container & Deployment** | **Docker** + **Managed PaaS / Reverse Proxy** (Auto SSL) | Containerized multi-service deploy with automated HTTPS and zero-downtime routing. |
 | **Testing & CI/CD** | **Vitest / Jest** + **Playwright** (E2E) + **GitHub Actions** | Automated typecheck, lint, unit, and integration tests before every deploy. |
 
 ---
@@ -109,7 +109,7 @@ my-saas-platform/
 │   │   ├── Dockerfile.api
 │   │   ├── Dockerfile.web
 │   │   └── Dockerfile.worker
-│   └── caddy/                           # Only needed for manual VPS deploy without Dokploy
+│   └── caddy/                           # Reverse proxy configuration for containerized edge TLS
 │       └── Caddyfile
 │
 ├── docker-compose.yml                   # Local dev: PostgreSQL 16 + Redis 7 (+ MinIO optional)
@@ -126,7 +126,7 @@ my-saas-platform/
 
 ```mermaid
 flowchart TD
-    Client["Web Browser / Mobile / 3rd-Party Store"] --> Edge["Dokploy Traefik / Caddy (Auto HTTPS & Routing)"]
+    Client["Web Browser / Mobile / 3rd-Party Store"] --> Edge["Reverse Proxy / Edge Gateway (Auto HTTPS & Routing)"]
     Edge -->|"app.domain.com"| Web["Next.js Web App (TanStack Query + Tailwind)"]
     Edge -->|"api.domain.com"| API["NestJS Modular Monolith API"]
     Web -->|"Typed REST + Auth Cookie/JWT"| API
@@ -149,7 +149,7 @@ flowchart TD
 #### 1. Strict Multi-Tenancy Isolation
 - Every tenant-owned table MUST have `tenantId String` (e.g., `merchantId`) and composite indexes: `@@index([tenantId, status])`, `@@index([tenantId, createdAt])`.
 - **Never** trust `tenantId` from request body/headers for non-admin users — always derive it from the verified JWT / API Key.
-- **Never** fall back to a default tenant (like `MC-101`) when a tenant is missing — always fail closed with `403 Forbidden` or `404 Not Found`.
+- **Never** fall back to a default/seed tenant when a tenant is missing — always fail closed with `403 Forbidden` or `404 Not Found`.
 - Enforce tenant scoping automatically via a **Prisma Client Extension** or **PostgreSQL Row-Level Security (RLS)** so no developer can accidentally forget `where: { tenantId }`.
 
 #### 2. Atomic Transactions & Concurrency Control
@@ -201,8 +201,8 @@ flowchart TD
 
 | What We Removed | Why It Causes Production Bugs | What Replaces It |
 | :--- | :--- | :--- |
-| `localStorage` business-data sync (`warehouseSync.ts`) | Stale stock, cross-tenant cache leaks, multi-device desync | **TanStack React Query** + PostgreSQL API |
-| Silent default tenant fallback (`MC-101`) | New tenants accidentally read/write another tenant's data | Fail-closed `403`/`404` + Prisma Tenant Extension / RLS |
+| `localStorage` business-data sync | Stale stock, cross-tenant cache leaks, multi-device desync | **TanStack React Query** + PostgreSQL API |
+| Silent default tenant fallback | New tenants accidentally read/write another tenant's data | Fail-closed `403`/`404` + Prisma Tenant Extension / RLS |
 | Separate stock-reserve & order-create DB calls | Ghost reserved stock if order insert fails | Single `prisma.$transaction()` with `FOR UPDATE` |
 | `@Body() body: any` in controllers | Bypasses NestJS `ValidationPipe` completely | Strict DTOs / shared **Zod** schemas |
 | In-memory `Map` for idempotency & rate limits | Breaks on restart or horizontal scaling | **Redis** + DB unique `idempotencyKey` |
@@ -229,4 +229,4 @@ When starting a brand-new project using this blueprint:
    - Tailwind + shadcn/ui + `TanStack QueryProvider`
    - Single typed `api-client.ts` (zero `localStorage` business caching)
 5. **Add CI Before Feature #1:** GitHub Actions running `pnpm lint`, `pnpm build`, and `pnpm test` on every push.
-6. **Deploy via Dokploy:** Connect GitHub repo → deploy `web`, `api`, `worker`, `postgres`, `redis` with auto-SSL via Dokploy's built-in Traefik.
+6. **Deploy via Containers:** Connect Git repository → deploy `web`, `api`, `worker`, `postgres`, `redis` behind an auto-TLS reverse proxy.

@@ -32,7 +32,7 @@ export const ORDER_STATUS_LIFECYCLE: OrderStatusDoc[] = [
     status: 'ALLOCATED',
     label: 'Allocated',
     tone: 'indigo',
-    description: 'Warehouse stock atomically reserved (FOR UPDATE). Ready for wave picking.',
+    description: 'Warehouse stock atomically reserved. Ready for wave picking.',
   },
   {
     status: 'PICKING',
@@ -92,7 +92,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         path: '/auth/login',
         title: 'Merchant Login (Get Bearer JWT)',
         summary:
-          'Authenticate with your merchant email and password to receive a Bearer JWT access token (required for rotating API keys, configuring webhooks, or managing payouts). Rate limited to 10 attempts/minute per IP.',
+          'Authenticate with your merchant email and password to receive a short-lived Bearer JWT access token and a rotatable refresh token (required for rotating API keys, configuring webhooks, or managing payouts). Only APPROVED merchant accounts may sign in.',
         auth: 'PUBLIC',
         params: [
           { name: 'email', in: 'body', type: 'string', required: true, description: 'Registered merchant email address.', example: 'merchant@example.com' },
@@ -104,13 +104,83 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         },
         responseExample: {
           accessToken: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
+          refreshToken: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
           user: {
             id: 'usr_example_001',
             email: 'merchant@example.com',
             role: 'MERCHANT',
             merchantId: 'mrc_example_001',
             merchantCode: 'MC-XXXX',
+            merchantStatus: 'APPROVED',
           },
+        },
+      },
+      {
+        id: 'auth-refresh',
+        category: 'auth-account',
+        method: 'POST',
+        path: '/auth/refresh',
+        title: 'Refresh Access Token (Token Rotation)',
+        summary:
+          'Exchange a valid refresh token for a fresh access token and a newly rotated refresh token. Prior refresh tokens are invalidated upon rotation.',
+        auth: 'PUBLIC',
+        badge: 'Token Rotation',
+        params: [
+          { name: 'refreshToken', in: 'body', type: 'string', required: true, description: 'Valid refresh JWT returned by /auth/login or a prior /auth/refresh call.', example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...' },
+        ],
+        requestBody: {
+          refreshToken: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
+        },
+        responseExample: {
+          accessToken: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
+          refreshToken: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
+          user: {
+            id: 'usr_example_001',
+            email: 'merchant@example.com',
+            role: 'MERCHANT',
+            merchantId: 'mrc_example_001',
+            merchantCode: 'MC-XXXX',
+            merchantStatus: 'APPROVED',
+          },
+        },
+      },
+      {
+        id: 'auth-logout',
+        category: 'auth-account',
+        method: 'POST',
+        path: '/auth/logout',
+        title: 'Revoke Session Tokens (Logout)',
+        summary:
+          'Invalidate the active Bearer access token and optionally revoke the accompanying refresh token so neither can be reused.',
+        auth: 'JWT',
+        badge: 'JWT Only',
+        params: [
+          { name: 'refreshToken', in: 'body', type: 'string', required: false, description: 'Optional refresh JWT to revoke alongside the current access token.', example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...' },
+        ],
+        requestBody: {
+          refreshToken: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
+        },
+        responseExample: {
+          success: true,
+          revokedCount: 2,
+        },
+      },
+      {
+        id: 'auth-me',
+        category: 'auth-account',
+        method: 'GET',
+        path: '/auth/me',
+        title: 'Get Authenticated User Session',
+        summary:
+          'Return the verified identity claims associated with the active Bearer JWT access token.',
+        auth: 'JWT',
+        badge: 'JWT Only',
+        responseExample: {
+          sub: 'usr_example_001',
+          email: 'merchant@example.com',
+          role: 'MERCHANT',
+          merchantId: 'mrc_example_001',
+          merchantCode: 'MC-XXXX',
         },
       },
       {
@@ -120,7 +190,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         path: '/auth/api-keys',
         title: 'Generate or Rotate Production API Key',
         summary:
-          'Issue a new live X-Fulfillio-Api-Key for your store. Requires a Bearer JWT session (cannot be rotated using an existing storefront API key). The raw key is returned once and stored as a SHA-256 hash.',
+          'Issue a new live X-Fulfillio-Api-Key for your store. Requires a Bearer JWT session (cannot be rotated using an existing storefront API key). The raw key is returned once and stored securely as a one-way hash.',
         auth: 'JWT',
         badge: 'JWT Only',
         responseExample: {
@@ -177,7 +247,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         path: '/merchants/webhooks',
         title: 'Configure Outbound Webhook URL',
         summary:
-          'Register or update the public HTTPS endpoint where Fulfillio dispatches HMAC-SHA256 signed events. Requires a Bearer JWT session; localhost, HTTP, and private/internal IPs are rejected for SSRF security.',
+          'Register or update the public HTTPS endpoint where Fulfillio dispatches HMAC-SHA256 signed events. Requires a Bearer JWT session; only publicly reachable HTTPS endpoints are accepted.',
         auth: 'JWT',
         badge: 'JWT Only',
         params: [
@@ -768,7 +838,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
           updatedAt: '2026-11-30T17:12:00.000Z',
         },
         notes: [
-          'Rate limited to 60 requests/minute per IP. Customer phone, street address, and COD financials are intentionally omitted from public responses.',
+          'Standard public rate limits apply. Customer phone, street address, and COD financials are intentionally omitted from public responses.',
         ],
       },
       {
@@ -822,7 +892,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
     id: 'memos-returns',
     title: 'Memos & Returns API',
     description:
-      'Create, manage, and retrieve branded invoice/memo templates stored in PostgreSQL for order attribution, and monitor returned (RTO) parcels & stock recovery.',
+      'Create, manage, and retrieve branded invoice/memo templates stored securely on Fulfillio for order attribution, and monitor returned (RTO) parcels & stock recovery.',
     endpoints: [
       {
         id: 'list-memos',
@@ -847,14 +917,14 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         path: '/memos',
         title: 'Create Custom Memo Template',
         summary:
-          'Save a new branded invoice/packing-slip template to PostgreSQL with a unique memoCode (or auto-generated code) for order attribution and warehouse printing.',
+          'Save a new branded invoice/packing-slip template with a unique memoCode (or auto-generated code) for order attribution and warehouse printing.',
         auth: 'JWT_OR_API_KEY',
         badge: 'New',
         params: [
           { name: 'name', in: 'body', type: 'string', required: true, description: 'Human-readable template name.', example: 'Eid Promo Thermal Slip' },
           { name: 'memoCode', in: 'body', type: 'string', required: false, description: 'Unique immutable template code (auto-generated as MEMO-XXXXXX if omitted).', example: 'MEMO-EID-PROMO' },
           { name: 'isDefault', in: 'body', type: 'boolean', required: false, description: 'Set as the default memo template for your store (unsets previous default).', example: 'false' },
-          { name: 'layout', in: 'body', type: 'object', required: true, description: 'JSONB template layout configuration (header, fields, footer, paperSize).' },
+          { name: 'layout', in: 'body', type: 'object', required: true, description: 'JSON template layout configuration (header, fields, footer, paperSize).' },
         ],
         requestBody: {
           memoCode: 'MEMO-EID-PROMO',
@@ -864,7 +934,8 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
             header: {
               showLogo: true,
               storeName: 'Example Store',
-              tagline: 'Eid Mubarak — Thank you for shopping with us!',
+              brandColor: '#F97316',
+              phone: '01700000000',
             },
             fields: {
               showBarcode: true,
@@ -1180,11 +1251,11 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         path: '/integrations/woocommerce/orders',
         title: 'Ingest WooCommerce Order Webhook',
         summary:
-          'Point your WooCommerce "Order Created" webhook directly here with X-Fulfillio-Api-Key to automatically attribute memo_code and queue packing.',
+          'Point your WooCommerce "Order Created" webhook directly here with X-Fulfillio-Api-Key to automatically attribute memoCode and queue packing.',
         auth: 'API_KEY',
         requestBody: {
           id: 'WC-9045',
-          memo_code: 'MEMO-DEFAULT',
+          memoCode: 'MEMO-DEFAULT',
           billing: {
             first_name: 'Rafi',
             last_name: 'Islam',
@@ -1402,7 +1473,7 @@ export const ERROR_CODES: ErrorCodeDoc[] = [
   {
     code: 429,
     name: 'Too Many Requests',
-    description: 'API rate limit exceeded (120 req/min default; 10 req/min on auth login; 60 req/min on public tracking).',
+    description: 'API rate limit exceeded for this endpoint.',
     resolution: 'Respect the Retry-After header, use POST /api/orders/bulk for batches, and implement exponential backoff.',
   },
   {
@@ -1560,6 +1631,7 @@ export function buildPostmanCollection(baseUrl: string = DEFAULT_API_BASE_URL) {
       { key: 'baseUrl', value: baseUrl, type: 'string' },
       { key: 'apiKey', value: 'ful_live_your_api_key_here', type: 'string' },
       { key: 'jwtToken', value: 'your_bearer_jwt_here', type: 'string' },
+      { key: 'refreshToken', value: 'your_refresh_token_here', type: 'string' },
     ],
     item: API_CATEGORIES.map((category) => ({
       name: category.title,

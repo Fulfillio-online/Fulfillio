@@ -446,7 +446,7 @@ export function DocsPortal() {
                 Authentication
               </h2>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-3xl">
-                Every private Fulfillio API request is authenticated using your merchant API Key (hashed with SHA-256 on our servers) passed via HTTP headers. Never expose your live API key in client-side browser JavaScript.
+                Every private Fulfillio API request is authenticated using your merchant API key or a short-lived Bearer JWT passed via HTTP headers. Never expose your live API key in client-side browser JavaScript.
               </p>
             </div>
 
@@ -462,7 +462,7 @@ export function DocsPortal() {
                       <span className="text-[10px] font-bold uppercase text-rose-500">storefront api</span>
                     </div>
                     <p className="mt-1 text-slate-600 dark:text-slate-400">
-                      Your production merchant key (starts with <code className="font-mono">ful_live_</code>). Tenant identity is strictly resolved server-side from your hashed key. Alias <code className="font-mono">X-Api-Key</code> is also accepted.
+                      Your production merchant key (starts with <code className="font-mono">ful_live_</code>). Tenant identity is strictly resolved server-side from your API key. Alias <code className="font-mono">X-Api-Key</code> is also accepted.
                     </p>
                   </div>
                   <div className="py-3">
@@ -473,7 +473,7 @@ export function DocsPortal() {
                       <span className="text-[10px] font-bold uppercase text-indigo-500">sensitive ops</span>
                     </div>
                     <p className="mt-1 text-slate-600 dark:text-slate-400">
-                      Required for API key rotation, outbound webhook URL changes, profile/KYC edits, and payout withdrawals — storefront API keys cannot invoke financial withdrawals.
+                      Short-lived access token required for API key rotation, outbound webhook URL changes, profile/KYC edits, and payout withdrawals — storefront API keys cannot invoke financial withdrawals. Rotate tokens via <code className="font-mono">POST /auth/refresh</code> and revoke on sign-out via <code className="font-mono">POST /auth/logout</code>.
                     </p>
                   </div>
                   <div className="py-3">
