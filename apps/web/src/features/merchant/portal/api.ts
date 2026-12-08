@@ -1,4 +1,4 @@
-﻿import { getActiveMerchantSession } from '@/lib/warehouseSync';
+﻿import { authorizedPortalFetch, getActiveMerchantSession } from '@/lib/warehouseSync';
 import {
   extractPendingEditFromApiProduct,
   ProductRevisionSnapshot,
@@ -13,15 +13,21 @@ import {
   ResellerMemo,
 } from './types';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
+const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
 
-function getAuthHeader(): Record<string, string> {
-  if (typeof window === 'undefined') return {};
-  const token =
-    localStorage.getItem('fulfillio_merchant_token') ||
-    localStorage.getItem('fulfillio_token') ||
-    localStorage.getItem('token');
-  return token ? { Authorization: `Bearer ${token}` } : {};
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string' && reader.result) {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Failed to read selected file as Data URL.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Failed to read selected file.'));
+    reader.readAsDataURL(file);
+  });
 }
 
 function resolveMerchantCode(override?: string): string {
@@ -30,23 +36,6 @@ function resolveMerchantCode(override?: string): string {
   }
   const session = typeof window !== 'undefined' ? getActiveMerchantSession() : null;
   return (session?.merchantCode || '').trim().toUpperCase();
-}
-
-async function fetchWithTimeout(
-  url: string,
-  options: RequestInit = {},
-  timeoutMs = 12000
-): Promise<Response> {
-  if (options.signal) {
-    return fetch(url, options);
-  }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 async function parseErrorMessage(res: Response): Promise<string> {
@@ -75,19 +64,16 @@ async function apiRequest<T>(
     throw new Error('No active merchant session found. Please sign in again.');
   }
 
-  const res = await fetchWithTimeout(
-    `${API_BASE}${endpoint}`,
-    {
-      ...options,
-      headers: {
-        'Content-Type': 'application/json',
-        'x-merchant-code': merchantCode,
-        ...getAuthHeader(),
-        ...(options.headers || {}),
-      },
+  const res = await authorizedPortalFetch(`${API_BASE}${endpoint}`, {
+    ...options,
+    portal: 'merchant',
+    timeoutMs,
+    headers: {
+      'Content-Type': 'application/json',
+      'x-merchant-code': merchantCode,
+      ...(options.headers || {}),
     },
-    timeoutMs
-  );
+  });
 
   if (!res.ok) {
     const errMessage = await parseErrorMessage(res);
@@ -217,11 +203,16 @@ export const merchantApi = {
   },
 
   async uploadDocument(file: File, merchantCode?: string): Promise<string | null> {
+    const base64Data = await readFileAsDataUrl(file);
     const remote = await apiRequest<{ url: string }>(
       '/merchants/profile/upload',
       {
         method: 'POST',
-        body: JSON.stringify({ fileName: file.name, fileType: file.type }),
+        body: JSON.stringify({
+          fileName: file.name,
+          fileType: file.type || 'application/octet-stream',
+          base64Data,
+        }),
       },
       merchantCode
     );

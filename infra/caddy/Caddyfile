@@ -1,9 +1,19 @@
-{
-    auto_https off
+# Canonical www -> apex HTTPS redirect
+www.fulfillio.online {
+    redir https://fulfillio.online{uri} 308
 }
 
-:80 {
+# Production Reverse Proxy (Automatic HTTPS)
+fulfillio.online {
     encode gzip zstd
+
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        -Server
+    }
 
     # NestJS API
     handle /api/* {

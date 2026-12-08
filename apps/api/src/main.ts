@@ -43,11 +43,16 @@ async function bootstrap() {
   ) {
     expressInstance.set('trust proxy', 1);
   }
-  app.use((_req: any, res: any, next: () => void) => {
+  app.use((req: any, res: any, next: () => void) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+    const reqPath = String(req?.path || req?.url || '').split('?')[0];
+    if (reqPath === '/api/auth' || reqPath.startsWith('/api/auth/')) {
+      res.setHeader('Cache-Control', 'no-store');
+    }
     if (process.env.NODE_ENV === 'production') {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
@@ -68,7 +73,6 @@ async function bootstrap() {
   app.setGlobalPrefix('api');
 
   const allowedOrigins = buildAllowedCorsOrigins();
-  const fulfillioSubdomainPattern = /^https:\/\/([a-z0-9-]+\.)*fulfillio\.online$/i;
 
   app.enableCors({
     origin: (origin, callback) => {
@@ -77,7 +81,7 @@ async function bootstrap() {
         return callback(null, true);
       }
       const cleanOrigin = origin.replace(/\/+$/, '');
-      if (allowedOrigins.has(cleanOrigin) || fulfillioSubdomainPattern.test(cleanOrigin)) {
+      if (allowedOrigins.has(cleanOrigin)) {
         return callback(null, true);
       }
       return callback(null, false);
@@ -93,9 +97,6 @@ async function bootstrap() {
       'X-Fulfillio-Signature',
       'Idempotency-Key',
       'X-Staff-Id',
-      'X-Staff-Code',
-      'X-Staff-Name',
-      'X-Actor-Role',
     ],
   });
 

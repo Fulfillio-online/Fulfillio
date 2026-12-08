@@ -20,6 +20,19 @@ import {
   requireScopedMerchant,
   resolveOptionalScopedMerchant,
 } from '../../common/utils/tenant-scope.util';
+import {
+  BulkUpdatePayoutRequestsDto,
+  CancelPayoutRequestDto,
+  ClaimEarningsDto,
+  CompletePayoutRequestDto,
+  CreateFinanceEntryDto,
+  CreatePayoutRequestDto,
+  GenerateCycleDto,
+  RecordDisbursementDto,
+  RejectPayoutRequestDto,
+  UpdateFinanceEntryDto,
+  UpdateMerchantBillingSettingsDto,
+} from './dto/billing.dto';
 
 @Controller('billing')
 export class BillingController {
@@ -37,6 +50,7 @@ export class BillingController {
    */
   @Get('earnings')
   @UseGuards(JwtOrApiKeyGuard, RolesGuard)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
   async getMerchantEarnings(
     @Request() req: any,
     @Query('merchantId') merchantId?: string,
@@ -55,11 +69,11 @@ export class BillingController {
    */
   @Post('earnings/claim')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.MERCHANT, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
   async claimEarnings(
     @Request() req: any,
     @Query('merchantCode') merchantCode: string | undefined,
-    @Body() body: { merchantId?: string; merchantCode?: string; earningIds?: string[]; claimAll?: boolean },
+    @Body() body: ClaimEarningsDto,
   ) {
     const effectiveMerchant = requireScopedMerchant(
       req,
@@ -107,7 +121,7 @@ export class BillingController {
   @Roles(UserRole.SUPER_ADMIN)
   async updateMerchantBillingSettings(
     @Param('merchantId') merchantId: string,
-    @Body() body: { returnWindowDays?: number; minPayoutAmount?: number },
+    @Body() body: UpdateMerchantBillingSettingsDto,
   ) {
     return this.billingService.updateMerchantBillingSettings(merchantId, body || {});
   }
@@ -117,6 +131,7 @@ export class BillingController {
    */
   @Get('payout-requests')
   @UseGuards(JwtOrApiKeyGuard, RolesGuard)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
   async listPayoutRequests(
     @Request() req: any,
     @Query('merchantId') merchantId?: string,
@@ -139,23 +154,11 @@ export class BillingController {
    */
   @Post('payout-requests')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.MERCHANT, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
   async createPayoutRequest(
     @Request() req: any,
     @Query('merchantCode') merchantCode: string | undefined,
-    @Body()
-    body: {
-      merchantId?: string;
-      merchantCode?: string;
-      amount: number;
-      method: string;
-      provider: string;
-      accountNumber: string;
-      accountHolder?: string;
-      branchName?: string;
-      routingNumber?: string;
-      remarks?: string;
-    },
+    @Body() body: CreatePayoutRequestDto,
   ) {
     const effectiveMerchant = requireScopedMerchant(
       req,
@@ -169,12 +172,12 @@ export class BillingController {
    */
   @Post('payout-requests/:id/cancel')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.MERCHANT, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
   async cancelPayoutRequest(
     @Request() req: any,
     @Param('id') id: string,
     @Query('merchantCode') merchantCode?: string,
-    @Body() body?: { merchantId?: string; merchantCode?: string },
+    @Body() body?: CancelPayoutRequestDto,
   ) {
     const effectiveMerchant = requireScopedMerchant(
       req,
@@ -203,7 +206,7 @@ export class BillingController {
   async rejectPayoutRequest(
     @Request() req: any,
     @Param('id') id: string,
-    @Body() body?: { rejectionReason?: string },
+    @Body() body?: RejectPayoutRequestDto,
   ) {
     const { adminId } = this.resolveAdminContext(req);
     return this.billingService.rejectPayoutRequest(id, body?.rejectionReason, adminId);
@@ -217,12 +220,7 @@ export class BillingController {
   @Roles(UserRole.SUPER_ADMIN)
   async bulkUpdatePayoutRequests(
     @Request() req: any,
-    @Body()
-    body: {
-      ids: string[];
-      action: 'ACCEPT' | 'REJECT';
-      rejectionReason?: string;
-    },
+    @Body() body: BulkUpdatePayoutRequestsDto,
   ) {
     const { adminId } = this.resolveAdminContext(req);
     return this.billingService.bulkUpdatePayoutRequests(
@@ -242,16 +240,7 @@ export class BillingController {
   async completePayoutRequest(
     @Request() req: any,
     @Param('id') id: string,
-    @Body()
-    body: {
-      trxId: string;
-      proofDocumentUrl: string;
-      proofDocumentName?: string;
-      proofDocumentMime?: string;
-      proofChannel?: string;
-      proofNotes?: string;
-      paidByAdminName?: string;
-    },
+    @Body() body: CompletePayoutRequestDto,
   ) {
     const { adminId, adminName } = this.resolveAdminContext(req);
     return this.billingService.completePayoutRequest(id, {
@@ -266,6 +255,7 @@ export class BillingController {
    */
   @Get('settlements')
   @UseGuards(JwtOrApiKeyGuard, RolesGuard)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
   async getSettlements(
     @Request() req: any,
     @Query('merchantId') merchantId?: string,
@@ -280,6 +270,7 @@ export class BillingController {
    */
   @Get('overview')
   @UseGuards(JwtOrApiKeyGuard, RolesGuard)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
   async getOverview(
     @Request() req: any,
     @Query('merchantId') merchantId?: string,
@@ -295,12 +286,12 @@ export class BillingController {
   @Post('generate-cycle')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SUPER_ADMIN)
-  async generateCycle(
-    @Body('merchantId') merchantId: string,
-    @Body('grossCod') grossCod?: number,
-    @Body('ordersCount') ordersCount?: number,
-  ) {
-    return this.billingService.calculateMerchantSettlement(merchantId, grossCod, ordersCount);
+  async generateCycle(@Body() body: GenerateCycleDto) {
+    return this.billingService.calculateMerchantSettlement(
+      body.merchantId,
+      body.grossCod,
+      body.ordersCount,
+    );
   }
 
   /**
@@ -309,20 +300,7 @@ export class BillingController {
   @Post('disburse')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SUPER_ADMIN)
-  async disburse(
-    @Body()
-    body: {
-      merchantId: string;
-      amount: number;
-      paymentMethod?: string;
-      paidAt?: string;
-      notes?: string;
-      trxId?: string;
-      proofDocumentUrl?: string;
-      proofDocumentName?: string;
-      proofDocumentMime?: string;
-    },
-  ) {
+  async disburse(@Body() body: RecordDisbursementDto) {
     return this.billingService.recordDisbursement({
       merchantId: body.merchantId,
       amount: body.amount,
@@ -365,18 +343,7 @@ export class BillingController {
   @Roles(UserRole.SUPER_ADMIN)
   async createFinanceEntry(
     @Request() req: any,
-    @Body()
-    body: {
-      type: string;
-      category: string;
-      title: string;
-      amount: number;
-      entryDate?: string;
-      merchantId?: string;
-      paymentMethod?: string;
-      referenceNo?: string;
-      notes?: string;
-    },
+    @Body() body: CreateFinanceEntryDto,
   ) {
     const adminCtx = this.resolveAdminContext(req);
     return this.billingService.createCompanyFinanceEntry(body, adminCtx);
@@ -390,18 +357,7 @@ export class BillingController {
   @Roles(UserRole.SUPER_ADMIN)
   async updateFinanceEntry(
     @Param('id') id: string,
-    @Body()
-    body: {
-      type?: string;
-      category?: string;
-      title?: string;
-      amount?: number;
-      entryDate?: string;
-      merchantId?: string | null;
-      paymentMethod?: string | null;
-      referenceNo?: string | null;
-      notes?: string | null;
-    },
+    @Body() body: UpdateFinanceEntryDto,
   ) {
     return this.billingService.updateCompanyFinanceEntry(id, body || {});
   }

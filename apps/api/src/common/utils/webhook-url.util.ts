@@ -109,6 +109,20 @@ function isPrivateOrReservedIpv6(ip: string): boolean {
   return false;
 }
 
+export function isBlockedInternalHostname(hostname: string): boolean {
+  const clean = String(hostname || '')
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
+  return (
+    !clean ||
+    BLOCKED_HOSTNAMES.has(clean) ||
+    clean.endsWith('.local') ||
+    clean.endsWith('.internal') ||
+    clean.endsWith('.localhost')
+  );
+}
+
 export function isPrivateOrReservedIp(ip: string): boolean {
   const version = net.isIP(ip);
   if (version === 4) return isPrivateOrReservedIpv4(ip);
@@ -146,14 +160,11 @@ export async function validateOutboundWebhookUrl(
     throw new BadRequestException('webhookUrl must not contain embedded credentials.');
   }
 
-  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (
-    !hostname ||
-    BLOCKED_HOSTNAMES.has(hostname) ||
-    hostname.endsWith('.local') ||
-    hostname.endsWith('.internal') ||
-    hostname.endsWith('.localhost')
-  ) {
+  const hostname = parsed.hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
+  if (isBlockedInternalHostname(hostname)) {
     throw new BadRequestException('webhookUrl cannot point to localhost or internal network hosts.');
   }
 

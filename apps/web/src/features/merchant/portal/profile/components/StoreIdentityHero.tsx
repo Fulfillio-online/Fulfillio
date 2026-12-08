@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { StoreProfileData } from '../types';
 import { VerificationStatusBadge } from '@/components/ui';
+import { sanitizeSafeMediaSrc } from '@/lib/urlSafety';
 
 interface StoreIdentityHeroProps {
   profile: StoreProfileData;
@@ -52,6 +53,8 @@ export function StoreIdentityHero({ profile, onEdit }: StoreIdentityHeroProps) {
     }
   };
 
+  const safeLogoSrc = sanitizeSafeMediaSrc(profile.logoUrl);
+
   return (
     <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-white via-slate-50 to-orange-50/20 dark:from-navy-900 dark:via-navy-900 dark:to-navy-950 border border-slate-200/80 dark:border-white/10 shadow-xl p-5 sm:p-7">
       {/* Subtle top emerald ambient glow */}
@@ -63,10 +66,10 @@ export function StoreIdentityHero({ profile, onEdit }: StoreIdentityHeroProps) {
           {/* Avatar with Status indicator */}
           <div className="relative shrink-0">
             <div className="h-20 w-20 sm:h-24 sm:w-24 rounded-2xl bg-gradient-to-tr from-emerald-600 via-teal-500 to-indigo-600 border-2 border-emerald-500/30 flex items-center justify-center text-2xl sm:text-3xl font-black text-white shadow-lg overflow-hidden shadow-emerald-950/40">
-              {profile.logoUrl ? (
+              {safeLogoSrc ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={profile.logoUrl}
+                  src={safeLogoSrc}
                   alt={profile.storeName}
                   className="h-full w-full object-cover"
                 />

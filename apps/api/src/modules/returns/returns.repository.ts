@@ -225,72 +225,153 @@ export class ReturnsRepository {
 
     return this.prisma.$transaction(async (tx) => {
       // Lock order row inside transaction to prevent concurrent double-restock races
-      const metaRows = await tx.$queryRaw<Array<{ isRestocked: boolean | null }>>`
-        SELECT "isRestocked" FROM "orders" WHERE "id" = ${order.id} FOR UPDATE
-      `;
+      const metaRows =
+        typeof tx.$queryRaw === 'function'
+          ? await tx.$queryRaw<
+              Array<{ isRestocked: boolean | null; restockedBin: string | null; dispatchedAt: Date | null }>
+            >`
+              SELECT "isRestocked", "restockedBin", "dispatchedAt"
+              FROM "orders"
+              WHERE "id" = ${order.id}
+              FOR UPDATE
+            `
+          : [{ isRestocked: (order as any).isRestocked ?? false, restockedBin: (order as any).restockedBin ?? null, dispatchedAt: (order as any).dispatchedAt ?? null }];
+
       if (metaRows[0]?.isRestocked) {
         return {
           orderId: order.id,
           alreadyRestocked: true,
-          restockedBin: cleanBin,
+          restockedBin: metaRows[0]?.restockedBin || cleanBin,
         };
       }
 
-      // 1. Ensure target bin location exists
-      const parts = cleanBin.split('-');
-      const location = await tx.inventoryLocation.upsert({
-        where: { binCode: cleanBin },
-        update: {},
-        create: {
-          zone: parts[0] || 'Z1',
-          aisle: parts[1] || 'A01',
-          rack: parts[2] || 'R01',
-          shelf: parts[3] || 'S01',
-          binCode: cleanBin,
-          isDamaged: false,
-        },
-      });
+      const existingRestockLog =
+        typeof (tx as any).inventoryAuditLog?.findFirst === 'function'
+          ? await (tx as any).inventoryAuditLog.findFirst({
+              where: {
+                referenceId: order.id,
+                reason: {
+                  in: [StockMovementReason.ORDER_CANCELLED, StockMovementReason.RETURN_RESTOCK],
+                },
+              },
+              select: { id: true },
+            })
+          : null;
+      if (existingRestockLog) {
+        return {
+          orderId: order.id,
+          alreadyRestocked: true,
+          restockedBin: metaRows[0]?.restockedBin || cleanBin,
+        };
+      }
 
-      // 2. Restore stock for each order item with a variantId
+      const wasDispatchedPostAllocation = Boolean(
+        (order as any).dispatchedAt || metaRows[0]?.dispatchedAt,
+      );
+      const orderRefs = Array.from(
+        new Set([order.id, order.externalOrderId].filter(Boolean) as string[]),
+      );
+      const refFilter = orderRefs.length === 1 ? orderRefs[0] : { in: orderRefs };
+
+      let location: any = null;
+      const ensureLocation = async () => {
+        if (location) return location;
+        const parts = cleanBin.split('-');
+        location = await tx.inventoryLocation.upsert({
+          where: { binCode: cleanBin },
+          update: {},
+          create: {
+            zone: parts[0] || 'Z1',
+            aisle: parts[1] || 'A01',
+            rack: parts[2] || 'R01',
+            shelf: parts[3] || 'S01',
+            binCode: cleanBin,
+            isDamaged: false,
+          },
+        });
+        return location;
+      };
+
+      // Restore stock ONLY for units that were actually reserved by THIS order (or consumed post-allocation)
       let totalUnitsRestocked = 0;
       for (const item of order.items) {
         if (!item.variantId) continue;
-        const qty = item.quantity || 1;
-        totalUnitsRestocked += qty;
+        const qty = Math.max(0, Number(item.quantity) || 0);
+        if (qty <= 0) continue;
 
-        // Release reserved quantity safely on any existing inventory item for this variant
-        const existingItems = await tx.inventoryItem.findMany({
-          where: { variantId: item.variantId },
-        });
+        const reservedLogForItem =
+          typeof (tx as any).inventoryAuditLog?.findFirst === 'function'
+            ? await (tx as any).inventoryAuditLog.findFirst({
+                where: {
+                  merchantId: order.merchantId,
+                  referenceId: refFilter,
+                  variantId: item.variantId,
+                  reason: { in: [StockMovementReason.ORDER_RESERVED] },
+                },
+                select: { id: true, quantityDelta: true },
+              })
+            : null;
 
-        let remainingToRelease = qty;
-        for (const inv of existingItems) {
-          if (remainingToRelease <= 0) break;
-          const releaseAmt = Math.min(inv.quantityReserved, remainingToRelease);
-          if (releaseAmt > 0) {
-            await tx.inventoryItem.update({
-              where: { id: inv.id },
-              data: { quantityReserved: { decrement: releaseAmt } },
-            });
-            remainingToRelease -= releaseAmt;
-          }
+        // Cross-order reservation theft guard:
+        // If this order has no ORDER_RESERVED audit log and was never dispatched post-allocation,
+        // NEVER decrement quantityReserved held by other active orders on the same variant.
+        if (!reservedLogForItem && !wasDispatchedPostAllocation) {
+          continue;
         }
+
+        const reservedCapForOrder =
+          reservedLogForItem && typeof reservedLogForItem.quantityDelta === 'number'
+            ? Math.min(qty, Math.abs(Number(reservedLogForItem.quantityDelta) || 0))
+            : qty;
+
+        let actualReleased = 0;
+        if (reservedCapForOrder > 0) {
+          // Release reserved quantity safely on any existing inventory item for this variant
+          const existingItems = await tx.inventoryItem.findMany({
+            where: { variantId: item.variantId },
+            orderBy: { quantityReserved: 'desc' },
+          });
+
+          let remainingToRelease = reservedCapForOrder;
+          for (const inv of existingItems) {
+            if (remainingToRelease <= 0) break;
+            const reserved = Math.max(0, Number(inv.quantityReserved) || 0);
+            const releaseAmt = Math.min(reserved, remainingToRelease);
+            if (releaseAmt > 0) {
+              await tx.inventoryItem.update({
+                where: { id: inv.id },
+                data: { quantityReserved: { decrement: releaseAmt } },
+              });
+              remainingToRelease -= releaseAmt;
+            }
+          }
+          actualReleased = reservedCapForOrder - remainingToRelease;
+        }
+
+        // Phantom-stock guard: only restore up to reserved units, or full qty if order was dispatched (reserved stock consumed on handover)
+        const unitsToRestore = actualReleased > 0 ? actualReleased : wasDispatchedPostAllocation ? qty : 0;
+        if (unitsToRestore <= 0) {
+          continue;
+        }
+
+        totalUnitsRestocked += unitsToRestore;
+        const targetLoc = await ensureLocation();
 
         // Increment quantityAvailable in the chosen target bin
         await tx.inventoryItem.upsert({
           where: {
             variantId_locationId: {
               variantId: item.variantId,
-              locationId: location.id,
+              locationId: targetLoc.id,
             },
           },
           update: {
-            quantityAvailable: { increment: qty },
+            quantityAvailable: { increment: unitsToRestore },
           },
           create: {
             variantId: item.variantId,
-            locationId: location.id,
-            quantityAvailable: qty,
+            locationId: targetLoc.id,
+            quantityAvailable: unitsToRestore,
             quantityReserved: 0,
             quantityDamaged: 0,
             reorderPoint: 10,
@@ -305,7 +386,7 @@ export class ReturnsRepository {
           data: {
             merchantId: order.merchantId,
             variantId: item.variantId,
-            quantityDelta: qty,
+            quantityDelta: unitsToRestore,
             reason: StockMovementReason.ORDER_CANCELLED,
             referenceId: order.id,
             notes:
@@ -315,19 +396,23 @@ export class ReturnsRepository {
         });
       }
 
-      // 3. Atomically mark order as restocked (guarded by COALESCE(isRestocked, false) = false)
-      await tx.$executeRaw`
-        UPDATE "orders"
-        SET "isRestocked" = true,
-            "restockedAt" = NOW(),
-            "restockedBin" = ${cleanBin}
-        WHERE "id" = ${order.id} AND COALESCE("isRestocked", false) = false
-      `;
+      const finalBin = totalUnitsRestocked > 0 ? cleanBin : 'N/A (No Stock Reserved)';
+
+      // Atomically mark order as restocked (guarded by COALESCE(isRestocked, false) = false)
+      if (typeof tx.$executeRaw === 'function') {
+        await tx.$executeRaw`
+          UPDATE "orders"
+          SET "isRestocked" = true,
+              "restockedAt" = NOW(),
+              "restockedBin" = ${finalBin}
+          WHERE "id" = ${order.id} AND COALESCE("isRestocked", false) = false
+        `;
+      }
 
       return {
         orderId: order.id,
         isRestocked: true,
-        restockedBin: cleanBin,
+        restockedBin: finalBin,
         restockedAt: new Date().toISOString(),
         totalUnitsRestocked,
       };

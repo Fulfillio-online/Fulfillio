@@ -1,13 +1,13 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { AlertCircle, CheckCircle2, RefreshCw } from 'lucide-react';
 import { QueryProvider } from '@/lib/providers/QueryProvider';
 import { MerchantProvider, useMerchant } from '@/features/merchant/portal/MerchantContext';
 import { MerchantSidebar } from '@/features/merchant/portal/components/MerchantSidebar';
 import { MerchantHeader } from '@/features/merchant/portal/components/MerchantHeader';
-import { isMerchantLoggedIn } from '@/lib/warehouseSync';
+import { ensurePortalSessionFresh, isMerchantLoggedIn } from '@/lib/warehouseSync';
 
 function MerchantLayoutInner({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -28,14 +28,25 @@ function MerchantLayoutInner({ children }: { children: React.ReactNode }) {
   const activeError = profileError || productsError || ordersError || memosError;
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const loggedIn = isMerchantLoggedIn();
-      if (!loggedIn) {
-        router.replace('/login');
+    let cancelled = false;
+    const verifySession = async () => {
+      if (typeof window === 'undefined') return;
+      if (!isMerchantLoggedIn()) {
+        router.replace('/login?role=merchant');
+        return;
+      }
+      const fresh = await ensurePortalSessionFresh('merchant');
+      if (cancelled) return;
+      if (!fresh) {
+        router.replace('/login?role=merchant&expired=1');
         return;
       }
       setAuthChecked(true);
-    }
+    };
+    void verifySession();
+    return () => {
+      cancelled = true;
+    };
   }, [router]);
 
   if (!authChecked) {
@@ -104,6 +115,14 @@ function MerchantLayoutInner({ children }: { children: React.ReactNode }) {
 }
 
 export default function MerchantLayout({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const isLoginRoute =
+    pathname === '/merchant/login' || Boolean(pathname?.startsWith('/merchant/login'));
+
+  if (isLoginRoute) {
+    return <>{children}</>;
+  }
+
   return (
     <QueryProvider>
       <MerchantProvider>

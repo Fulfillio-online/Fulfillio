@@ -9,6 +9,8 @@ import { UserRole } from '@fulfillio/contracts';
 import {
   GenerateApiKeyDto,
   LoginDto,
+  LogoutDto,
+  RefreshTokenDto,
   RegisterMerchantDto,
   WorkerPinLoginDto,
 } from './dto/auth.dto';
@@ -35,9 +37,29 @@ export class AuthController {
     return this.authService.loginWithWorkerPin(body.operatorCode, body.pin);
   }
 
+  @Post('refresh')
+  @RateLimit({ limit: 30, windowMs: 60_000, scope: 'auth:refresh' })
+  async refresh(@Body() body: RefreshTokenDto) {
+    return this.authService.refreshTokens(body.refreshToken);
+  }
+
+  @Post('logout')
+  @RateLimit({ limit: 30, windowMs: 60_000, scope: 'auth:logout' })
+  async logout(@Request() req: any, @Body() body?: LogoutDto) {
+    const authHeader = req?.headers?.authorization;
+    const accessToken =
+      typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+        ? authHeader.slice(7).trim()
+        : undefined;
+    return this.authService.logout({
+      accessToken,
+      refreshToken: body?.refreshToken,
+    });
+  }
+
   @Post('api-keys')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.MERCHANT, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
   @RateLimit({ limit: 10, windowMs: 60_000, scope: 'auth:api-keys' })
   async generateApiKey(@Request() req: any, @Body() body?: GenerateApiKeyDto) {
     const scopedMerchant = requireScopedMerchant(req, body?.merchantId || body?.merchantCode);

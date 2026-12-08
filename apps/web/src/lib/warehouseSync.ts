@@ -49,6 +49,11 @@ import { MERCHANTS_DATA, STORAGE_KEY as STORAGE_KEY_MERCHANT_DIRECTORY } from '@
 
 export const STORAGE_KEY_MERCHANT_CREDENTIALS = 'fulfillio_merchant_credentials_v1';
 export const STORAGE_KEY_ACTIVE_MERCHANT_SESSION = 'fulfillio_active_merchant_session_v1';
+export const STORAGE_KEY_ADMIN_REFRESH_TOKEN = 'fulfillio_admin_refresh_token';
+export const STORAGE_KEY_MERCHANT_REFRESH_TOKEN = 'fulfillio_merchant_refresh_token';
+export const STORAGE_KEY_WORKER_REFRESH_TOKEN = 'fulfillio_worker_refresh_token';
+
+export type PortalKind = 'admin' | 'merchant' | 'worker';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
 
@@ -474,8 +479,11 @@ export function clearActiveWorkerSession(): void {
   if (typeof window === 'undefined') return;
   try {
     const workerToken = localStorage.getItem('fulfillio_worker_token');
+    const workerRefreshToken = localStorage.getItem(STORAGE_KEY_WORKER_REFRESH_TOKEN);
+    revokePortalSessionOnServer(workerToken, workerRefreshToken);
     localStorage.removeItem(STORAGE_KEY_ACTIVE_WORKER_SESSION);
     localStorage.removeItem('fulfillio_worker_token');
+    localStorage.removeItem(STORAGE_KEY_WORKER_REFRESH_TOKEN);
     if (!workerToken || localStorage.getItem('fulfillio_token') === workerToken) {
       localStorage.removeItem('fulfillio_token');
       localStorage.removeItem('token');
@@ -532,9 +540,15 @@ export async function authenticateWorkerPin(
 
     if (typeof window !== 'undefined') {
       localStorage.setItem('fulfillio_worker_token', data.accessToken);
+      if (data.refreshToken) {
+        localStorage.setItem(STORAGE_KEY_WORKER_REFRESH_TOKEN, data.refreshToken);
+      }
       localStorage.setItem('fulfillio_token', data.accessToken);
       if (role === 'SUPER_ADMIN') {
         localStorage.setItem('fulfillio_admin_token', data.accessToken);
+        if (data.refreshToken) {
+          localStorage.setItem(STORAGE_KEY_ADMIN_REFRESH_TOKEN, data.refreshToken);
+        }
       }
       setActiveWorkerSession(session);
     }
@@ -574,13 +588,13 @@ export async function authenticateStaffLogin(
     }
 
     const role = String(data.user.role || '').toUpperCase();
-    if (role === 'MERCHANT') {
+    if (MERCHANT_PORTAL_ROLES.has(role)) {
       return {
         ok: false,
         error: 'This account is a Merchant account. Please switch to the Merchant tab to sign in.',
       };
     }
-    if (role !== 'WAREHOUSE_OPERATOR' && role !== 'COURIER_AGENT' && role !== 'SUPER_ADMIN') {
+    if (!STAFF_PORTAL_ROLES.has(role)) {
       return {
         ok: false,
         error: 'This account does not have warehouse staff access.',
@@ -611,9 +625,15 @@ export async function authenticateStaffLogin(
 
     if (typeof window !== 'undefined') {
       localStorage.setItem('fulfillio_worker_token', data.accessToken);
+      if (data.refreshToken) {
+        localStorage.setItem(STORAGE_KEY_WORKER_REFRESH_TOKEN, data.refreshToken);
+      }
       localStorage.setItem('fulfillio_token', data.accessToken);
       if (role === 'SUPER_ADMIN') {
         localStorage.setItem('fulfillio_admin_token', data.accessToken);
+        if (data.refreshToken) {
+          localStorage.setItem(STORAGE_KEY_ADMIN_REFRESH_TOKEN, data.refreshToken);
+        }
       }
       setActiveWorkerSession(session);
     }
@@ -627,6 +647,8 @@ export async function authenticateStaffLogin(
   }
 }
 
+const MERCHANT_PORTAL_ROLES = new Set(['MERCHANT', 'RESELLER']);
+const ADMIN_PORTAL_ROLES = new Set(['SUPER_ADMIN']);
 const STAFF_PORTAL_ROLES = new Set(['SUPER_ADMIN', 'WAREHOUSE_OPERATOR', 'COURIER_AGENT']);
 const ORDERS_SYNC_TS_KEY = 'fulfillio_orders_sync_ts_v1';
 
@@ -654,13 +676,172 @@ function pickFirstTokenMatchingRoles(
     const token = (raw || '').trim();
     if (!token) continue;
     const payload = readJwtPayload(token);
-    if (payload?.isExpired) continue;
-    if (!allowedRoles) return token;
-    if (!payload?.role || allowedRoles.has(payload.role)) {
+    if (!payload || payload.isExpired || !payload.role) continue;
+    if (!allowedRoles || allowedRoles.has(payload.role)) {
       return token;
     }
   }
   return '';
+}
+
+function getAllowedRolesForPortal(portal: PortalKind): Set<string> {
+  if (portal === 'admin') return ADMIN_PORTAL_ROLES;
+  if (portal === 'merchant') return MERCHANT_PORTAL_ROLES;
+  return STAFF_PORTAL_ROLES;
+}
+
+function getRefreshTokenKeyForPortal(portal: PortalKind): string {
+  if (portal === 'admin') return STORAGE_KEY_ADMIN_REFRESH_TOKEN;
+  if (portal === 'merchant') return STORAGE_KEY_MERCHANT_REFRESH_TOKEN;
+  return STORAGE_KEY_WORKER_REFRESH_TOKEN;
+}
+
+function getAccessTokenKeyForPortal(portal: PortalKind): string {
+  if (portal === 'admin') return 'fulfillio_admin_token';
+  if (portal === 'merchant') return 'fulfillio_merchant_token';
+  return 'fulfillio_worker_token';
+}
+
+export function resolveActivePortal(pathnameOverride?: string): PortalKind {
+  if (typeof window === 'undefined') return 'merchant';
+  const pathname = pathnameOverride ?? (window.location?.pathname || '');
+  if (pathname.startsWith('/admin')) return 'admin';
+  if (pathname.startsWith('/merchant')) return 'merchant';
+  if (pathname.startsWith('/wms')) {
+    const hasWorkerCreds = Boolean(
+      localStorage.getItem('fulfillio_worker_token') ||
+        localStorage.getItem(STORAGE_KEY_WORKER_REFRESH_TOKEN)
+    );
+    if (hasWorkerCreds) return 'worker';
+    const hasAdminCreds = Boolean(
+      localStorage.getItem('fulfillio_admin_token') ||
+        localStorage.getItem(STORAGE_KEY_ADMIN_REFRESH_TOKEN)
+    );
+    if (hasAdminCreds) return 'admin';
+    return 'worker';
+  }
+  if (localStorage.getItem('fulfillio_admin_token') || localStorage.getItem(STORAGE_KEY_ADMIN_REFRESH_TOKEN)) {
+    return 'admin';
+  }
+  if (localStorage.getItem('fulfillio_worker_token') || localStorage.getItem(STORAGE_KEY_WORKER_REFRESH_TOKEN)) {
+    return 'worker';
+  }
+  return 'merchant';
+}
+
+export function hasRefreshablePortalSession(portal: PortalKind): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const refreshToken = (localStorage.getItem(getRefreshTokenKeyForPortal(portal)) || '').trim();
+    if (!refreshToken) return false;
+    const payload = readJwtPayload(refreshToken);
+    if (!payload || payload.isExpired) return false;
+    const allowed = getAllowedRolesForPortal(portal);
+    return Boolean(payload.role && allowed.has(payload.role));
+  } catch {
+    return false;
+  }
+}
+
+function revokePortalSessionOnServer(accessToken?: string | null, refreshToken?: string | null): void {
+  if (typeof window === 'undefined') return;
+  const cleanAccess = (accessToken || '').trim();
+  const cleanRefresh = (refreshToken || '').trim();
+  if (!cleanAccess && !cleanRefresh) return;
+  try {
+    void fetch(`${API_BASE}/auth/logout`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(cleanAccess ? { Authorization: `Bearer ${cleanAccess}` } : {}),
+      },
+      body: JSON.stringify(cleanRefresh ? { refreshToken: cleanRefresh } : {}),
+      keepalive: true,
+    }).catch(() => {});
+  } catch {
+    // best-effort logout revocation
+  }
+}
+
+const inflightPortalRefresh = new Map<PortalKind, Promise<string | null>>();
+
+export async function refreshPortalSession(portal: PortalKind): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+
+  const existing = inflightPortalRefresh.get(portal);
+  if (existing) {
+    return existing;
+  }
+
+  const refreshPromise = (async (): Promise<string | null> => {
+    try {
+      const refreshKey = getRefreshTokenKeyForPortal(portal);
+      const refreshToken = (localStorage.getItem(refreshKey) || '').trim();
+      if (!refreshToken) return null;
+
+      const refreshPayload = readJwtPayload(refreshToken);
+      const allowedRoles = getAllowedRolesForPortal(portal);
+      if (!refreshPayload || refreshPayload.isExpired) {
+        return null;
+      }
+      if (!refreshPayload.role || !allowedRoles.has(refreshPayload.role)) {
+        return null;
+      }
+
+      const res = await fetch(`${API_BASE}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken }),
+      });
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+          localStorage.removeItem(refreshKey);
+        }
+        return null;
+      }
+
+      const data = await res.json().catch(() => null);
+      const nextAccessToken = typeof data?.accessToken === 'string' ? data.accessToken.trim() : '';
+      if (!nextAccessToken) return null;
+
+      const accessPayload = readJwtPayload(nextAccessToken);
+      if (!accessPayload || accessPayload.isExpired) return null;
+      if (!accessPayload.role || !allowedRoles.has(accessPayload.role)) {
+        return null;
+      }
+
+      const accessKey = getAccessTokenKeyForPortal(portal);
+      const prevAccessToken = localStorage.getItem(accessKey);
+      localStorage.setItem(accessKey, nextAccessToken);
+
+      const legacyToken = localStorage.getItem('fulfillio_token');
+      if (!legacyToken || legacyToken === prevAccessToken) {
+        localStorage.setItem('fulfillio_token', nextAccessToken);
+      }
+
+      if (typeof data?.refreshToken === 'string' && data.refreshToken.trim()) {
+        localStorage.setItem(refreshKey, data.refreshToken.trim());
+      }
+
+      return nextAccessToken;
+    } catch {
+      return null;
+    } finally {
+      inflightPortalRefresh.delete(portal);
+    }
+  })();
+
+  inflightPortalRefresh.set(portal, refreshPromise);
+  return refreshPromise;
+}
+
+export async function ensurePortalSessionFresh(portal: PortalKind): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  const token = getPortalAuthTokenForPortal(portal);
+  if (token) return true;
+  if (!hasRefreshablePortalSession(portal)) return false;
+  const refreshed = await refreshPortalSession(portal);
+  return Boolean(refreshed);
 }
 
 let isRedirectingFor401 = false;
@@ -710,11 +891,10 @@ export function notifyOrdersCrossTabSync(source = 'OrdersSync'): void {
   }
 }
 
-export function getPortalAuthToken(): string {
+export function getPortalAuthTokenForPortal(portal: PortalKind): string {
   if (typeof window === 'undefined') return '';
   try {
-    const pathname = window.location?.pathname || '';
-    if (pathname.startsWith('/wms')) {
+    if (portal === 'worker') {
       return pickFirstTokenMatchingRoles(
         [
           localStorage.getItem('fulfillio_worker_token'),
@@ -725,33 +905,51 @@ export function getPortalAuthToken(): string {
         STAFF_PORTAL_ROLES
       );
     }
-    if (pathname.startsWith('/admin')) {
+    if (portal === 'admin') {
       return pickFirstTokenMatchingRoles(
         [
           localStorage.getItem('fulfillio_admin_token'),
           localStorage.getItem('fulfillio_token'),
           localStorage.getItem('token'),
         ],
-        STAFF_PORTAL_ROLES
+        ADMIN_PORTAL_ROLES
       );
+    }
+    return pickFirstTokenMatchingRoles(
+      [
+        localStorage.getItem('fulfillio_merchant_token'),
+        localStorage.getItem('fulfillio_token'),
+        localStorage.getItem('token'),
+      ],
+      MERCHANT_PORTAL_ROLES
+    );
+  } catch {
+    return '';
+  }
+}
+
+export function getPortalAuthToken(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const pathname = window.location?.pathname || '';
+    if (pathname.startsWith('/wms')) {
+      return getPortalAuthTokenForPortal('worker');
+    }
+    if (pathname.startsWith('/admin')) {
+      return getPortalAuthTokenForPortal('admin');
     }
     if (pathname.startsWith('/merchant')) {
-      return pickFirstTokenMatchingRoles(
-        [
-          localStorage.getItem('fulfillio_merchant_token'),
-          localStorage.getItem('fulfillio_token'),
-          localStorage.getItem('token'),
-        ],
-        new Set(['MERCHANT'])
-      );
+      return getPortalAuthTokenForPortal('merchant');
     }
-    return (
-      localStorage.getItem('fulfillio_token') ||
-      localStorage.getItem('fulfillio_worker_token') ||
-      localStorage.getItem('fulfillio_merchant_token') ||
-      localStorage.getItem('fulfillio_admin_token') ||
-      localStorage.getItem('token') ||
-      ''
+    return pickFirstTokenMatchingRoles(
+      [
+        localStorage.getItem('fulfillio_token'),
+        localStorage.getItem('fulfillio_worker_token'),
+        localStorage.getItem('fulfillio_merchant_token'),
+        localStorage.getItem('fulfillio_admin_token'),
+        localStorage.getItem('token'),
+      ],
+      null
     );
   } catch {
     return '';
@@ -759,41 +957,87 @@ export function getPortalAuthToken(): string {
 }
 
 export function getActorHeaders(): Record<string, string> {
-  if (typeof window === 'undefined') return {};
-  const headers: Record<string, string> = {};
-  try {
-    const pathname = window.location?.pathname || '';
-    if (pathname.startsWith('/wms')) {
-      const worker = getActiveWorkerSession();
-      if (worker) {
-        if (worker.id) headers['x-staff-id'] = worker.id;
-        if (worker.staffCode) headers['x-staff-code'] = worker.staffCode;
-        if (worker.name) headers['x-staff-name'] = worker.name;
-        if (worker.role) headers['x-actor-role'] = worker.role;
-      }
-    } else if (pathname.startsWith('/admin')) {
-      const rawAdmin = localStorage.getItem('fulfillio_active_admin_session_v1');
-      if (rawAdmin) {
-        const a = JSON.parse(rawAdmin);
-        if (a?.id) headers['x-staff-id'] = String(a.id);
-        if (a?.name) headers['x-staff-name'] = String(a.name);
-      } else {
-        headers['x-staff-name'] = 'Super Admin';
-      }
-      headers['x-actor-role'] = 'SUPER_ADMIN';
-    }
-  } catch {
-    // ignore
-  }
-  return headers;
+  return {};
 }
 
 export function getAuthHeaders(): Record<string, string> {
   const token = getPortalAuthToken();
   return {
-    ...getActorHeaders(),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
+}
+
+export interface AuthorizedPortalFetchOptions extends RequestInit {
+  portal?: PortalKind;
+  skipAuthRedirect?: boolean;
+  timeoutMs?: number;
+}
+
+async function fetchWithOptionalTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit,
+  timeoutMs?: number
+): Promise<Response> {
+  if (!timeoutMs || init.signal) {
+    return fetch(input, init);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function authorizedPortalFetch(
+  input: RequestInfo | URL,
+  options: AuthorizedPortalFetchOptions = {}
+): Promise<Response> {
+  const { portal: portalOverride, skipAuthRedirect, timeoutMs, headers, ...rest } = options;
+  const portal = portalOverride ?? resolveActivePortal();
+
+  let token = getPortalAuthTokenForPortal(portal);
+  if (!token && hasRefreshablePortalSession(portal)) {
+    token = (await refreshPortalSession(portal)) || '';
+  }
+
+  const buildRequestHeaders = (bearerToken: string): Headers => {
+    const merged = new Headers(headers);
+    if (bearerToken) {
+      merged.set('Authorization', `Bearer ${bearerToken}`);
+    }
+    return merged;
+  };
+
+  let res = await fetchWithOptionalTimeout(
+    input,
+    {
+      ...rest,
+      headers: buildRequestHeaders(token),
+    },
+    timeoutMs
+  );
+
+  if (res.status === 401) {
+    const refreshedToken = await refreshPortalSession(portal);
+    if (refreshedToken) {
+      res = await fetchWithOptionalTimeout(
+        input,
+        {
+          ...rest,
+          headers: buildRequestHeaders(refreshedToken),
+        },
+        timeoutMs
+      );
+    }
+
+    if (res.status === 401 && !skipAuthRedirect) {
+      handleUnauthorizedPortalResponse(401);
+    }
+  }
+
+  return res;
 }
 
 export function isMerchantLoggedIn(): boolean {
@@ -808,9 +1052,10 @@ export function isMerchantLoggedIn(): boolean {
         localStorage.getItem('fulfillio_merchant_token'),
         localStorage.getItem('fulfillio_token'),
       ],
-      new Set(['MERCHANT'])
+      MERCHANT_PORTAL_ROLES
     );
-    return Boolean(token);
+    if (token) return true;
+    return hasRefreshablePortalSession('merchant');
   } catch {
     return false;
   }
@@ -831,7 +1076,8 @@ export function isWorkerLoggedIn(): boolean {
       ],
       STAFF_PORTAL_ROLES
     );
-    return Boolean(token);
+    if (token) return true;
+    return hasRefreshablePortalSession('worker');
   } catch {
     return false;
   }
@@ -856,14 +1102,18 @@ export function isAdminLoggedIn(): boolean {
     if (!raw) return false;
     const parsed = JSON.parse(raw);
     if (!parsed || !parsed.email) return false;
+    if (!parsed.role || !ADMIN_PORTAL_ROLES.has(String(parsed.role).toUpperCase())) {
+      return false;
+    }
     const token = pickFirstTokenMatchingRoles(
       [
         localStorage.getItem('fulfillio_admin_token'),
         localStorage.getItem('fulfillio_token'),
       ],
-      STAFF_PORTAL_ROLES
+      ADMIN_PORTAL_ROLES
     );
-    return Boolean(token);
+    if (token) return true;
+    return hasRefreshablePortalSession('admin');
   } catch {
     return false;
   }
@@ -898,8 +1148,11 @@ export function clearActiveMerchantSession(): void {
   if (typeof window === 'undefined') return;
   try {
     const merchantToken = localStorage.getItem('fulfillio_merchant_token');
+    const merchantRefreshToken = localStorage.getItem(STORAGE_KEY_MERCHANT_REFRESH_TOKEN);
+    revokePortalSessionOnServer(merchantToken, merchantRefreshToken);
     localStorage.removeItem(STORAGE_KEY_ACTIVE_MERCHANT_SESSION);
     localStorage.removeItem('fulfillio_merchant_token');
+    localStorage.removeItem(STORAGE_KEY_MERCHANT_REFRESH_TOKEN);
     if (!merchantToken || localStorage.getItem('fulfillio_token') === merchantToken) {
       localStorage.removeItem('fulfillio_token');
       localStorage.removeItem('token');
@@ -914,8 +1167,11 @@ export function clearActiveAdminSession(): void {
   if (typeof window === 'undefined') return;
   try {
     const adminToken = localStorage.getItem('fulfillio_admin_token');
+    const adminRefreshToken = localStorage.getItem(STORAGE_KEY_ADMIN_REFRESH_TOKEN);
+    revokePortalSessionOnServer(adminToken, adminRefreshToken);
     localStorage.removeItem('fulfillio_active_admin_session_v1');
     localStorage.removeItem('fulfillio_admin_token');
+    localStorage.removeItem(STORAGE_KEY_ADMIN_REFRESH_TOKEN);
     if (!adminToken || localStorage.getItem('fulfillio_token') === adminToken) {
       localStorage.removeItem('fulfillio_token');
       localStorage.removeItem('token');
@@ -1319,7 +1575,7 @@ export async function authenticateMerchantLogin(
     }
 
     const role = String(data?.user?.role || '').toUpperCase();
-    if (role && role !== 'MERCHANT') {
+    if (!role || !MERCHANT_PORTAL_ROLES.has(role)) {
       return {
         ok: false,
         error: 'This account is not a Merchant account. Please sign in through the Staff or Admin portal.',
@@ -1335,6 +1591,9 @@ export async function authenticateMerchantLogin(
     }
 
     localStorage.setItem('fulfillio_merchant_token', data.accessToken);
+    if (data.refreshToken) {
+      localStorage.setItem(STORAGE_KEY_MERCHANT_REFRESH_TOKEN, data.refreshToken);
+    }
     localStorage.setItem('fulfillio_token', data.accessToken);
     clearAllPortalQueryCaches();
     const session: ActiveMerchantSession = {
@@ -3640,15 +3899,17 @@ export async function syncProductStatusToDatabase(
 ): Promise<boolean> {
   if (!productId) return false;
   try {
-    const res = await fetch(`${API_BASE}/inventory/products/${encodeURIComponent(productId)}/status`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(merchantCode ? { 'x-merchant-code': merchantCode } : {}),
-        ...getAuthHeaders(),
-      },
-      body: JSON.stringify({ status }),
-    });
+    const res = await authorizedPortalFetch(
+      `${API_BASE}/inventory/products/${encodeURIComponent(productId)}/status`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(merchantCode ? { 'x-merchant-code': merchantCode } : {}),
+        },
+        body: JSON.stringify({ status }),
+      }
+    );
     return res.ok;
   } catch (err) {
     console.warn('[Sync] Failed to update product status in PostgreSQL:', err);
@@ -3702,13 +3963,12 @@ export async function reviewProductRevisionInDatabase(
 ): Promise<{ ok: boolean; data?: any; error?: string }> {
   if (!productId) return { ok: false, error: 'Missing product ID' };
   try {
-    const res = await fetch(
+    const res = await authorizedPortalFetch(
       `${API_BASE}/inventory/products/${encodeURIComponent(productId)}/review-revision`,
       {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...getAuthHeaders(),
         },
         body: JSON.stringify({ action, reason }),
       }
@@ -3739,13 +3999,12 @@ export async function rejectProductInDatabase(
 ): Promise<boolean> {
   if (!productId) return false;
   try {
-    const res = await fetch(
+    const res = await authorizedPortalFetch(
       `${API_BASE}/inventory/products/${encodeURIComponent(productId)}/reject-submission`,
       {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...getAuthHeaders(),
         },
         body: JSON.stringify({
           reason: reason?.trim() || 'Rejected by admin',
@@ -3768,14 +4027,16 @@ export async function deleteProductFromDatabase(
 ): Promise<{ ok: boolean; error?: string }> {
   if (!productId) return { ok: false, error: 'Missing product ID' };
   try {
-    const res = await fetch(`${API_BASE}/inventory/products/${encodeURIComponent(productId)}`, {
-      method: 'DELETE',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(merchantCode ? { 'x-merchant-code': merchantCode } : {}),
-        ...getAuthHeaders(),
-      },
-    });
+    const res = await authorizedPortalFetch(
+      `${API_BASE}/inventory/products/${encodeURIComponent(productId)}`,
+      {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(merchantCode ? { 'x-merchant-code': merchantCode } : {}),
+        },
+      }
+    );
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       return { ok: false, error: data?.message || 'Failed to delete product from database' };
@@ -3799,14 +4060,16 @@ export async function shiftProductBinInDatabase(
   }
   const normalizedBin = binCode.trim().toUpperCase();
   try {
-    const res = await fetch(`${API_BASE}/inventory/products/${encodeURIComponent(productId)}/bin`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        ...getAuthHeaders(),
-      },
-      body: JSON.stringify({ binCode: normalizedBin }),
-    });
+    const res = await authorizedPortalFetch(
+      `${API_BASE}/inventory/products/${encodeURIComponent(productId)}/bin`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ binCode: normalizedBin }),
+      }
+    );
     if (!res.ok) {
       let msg = `Failed to shift bin (HTTP ${res.status})`;
       try {
@@ -3932,21 +4195,23 @@ export async function approveProductInDatabase(
 ): Promise<boolean> {
   if (!productId) return false;
   try {
-    const res = await fetch(`${API_BASE}/inventory/products/${encodeURIComponent(productId)}/approve`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...getAuthHeaders(),
-      },
-      body: JSON.stringify({
-        binCode,
-        finalQty,
-        acceptStockNow,
-        variantStocks,
-        ...(qcNotes !== undefined ? { qcNotes } : {}),
-        ...(declaredQty !== undefined ? { declaredQty } : {}),
-      }),
-    });
+    const res = await authorizedPortalFetch(
+      `${API_BASE}/inventory/products/${encodeURIComponent(productId)}/approve`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          binCode,
+          finalQty,
+          acceptStockNow,
+          variantStocks,
+          ...(qcNotes !== undefined ? { qcNotes } : {}),
+          ...(declaredQty !== undefined ? { declaredQty } : {}),
+        }),
+      }
+    );
     return res.ok;
   } catch (err) {
     console.warn('[Sync] Failed to approve product in PostgreSQL:', err);
@@ -3966,19 +4231,21 @@ export async function acceptStockInDatabase(
 ): Promise<boolean> {
   if (!productId) return false;
   try {
-    const res = await fetch(`${API_BASE}/inventory/products/${encodeURIComponent(productId)}/accept-stock`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...getAuthHeaders(),
-      },
-      body: JSON.stringify({
-        quantity,
-        binCode,
-        challanOrTracking,
-        note,
-      }),
-    });
+    const res = await authorizedPortalFetch(
+      `${API_BASE}/inventory/products/${encodeURIComponent(productId)}/accept-stock`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          quantity,
+          binCode,
+          challanOrTracking,
+          note,
+        }),
+      }
+    );
     return res.ok;
   } catch (err) {
     console.warn('[Sync] Failed to accept stock in PostgreSQL:', err);
@@ -4001,14 +4268,16 @@ export async function updateOrderStatusInDatabase(
     if (options?.isMemoPrinted !== undefined) {
       payload.isMemoPrinted = options.isMemoPrinted;
     }
-    const res = await fetch(`${API_BASE}/orders/${encodeURIComponent(cleanId)}/status`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        ...getAuthHeaders(),
-      },
-      body: JSON.stringify(payload),
-    });
+    const res = await authorizedPortalFetch(
+      `${API_BASE}/orders/${encodeURIComponent(cleanId)}/status`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      }
+    );
     return res.ok;
   } catch (err) {
     console.warn('[Sync] Failed to update order status in PostgreSQL:', err);
@@ -4026,14 +4295,16 @@ export async function cancelOrderInDatabase(
   if (!orderId) return false;
   const cleanId = orderId.replace(/^#/, '').trim();
   try {
-    const res = await fetch(`${API_BASE}/orders/${encodeURIComponent(cleanId)}/cancel`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...getAuthHeaders(),
-      },
-      body: JSON.stringify({ reason: reason || '' }),
-    });
+    const res = await authorizedPortalFetch(
+      `${API_BASE}/orders/${encodeURIComponent(cleanId)}/cancel`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ reason: reason || '' }),
+      }
+    );
     return res.ok;
   } catch (err) {
     console.warn('[Sync] Failed to cancel order in PostgreSQL:', err);
@@ -4051,14 +4322,16 @@ export async function updateOrderNotesInDatabase(
   if (!orderId) return false;
   const cleanId = orderId.replace(/^#/, '').trim();
   try {
-    const res = await fetch(`${API_BASE}/orders/${encodeURIComponent(cleanId)}/notes`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        ...getAuthHeaders(),
-      },
-      body: JSON.stringify(payload),
-    });
+    const res = await authorizedPortalFetch(
+      `${API_BASE}/orders/${encodeURIComponent(cleanId)}/notes`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      }
+    );
     return res.ok;
   } catch (err) {
     console.warn('[Sync] Failed to update order notes in PostgreSQL:', err);
@@ -4384,17 +4657,18 @@ export async function fetchOrderByIdFromDatabase(
   orderId: string,
 ): Promise<WarehousePipelineOrder | null> {
   try {
-    const res = await fetch(`${API_BASE}/orders/${encodeURIComponent(orderId)}`, {
-      method: 'GET',
-      cache: 'no-store',
-      headers: {
-        'Content-Type': 'application/json',
-        ...getAuthHeaders(),
-      },
-    });
+    const res = await authorizedPortalFetch(
+      `${API_BASE}/orders/${encodeURIComponent(orderId)}`,
+      {
+        method: 'GET',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      }
+    );
     if (!res.ok) {
       console.warn(`[Sync] Failed to fetch order ${orderId} (HTTP ${res.status})`);
-      handleUnauthorizedPortalResponse(res.status);
       return null;
     }
     const data = await res.json();
@@ -4419,6 +4693,7 @@ export async function fetchOrdersFromDatabase(params?: {
   assignedStaffId?: string;
   handledByStaffId?: string;
   limit?: number;
+  throwOnError?: boolean;
 }): Promise<WarehousePipelineOrder[]> {
   try {
     const qs = new URLSearchParams();
@@ -4438,17 +4713,19 @@ export async function fetchOrdersFromDatabase(params?: {
       qs.set('handledByStaffId', params.handledByStaffId);
     }
 
-    const res = await fetch(`${API_BASE}/orders?${qs.toString()}`, {
+    const res = await authorizedPortalFetch(`${API_BASE}/orders?${qs.toString()}`, {
       method: 'GET',
       cache: 'no-store',
       headers: {
         'Content-Type': 'application/json',
-        ...getAuthHeaders(),
       },
     });
     if (!res.ok) {
       console.warn(`[Sync] Failed to fetch orders from database (HTTP ${res.status})`);
-      handleUnauthorizedPortalResponse(res.status);
+      if (params?.throwOnError) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody?.message || `Failed to load orders (HTTP ${res.status})`);
+      }
       return [];
     }
     const data = await res.json();
@@ -4458,6 +4735,9 @@ export async function fetchOrdersFromDatabase(params?: {
     return items.map(mapDbOrderToWarehouseOrder);
   } catch (err) {
     console.warn('[Sync] Failed to fetch orders from database:', err);
+    if (params?.throwOnError) {
+      throw err instanceof Error ? err : new Error('Unable to reach Fulfillio API server.');
+    }
     return [];
   }
 }

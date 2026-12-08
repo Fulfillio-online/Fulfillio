@@ -121,8 +121,8 @@ export class StaffService {
 
     if (!name) throw new BadRequestException('Staff full name is required.');
     if (!email) throw new BadRequestException('Staff email is required.');
-    if (!password || password.length < 4) {
-      throw new BadRequestException('Password must be at least 4 characters long.');
+    if (!password || password.length < 8) {
+      throw new BadRequestException('Password must be at least 8 characters long.');
     }
 
     const existingEmail = await this.staffRepo.findByEmail(email);
@@ -243,8 +243,8 @@ export class StaffService {
 
     if (dto.password !== undefined && dto.password !== '') {
       const trimmedPass = dto.password.trim();
-      if (trimmedPass.length < 4) {
-        throw new BadRequestException('Password must be at least 4 characters long.');
+      if (trimmedPass.length < 8) {
+        throw new BadRequestException('Password must be at least 8 characters long.');
       }
       updateData.passwordHash = await bcrypt.hash(trimmedPass, 10);
     }

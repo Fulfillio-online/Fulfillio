@@ -12,6 +12,7 @@ import {
 import { Modal } from '@/components/admin/AdminModal';
 import { compressImage } from '@/features/merchant/portal/products/utils/imageCompressor';
 import { PaymentRequest } from '../types';
+import { sanitizeSafeMediaSrc } from '@/lib/urlSafety';
 
 export interface PayTransactionPayload {
   trxId: string;
@@ -282,7 +283,7 @@ export function PayTransactionModal({
                   <div className="relative inline-block rounded-xl overflow-hidden border border-slate-200 dark:border-white/10 bg-white dark:bg-navy-900">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src={proofUrl}
+                      src={sanitizeSafeMediaSrc(proofUrl) || ''}
                       alt="Uploaded digital proof"
                       className="max-h-40 max-w-full object-contain"
                     />

@@ -56,6 +56,13 @@ export class AuthRepository {
     });
   }
 
+  async updateWorkerPinHash(userId: string, workerPin: string) {
+    return this.prisma.user.update({
+      where: { id: userId },
+      data: { workerPin },
+    });
+  }
+
   async registerMerchantWithUser(data: {
     businessName: string;
     ownerName?: string;

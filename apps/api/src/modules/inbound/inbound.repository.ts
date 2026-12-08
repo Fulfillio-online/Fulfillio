@@ -6,8 +6,23 @@ import { InboundShipmentStatus, StockMovementReason } from '@fulfillio/contracts
 export class InboundRepository {
   constructor(private readonly prisma: PrismaService) {}
 
+  private async resolveMerchantId(merchantIdOrCode?: string): Promise<string | null> {
+    const clean = String(merchantIdOrCode || '').trim();
+    if (!clean) return null;
+    if (typeof (this.prisma as any).merchant?.findFirst !== 'function') {
+      return clean;
+    }
+    const merchant = await this.prisma.merchant.findFirst({
+      where: {
+        OR: [{ id: clean }, { merchantCode: { equals: clean, mode: 'insensitive' } }],
+      },
+      select: { id: true },
+    });
+    return merchant?.id ?? null;
+  }
+
   async createAsn(
-    merchantId: string,
+    merchantIdOrCode: string,
     asnCode: string,
     data: {
       carrierName: string;
@@ -17,6 +32,7 @@ export class InboundRepository {
       items: Array<{ variantId: string; expectedQuantity: number; assignedBinCode?: string }>;
     },
   ) {
+    const merchantId = await this.resolveMerchantId(merchantIdOrCode);
     if (!merchantId) {
       throw new BadRequestException('A valid merchant account is required to create an Inbound ASN.');
     }
@@ -25,9 +41,11 @@ export class InboundRepository {
     const resolvedItems: Array<{ variantId: string; expectedQuantity: number; assignedBinCode: string }> = [];
     for (const item of data.items) {
       const ref = String(item.variantId || '').trim();
-      const qty = Math.round(Number(item.expectedQuantity) || 0);
-      if (!ref || qty < 1) {
-        throw new BadRequestException('Each inbound ASN item must specify a valid variant and expectedQuantity >= 1.');
+      const qty = Number(item.expectedQuantity);
+      if (!ref || !Number.isInteger(qty) || qty < 1) {
+        throw new BadRequestException(
+          'Each inbound ASN item must specify a valid variant and integer expectedQuantity >= 1.',
+        );
       }
 
       const variant = await this.prisma.productVariant.findFirst({
@@ -75,7 +93,8 @@ export class InboundRepository {
     });
   }
 
-  async findByMerchant(merchantId: string) {
+  async findByMerchant(merchantIdOrCode: string) {
+    const merchantId = (await this.resolveMerchantId(merchantIdOrCode)) || merchantIdOrCode;
     return this.prisma.inboundShipment.findMany({
       where: { merchantId },
       include: {
@@ -109,7 +128,17 @@ export class InboundRepository {
       where: { id },
       include: {
         items: true,
-        merchant: true,
+        merchant: {
+          select: {
+            id: true,
+            merchantCode: true,
+            businessName: true,
+            phone: true,
+            location: true,
+            logoUrl: true,
+            status: true,
+          },
+        },
       },
     });
   }
@@ -139,7 +168,10 @@ export class InboundRepository {
       if (typeof (tx as any).$queryRaw === 'function') {
         await (tx as any).$queryRaw`SELECT id FROM inbound_shipments WHERE id = ${shipmentId} FOR UPDATE`;
       }
-      const current = await tx.inboundShipment.findUnique({ where: { id: shipmentId } });
+      const current = await tx.inboundShipment.findUnique({
+        where: { id: shipmentId },
+        include: { items: true },
+      });
       if (!current) {
         throw new BadRequestException(`Inbound shipment '${shipmentId}' not found.`);
       }
@@ -147,12 +179,47 @@ export class InboundRepository {
         throw new BadRequestException('This Inbound ASN has already been received and put away.');
       }
 
+      const shipmentMerchantId = current.merchantId || merchantId;
+      const shipmentVariantIds = new Set(
+        (current.items || []).map((it: any) => String(it.variantId)),
+      );
+
       for (const item of receivedItems) {
-        const goodQty = Math.round(Number(item.receivedGoodQuantity) || 0);
-        const dmgQty = Math.round(Number(item.receivedDamagedQuantity) || 0);
-        if (goodQty < 0 || dmgQty < 0) {
-          throw new BadRequestException('Received quantities cannot be negative.');
+        const variantId = String(item?.variantId || '').trim();
+        const goodQty = Number(item?.receivedGoodQuantity);
+        const dmgQty = Number(item?.receivedDamagedQuantity);
+        if (!variantId) {
+          throw new BadRequestException('Each received item must specify a valid variantId.');
         }
+        if (
+          !Number.isInteger(goodQty) ||
+          goodQty < 0 ||
+          !Number.isInteger(dmgQty) ||
+          dmgQty < 0
+        ) {
+          throw new BadRequestException(
+            'Received good and damaged quantities must be non-negative integers.',
+          );
+        }
+        if (!shipmentVariantIds.has(variantId)) {
+          throw new BadRequestException(
+            `Variant '${variantId}' is not part of inbound shipment '${shipmentId}'.`,
+          );
+        }
+
+        const variant = await tx.productVariant.findFirst({
+          where: {
+            id: variantId,
+            product: { merchantId: shipmentMerchantId },
+          },
+          select: { id: true },
+        });
+        if (!variant) {
+          throw new BadRequestException(
+            `Variant '${variantId}' does not belong to shipment merchant '${shipmentMerchantId}'.`,
+          );
+        }
+
         const binCode = (item.assignedBinCode || 'A-01-01').toUpperCase();
 
         const location = await tx.inventoryLocation.upsert({
@@ -170,11 +237,11 @@ export class InboundRepository {
         await tx.inboundShipmentItem.updateMany({
           where: {
             inboundShipmentId: shipmentId,
-            variantId: item.variantId,
+            variantId,
           },
           data: {
-            receivedGoodQuantity: item.receivedGoodQuantity,
-            receivedDamagedQuantity: item.receivedDamagedQuantity,
+            receivedGoodQuantity: goodQty,
+            receivedDamagedQuantity: dmgQty,
             assignedBinCode: binCode,
           },
         });
@@ -182,29 +249,29 @@ export class InboundRepository {
         await tx.inventoryItem.upsert({
           where: {
             variantId_locationId: {
-              variantId: item.variantId,
+              variantId,
               locationId: location.id,
             },
           },
           update: {
-            quantityAvailable: { increment: item.receivedGoodQuantity },
-            quantityDamaged: { increment: item.receivedDamagedQuantity },
+            quantityAvailable: { increment: goodQty },
+            quantityDamaged: { increment: dmgQty },
           },
           create: {
-            variantId: item.variantId,
+            variantId,
             locationId: location.id,
-            quantityAvailable: item.receivedGoodQuantity,
-            quantityDamaged: item.receivedDamagedQuantity,
+            quantityAvailable: goodQty,
+            quantityDamaged: dmgQty,
             quantityReserved: 0,
           },
         });
 
-        if (item.receivedGoodQuantity > 0) {
+        if (goodQty > 0) {
           await tx.inventoryAuditLog.create({
             data: {
-              merchantId,
-              variantId: item.variantId,
-              quantityDelta: item.receivedGoodQuantity,
+              merchantId: shipmentMerchantId,
+              variantId,
+              quantityDelta: goodQty,
               reason: StockMovementReason.INBOUND_ASN,
               referenceId: shipmentId,
               performedByUserId: workerId,
@@ -213,12 +280,12 @@ export class InboundRepository {
           });
         }
 
-        if (item.receivedDamagedQuantity > 0) {
+        if (dmgQty > 0) {
           await tx.inventoryAuditLog.create({
             data: {
-              merchantId,
-              variantId: item.variantId,
-              quantityDelta: item.receivedDamagedQuantity,
+              merchantId: shipmentMerchantId,
+              variantId,
+              quantityDelta: dmgQty,
               reason: StockMovementReason.DAMAGED_QUARANTINE,
               referenceId: shipmentId,
               performedByUserId: workerId,

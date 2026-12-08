@@ -14,6 +14,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { BillingRepository } from './billing.repository';
 import { BillingEarningsService } from './billing-earnings.service';
+import { assertSafeWebOrMediaUrl } from '../../common/utils/url-safety.util';
 import {
   DAY_MS,
   VALID_PAYOUT_METHODS,
@@ -483,24 +484,20 @@ export class BillingPayoutsService {
     }
 
     const trxId = String(payload?.trxId || '').trim();
-    const proofDocumentUrl = String(payload?.proofDocumentUrl || '').trim();
+    const rawProofUrl = String(payload?.proofDocumentUrl || '').trim();
     if (!trxId) {
       throw new BadRequestException('Transaction ID (TrxID) is required to settle a payout.');
     }
-    if (!proofDocumentUrl) {
+    if (!rawProofUrl) {
       throw new BadRequestException(
         'Digital proof document or payment receipt screenshot is strictly required for every payout.',
       );
     }
-    if (
-      !proofDocumentUrl.startsWith('data:image/') &&
-      !proofDocumentUrl.startsWith('data:application/pdf') &&
-      !proofDocumentUrl.startsWith('https://') &&
-      !proofDocumentUrl.startsWith('http://') &&
-      !proofDocumentUrl.startsWith('/uploads/')
-    ) {
-      throw new BadRequestException('Digital proof must be an uploaded image/PDF or valid URL.');
-    }
+    const proofDocumentUrl = assertSafeWebOrMediaUrl(rawProofUrl, 'proofDocumentUrl', {
+      allowDataImage: true,
+      allowDataPdf: true,
+      allowRelativeUploads: true,
+    });
 
     const adminName = payload.paidByAdminName?.trim() || 'Super Admin';
 
@@ -719,9 +716,19 @@ export class BillingPayoutsService {
       throw new BadRequestException('Disbursement amount must be a positive number greater than zero.');
     }
 
+    const rawProofUrl =
+      typeof data.proofDocumentUrl === 'string' ? data.proofDocumentUrl.trim() : '';
+    const safeProofUrl = rawProofUrl
+      ? assertSafeWebOrMediaUrl(rawProofUrl, 'proofDocumentUrl', {
+          allowDataImage: true,
+          allowDataPdf: true,
+          allowRelativeUploads: true,
+        })
+      : undefined;
+
     const txDate = data.paidAt || new Date();
     const trxId = (data.trxId || '').trim() || `DISB-${Date.now()}`;
-    const proofChecksum = data.proofDocumentUrl
+    const proofChecksum = safeProofUrl
       ? createHash('sha256')
           .update(`${merchant.id}|${amount.toFixed(2)}|${trxId}|${txDate.toISOString()}`)
           .digest('hex')
@@ -731,7 +738,7 @@ export class BillingPayoutsService {
       merchantId: merchant.id,
       transactionRef: trxId,
       paymentMethod: data.paymentMethod || 'BANK_TRANSFER',
-      proofDocumentUrl: data.proofDocumentUrl,
+      proofDocumentUrl: safeProofUrl,
       proofDocumentName: data.proofDocumentName,
       proofDocumentMime: data.proofDocumentMime,
       proofChecksum,

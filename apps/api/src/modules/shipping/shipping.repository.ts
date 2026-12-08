@@ -145,7 +145,17 @@ export class ShippingRepository {
             },
           },
         },
-        merchant: true,
+        merchant: {
+          select: {
+            id: true,
+            merchantCode: true,
+            businessName: true,
+            phone: true,
+            location: true,
+            logoUrl: true,
+            status: true,
+          },
+        },
       },
     });
   }
@@ -164,7 +174,17 @@ export class ShippingRepository {
             },
           },
         },
-        merchant: true,
+        merchant: {
+          select: {
+            id: true,
+            merchantCode: true,
+            businessName: true,
+            phone: true,
+            location: true,
+            logoUrl: true,
+            status: true,
+          },
+        },
       },
     });
   }
@@ -253,7 +273,17 @@ export class ShippingRepository {
         status: 'PACKED',
       },
       include: {
-        merchant: true,
+        merchant: {
+          select: {
+            id: true,
+            merchantCode: true,
+            businessName: true,
+            phone: true,
+            location: true,
+            logoUrl: true,
+            status: true,
+          },
+        },
       },
     });
   }
@@ -339,7 +369,16 @@ export class ShippingRepository {
       } else if (opts.status === OrderStatus.RETURNED) {
         data.returnedAt = new Date();
       } else if (opts.status === OrderStatus.CANCELLED) {
-        data.cancelledAt = new Date();
+        const now = new Date();
+        data.cancelledAt = now;
+        if (
+          previousStatus === OrderStatus.PENDING ||
+          previousStatus === OrderStatus.ON_HOLD_STOCK
+        ) {
+          data.isRestocked = true;
+          data.restockedAt = now;
+          data.restockedBin = 'N/A (No Stock Reserved)';
+        }
       }
     }
 

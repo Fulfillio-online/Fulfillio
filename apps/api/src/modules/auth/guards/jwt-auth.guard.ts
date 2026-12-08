@@ -11,6 +11,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { RedisService } from '../../../redis/redis.service';
 import { getJwtAccessSecret } from '../jwt-secret.util';
 import { verifyActiveJwtSubject } from './jwt-subject-verifier.util';
+import { isTokenJtiRevoked } from '../token-revocation.util';
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
@@ -41,6 +42,14 @@ export class JwtAuthGuard implements CanActivate {
       });
     } catch {
       throw new UnauthorizedException('Token is expired or invalid');
+    }
+
+    if (payload?.type === 'refresh') {
+      throw new UnauthorizedException('Refresh tokens cannot be used to access protected resources.');
+    }
+
+    if (payload?.jti && (await isTokenJtiRevoked(String(payload.jti), this.redis))) {
+      throw new UnauthorizedException('Token has been revoked.');
     }
 
     await verifyActiveJwtSubject(payload, this.prisma, this.redis);

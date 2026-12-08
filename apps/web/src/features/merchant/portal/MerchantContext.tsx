@@ -33,7 +33,7 @@ import {
   getActiveMerchantSession,
   getStoredMerchantCategoriesForCode,
   saveMerchantCategoriesForCode,
-  getAuthHeaders,
+  authorizedPortalFetch,
   notifyOrdersCrossTabSync,
 } from '@/lib/warehouseSync';
 import { clearMerchantQueryCache, merchantQueryKeys } from '@/lib/query-client';
@@ -936,13 +936,13 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
     if (!target) return false;
 
     try {
-      const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
-      const res = await fetch(`${apiBase}/inventory/products/${productId}/request-edit`, {
+      const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
+      const res = await authorizedPortalFetch(`${apiBase}/inventory/products/${productId}/request-edit`, {
+        portal: 'merchant',
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'x-merchant-code': merchantCode,
-          ...getAuthHeaders(),
         },
         body: JSON.stringify({ reason }),
       });

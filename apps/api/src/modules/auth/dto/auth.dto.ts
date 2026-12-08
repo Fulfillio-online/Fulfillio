@@ -28,7 +28,7 @@ export class RegisterMerchantDto {
   phone?: string;
 
   @IsString()
-  @MinLength(6, { message: 'Password must be at least 6 characters long' })
+  @MinLength(8, { message: 'Password must be at least 8 characters long' })
   @MaxLength(128)
   password: string;
 }
@@ -65,4 +65,18 @@ export class GenerateApiKeyDto {
   @IsOptional()
   @IsString()
   merchantCode?: string;
+}
+
+export class RefreshTokenDto {
+  @IsString()
+  @IsNotEmpty({ message: 'refreshToken is required' })
+  @MaxLength(4096)
+  refreshToken: string;
+}
+
+export class LogoutDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(4096)
+  refreshToken?: string;
 }

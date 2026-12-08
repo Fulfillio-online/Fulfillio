@@ -346,7 +346,17 @@ export class StockRequestRepository {
         ],
       },
       include: {
-        merchant: true,
+        merchant: {
+          select: {
+            id: true,
+            merchantCode: true,
+            businessName: true,
+            phone: true,
+            location: true,
+            logoUrl: true,
+            status: true,
+          },
+        },
         variants: {
           include: { inventoryItems: true },
           orderBy: { createdAt: 'asc' },

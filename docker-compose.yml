@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-fulfillio}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fulfillio_secret}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env (copy .env.example and generate a strong secret)}
       POSTGRES_DB: ${POSTGRES_DB:-fulfillio_db}
     ports:
       - "127.0.0.1:5432:5432"
@@ -65,10 +65,13 @@ services:
     restart: unless-stopped
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgresql://${POSTGRES_USER:-fulfillio}:${POSTGRES_PASSWORD:-fulfillio_secret}@postgres:5432/${POSTGRES_DB:-fulfillio_db}?schema=public
+      DATABASE_URL: postgresql://${POSTGRES_USER:-fulfillio}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@postgres:5432/${POSTGRES_DB:-fulfillio_db}?schema=public
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      COURIER_ENCRYPTION_KEY: ${COURIER_ENCRYPTION_KEY:-}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-}
+      JWT_SECRET: ${JWT_SECRET:-}
       INVOICES_DIR: /app/uploads/invoices
       STEADFAST_API_KEY: ${STEADFAST_API_KEY:-}
       STEADFAST_SECRET_KEY: ${STEADFAST_SECRET_KEY:-}

@@ -45,18 +45,10 @@ import {
   rejectAdminStockReplenishment,
   approveAdminStockWithdrawal,
   rejectAdminStockWithdrawal,
+  authorizedPortalFetch,
 } from '@/lib/warehouseSync';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
-
-function getAdminAuthHeader(): Record<string, string> {
-  if (typeof window === 'undefined') return {};
-  const token =
-    localStorage.getItem('fulfillio_admin_token') ||
-    localStorage.getItem('fulfillio_token') ||
-    localStorage.getItem('token');
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
+const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
 
 function isDbUuid(id?: string): boolean {
   return Boolean(id && /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(id.trim()));
@@ -127,8 +119,8 @@ export function WarehouseInboundManager() {
     let dbReplenishments: InboundStockReplenishment[] = [];
     let dbWithdrawals: StockWithdrawalRequest[] = [];
     try {
-      const res = await fetch(`${API_BASE}/inventory/stock-manage-requests`, {
-        headers: { ...getAdminAuthHeader() },
+      const res = await authorizedPortalFetch(`${API_BASE}/inventory/stock-manage-requests`, {
+        portal: 'admin',
       });
       if (res.ok) {
         const rows = await res.json();
@@ -223,11 +215,12 @@ export function WarehouseInboundManager() {
     targetBin: string
   ) => {
     if (isDbUuid(item.id)) {
-      const res = await fetch(
+      const res = await authorizedPortalFetch(
         `${API_BASE}/inventory/stock-manage-requests/${encodeURIComponent(item.id)}/review`,
         {
+          portal: 'admin',
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', ...getAdminAuthHeader() },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'APPROVE' }),
         }
       );
@@ -257,11 +250,12 @@ export function WarehouseInboundManager() {
 
   const handleDeclineRestock = async (item: InboundStockReplenishment) => {
     if (isDbUuid(item.id)) {
-      const res = await fetch(
+      const res = await authorizedPortalFetch(
         `${API_BASE}/inventory/stock-manage-requests/${encodeURIComponent(item.id)}/review`,
         {
+          portal: 'admin',
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', ...getAdminAuthHeader() },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'REJECT', rejectionReason: 'Declined at warehouse intake' }),
         }
       );
@@ -293,11 +287,12 @@ export function WarehouseInboundManager() {
     approvedQty: number
   ) => {
     if (isDbUuid(item.id)) {
-      const res = await fetch(
+      const res = await authorizedPortalFetch(
         `${API_BASE}/inventory/stock-manage-requests/${encodeURIComponent(item.id)}/review`,
         {
+          portal: 'admin',
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', ...getAdminAuthHeader() },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'APPROVE' }),
         }
       );
@@ -333,11 +328,12 @@ export function WarehouseInboundManager() {
 
   const handleDeclineReturn = async (item: StockWithdrawalRequest) => {
     if (isDbUuid(item.id)) {
-      const res = await fetch(
+      const res = await authorizedPortalFetch(
         `${API_BASE}/inventory/stock-manage-requests/${encodeURIComponent(item.id)}/review`,
         {
+          portal: 'admin',
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', ...getAdminAuthHeader() },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'REJECT', rejectionReason: 'Declined by Warehouse Admin' }),
         }
       );

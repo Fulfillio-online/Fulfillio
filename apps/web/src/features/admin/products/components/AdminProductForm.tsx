@@ -29,7 +29,7 @@ import { compressImage, compressThumbnail } from '@/features/merchant/portal/pro
 import {
   getStoredMerchantDirectory,
   syncAdminProductsToMerchant,
-  getAuthHeaders,
+  authorizedPortalFetch,
 } from '@/lib/warehouseSync';
 import { MerchantRecord } from '@/features/admin/merchants/types';
 
@@ -416,12 +416,12 @@ export function AdminProductForm() {
 
     try {
       const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
-      fetch(`${apiBase}/inventory/products`, {
+      authorizedPortalFetch(`${apiBase}/inventory/products`, {
+        portal: 'admin',
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'x-merchant-code': selectedMerchantCode,
-          ...getAuthHeaders(),
         },
         body: JSON.stringify({
           merchantCode: selectedMerchantCode,

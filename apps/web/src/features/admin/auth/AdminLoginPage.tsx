@@ -59,13 +59,22 @@ export function AdminLoginPage() {
       }
 
       const role = String(data?.user?.role || '').toUpperCase();
-      if (role !== 'SUPER_ADMIN' && role !== 'WAREHOUSE_OPERATOR') {
-        setError('Access denied. This portal is restricted to Fulfillio Administrators and Warehouse Staff.');
+      if (role !== 'SUPER_ADMIN') {
+        if (role === 'WAREHOUSE_OPERATOR' || role === 'COURIER_AGENT') {
+          setError(
+            'Access denied. Warehouse & Courier staff cannot access the Admin Portal. Please sign in through the Staff Portal.'
+          );
+        } else {
+          setError('Access denied. This portal is restricted to Fulfillio Super Administrators.');
+        }
         setLoading(false);
         return;
       }
 
       localStorage.setItem('fulfillio_admin_token', data.accessToken);
+      if (data.refreshToken) {
+        localStorage.setItem('fulfillio_admin_refresh_token', data.refreshToken);
+      }
       localStorage.setItem('fulfillio_token', data.accessToken);
       localStorage.setItem(
         'fulfillio_active_admin_session_v1',

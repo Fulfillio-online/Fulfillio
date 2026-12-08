@@ -25,7 +25,7 @@ import {
   getStoredMerchantDirectory,
   rejectAdminProductSubmission,
   syncMerchantDirectoryToProfiles,
-  getAuthHeaders,
+  authorizedPortalFetch,
 } from '@/lib/warehouseSync';
 
 function hasPayoutCoords(p?: MerchantRecord['payoutAccount'] | null): boolean {
@@ -257,8 +257,8 @@ export function useMerchantDirectory() {
       fetchInFlightRef.current = true;
       lastFetchAtRef.current = now;
 
-      const merchantsReq = fetch(`${API_BASE}/merchants/public-directory`, {
-        headers: getAuthHeaders(),
+      const merchantsReq = authorizedPortalFetch(`${API_BASE}/merchants/public-directory`, {
+        portal: 'admin',
       })
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
@@ -331,8 +331,8 @@ export function useMerchantDirectory() {
         })
         .catch(() => {});
 
-      const productsReq = fetch(`${API_BASE}/inventory/products`, {
-        headers: getAuthHeaders(),
+      const productsReq = authorizedPortalFetch(`${API_BASE}/inventory/products`, {
+        portal: 'admin',
       })
         .then((res) => (res.ok ? res.json() : null))
         .then((backendProds) => {
@@ -418,8 +418,8 @@ export function useMerchantDirectory() {
         })
         .catch(() => {});
 
-      const memosReq = fetch(`${API_BASE}/memos`, {
-        headers: getAuthHeaders(),
+      const memosReq = authorizedPortalFetch(`${API_BASE}/memos`, {
+        portal: 'admin',
       })
         .then((res) => (res.ok ? res.json() : null))
         .then((backendMemos) => {
@@ -503,9 +503,10 @@ export function useMerchantDirectory() {
     setMerchants(updated);
     syncMerchantDirectoryToProfiles(updated);
     const targetIdentifier = target?.merchantCode || target?.id || merchantId;
-    fetch(`${API_BASE}/merchants/${encodeURIComponent(targetIdentifier)}/status`, {
+    authorizedPortalFetch(`${API_BASE}/merchants/${encodeURIComponent(targetIdentifier)}/status`, {
+      portal: 'admin',
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: nextStatus === 'Active' ? 'APPROVED' : 'SUSPENDED' }),
     }).catch(() => {});
     triggerToast(`Status changed to ${nextStatus}`);
@@ -521,11 +522,12 @@ export function useMerchantDirectory() {
       targets.map(async (m) => {
         const targetIdentifier = m.merchantCode || m.id;
         try {
-          const res = await fetch(
+          const res = await authorizedPortalFetch(
             `${API_BASE}/merchants/${encodeURIComponent(targetIdentifier)}/status`,
             {
+              portal: 'admin',
               method: 'PATCH',
-              headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+              headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ status: dbStatus }),
             },
           );
@@ -585,17 +587,19 @@ export function useMerchantDirectory() {
 
     // Sync status & profile fields with backend API (PostgreSQL)
     const targetIdentifier = updatedMerchant.merchantCode || updatedMerchant.id;
-    fetch(`${API_BASE}/merchants/${encodeURIComponent(targetIdentifier)}/status`, {
+    authorizedPortalFetch(`${API_BASE}/merchants/${encodeURIComponent(targetIdentifier)}/status`, {
+      portal: 'admin',
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         status: updatedMerchant.status === 'Active' ? 'APPROVED' : 'SUSPENDED',
       }),
     }).catch(() => {});
 
-    fetch(`${API_BASE}/merchants/profile?merchantCode=${encodeURIComponent(targetIdentifier)}`, {
+    authorizedPortalFetch(`${API_BASE}/merchants/profile?merchantCode=${encodeURIComponent(targetIdentifier)}`, {
+      portal: 'admin',
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         merchantCode: targetIdentifier,
         businessName: updatedMerchant.storeName,
@@ -712,9 +716,10 @@ export function useMerchantDirectory() {
         : merchantIds;
 
     for (const targetIdentifier of identifiers) {
-      fetch(`${API_BASE}/merchants/${encodeURIComponent(targetIdentifier)}/payout-status`, {
+      authorizedPortalFetch(`${API_BASE}/merchants/${encodeURIComponent(targetIdentifier)}/payout-status`, {
+        portal: 'admin',
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           status: nextStatus,
           ...(resolvedReason ? { rejectionReason: resolvedReason } : {}),
@@ -792,9 +797,10 @@ export function useMerchantDirectory() {
     syncMerchantDirectoryToProfiles(updated);
 
     const targetIdentifier = target?.merchantCode || target?.id || merchantId;
-    fetch(`${API_BASE}/merchants/${encodeURIComponent(targetIdentifier)}/kyc-status`, {
+    authorizedPortalFetch(`${API_BASE}/merchants/${encodeURIComponent(targetIdentifier)}/kyc-status`, {
+      portal: 'admin',
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         status: nextStatus,
         ...(resolvedReason ? { rejectionReason: resolvedReason } : {}),
@@ -803,20 +809,22 @@ export function useMerchantDirectory() {
       .then(async (res) => {
         // If DB didn't have the merchant's kycData yet (e.g. uploaded while offline), sync it first then retry
         if (!res.ok && target?.kycData) {
-          await fetch(
+          await authorizedPortalFetch(
             `${API_BASE}/merchants/profile?merchantCode=${encodeURIComponent(targetIdentifier)}`,
             {
+              portal: 'admin',
               method: 'PATCH',
-              headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+              headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 merchantCode: targetIdentifier,
                 kycData: target.kycData,
               }),
             },
           );
-          await fetch(`${API_BASE}/merchants/${encodeURIComponent(targetIdentifier)}/kyc-status`, {
+          await authorizedPortalFetch(`${API_BASE}/merchants/${encodeURIComponent(targetIdentifier)}/kyc-status`, {
+            portal: 'admin',
             method: 'PATCH',
-            headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               status: nextStatus,
               ...(resolvedReason ? { rejectionReason: resolvedReason } : {}),

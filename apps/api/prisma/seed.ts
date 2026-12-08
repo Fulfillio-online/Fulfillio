@@ -7,7 +7,13 @@ const prisma = new PrismaClient();
 async function main() {
   console.log('🌱 Starting Fulfillio Database Seeding (Single Demo Merchant Mode)...');
 
-  const passwordHash = await bcrypt.hash('admin123', 10);
+  const adminPassword = process.env.SEED_ADMIN_PASSWORD?.trim() || 'admin123';
+  const merchantPassword = process.env.SEED_MERCHANT_PASSWORD?.trim() || adminPassword;
+  const staffPassword = process.env.SEED_STAFF_PASSWORD?.trim() || adminPassword;
+
+  const adminPasswordHash = await bcrypt.hash(adminPassword, 10);
+  const merchantPasswordHash = await bcrypt.hash(merchantPassword, 10);
+  const staffPasswordHash = await bcrypt.hash(staffPassword, 10);
 
   // 1. Seed Super Admin
   const adminUser = await prisma.user.upsert({
@@ -16,7 +22,7 @@ async function main() {
     create: {
       name: 'Super Admin',
       email: 'admin@fulfillio.online',
-      passwordHash,
+      passwordHash: adminPasswordHash,
       role: UserRole.SUPER_ADMIN,
     },
   });
@@ -52,7 +58,7 @@ async function main() {
     create: {
       name: 'Sabbir Ahmed',
       email: 'sabbir@sabbirstore.com',
-      passwordHash,
+      passwordHash: merchantPasswordHash,
       merchantId: demoMerchant.id,
       role: UserRole.MERCHANT,
     },
@@ -64,7 +70,7 @@ async function main() {
       name: 'Jasim Uddin',
       email: 'jasim@fulfillio.online',
       phone: '01711-880101',
-      workerPin: '1234',
+      rawPin: process.env.SEED_STAFF_PIN_001?.trim() || '1234',
       designation: 'Floor Supervisor',
       department: 'Warehouse Operations',
       shift: 'Morning (08:00 - 16:00)',
@@ -77,7 +83,7 @@ async function main() {
       name: 'Faruk Hossain',
       email: 'faruk@fulfillio.online',
       phone: '01711-880102',
-      workerPin: '2345',
+      rawPin: process.env.SEED_STAFF_PIN_002?.trim() || '2345',
       designation: 'Senior Picker',
       department: 'Picking & Packing',
       shift: 'Morning (08:00 - 16:00)',
@@ -90,7 +96,7 @@ async function main() {
       name: 'Sharmin Akter',
       email: 'sharmin@fulfillio.online',
       phone: '01711-880103',
-      workerPin: '3456',
+      rawPin: process.env.SEED_STAFF_PIN_003?.trim() || '3456',
       designation: 'Packing Specialist',
       department: 'Picking & Packing',
       shift: 'Evening (16:00 - 00:00)',
@@ -103,7 +109,7 @@ async function main() {
       name: 'Rashid Khan',
       email: 'rashid@fulfillio.online',
       phone: '01711-880104',
-      workerPin: '4567',
+      rawPin: process.env.SEED_STAFF_PIN_004?.trim() || '4567',
       designation: 'Dispatch Officer',
       department: 'Dispatch & Courier',
       shift: 'Evening (16:00 - 00:00)',
@@ -113,12 +119,14 @@ async function main() {
     },
   ];
 
-  for (const stf of staffProfiles) {
+  for (const { rawPin, ...stf } of staffProfiles) {
+    const workerPinHash = await bcrypt.hash(rawPin, 10);
     await prisma.user.upsert({
       where: { email: stf.email },
       update: {
         staffCode: stf.staffCode,
         phone: stf.phone,
+        workerPin: workerPinHash,
         designation: stf.designation,
         department: stf.department,
         shift: stf.shift,
@@ -128,7 +136,8 @@ async function main() {
       },
       create: {
         ...stf,
-        passwordHash,
+        workerPin: workerPinHash,
+        passwordHash: staffPasswordHash,
         isActive: true,
       },
     });

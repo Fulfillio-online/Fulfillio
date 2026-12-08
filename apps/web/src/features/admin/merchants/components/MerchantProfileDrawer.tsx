@@ -30,6 +30,7 @@ import { MerchantProductsTab } from './profile-tabs/MerchantProductsTab';
 import { MerchantBankDetailsTab } from './profile-tabs/MerchantBankDetailsTab';
 import { MerchantKycTab } from './profile-tabs/MerchantKycTab';
 import { MerchantResellerMemosTab } from './profile-tabs/MerchantResellerMemosTab';
+import { sanitizeSafeMediaSrc } from '@/lib/urlSafety';
 import { MerchantStockLedgerTab } from './profile-tabs/MerchantStockLedgerTab';
 
 export interface MerchantProfileDrawerProps {
@@ -165,19 +166,22 @@ export function MerchantProfileDrawer({
           <div className="flex items-start sm:items-center gap-4">
             {/* Avatar */}
             <div className="relative group shrink-0">
-              {merchant.avatarUrl ? (
-                <img
-                  src={merchant.avatarUrl}
-                  alt={merchant.storeName}
-                  className="h-20 w-20 rounded-2xl object-cover shadow-lg border-2 border-orange-500/40"
-                />
-              ) : (
-                <div
-                  className={`h-20 w-20 rounded-2xl bg-gradient-to-br ${merchant.avatarBg} flex items-center justify-center text-white font-extrabold text-2xl shadow-lg border-2 border-white/10`}
-                >
-                  {merchant.avatarInitials}
-                </div>
-              )}
+              {(() => {
+                const safeAvatarSrc = sanitizeSafeMediaSrc(merchant.avatarUrl);
+                return safeAvatarSrc ? (
+                  <img
+                    src={safeAvatarSrc}
+                    alt={merchant.storeName}
+                    className="h-20 w-20 rounded-2xl object-cover shadow-lg border-2 border-orange-500/40"
+                  />
+                ) : (
+                  <div
+                    className={`h-20 w-20 rounded-2xl bg-gradient-to-br ${merchant.avatarBg} flex items-center justify-center text-white font-extrabold text-2xl shadow-lg border-2 border-white/10`}
+                  >
+                    {merchant.avatarInitials}
+                  </div>
+                );
+              })()}
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}

@@ -1,17 +1,9 @@
 'use client';
 
 import type { StockManageRequestRecord } from '@/features/merchant/portal/products/types';
+import { authorizedPortalFetch } from '@/lib/warehouseSync';
 
-export const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
-
-export function getAdminAuthHeader(): Record<string, string> {
-  if (typeof window === 'undefined') return {};
-  const token =
-    localStorage.getItem('fulfillio_admin_token') ||
-    localStorage.getItem('fulfillio_token') ||
-    localStorage.getItem('token');
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
+export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
 
 export function mapApiStockManageRequest(r: any): StockManageRequestRecord {
   const changes = r.requestedChanges || {};
@@ -55,7 +47,6 @@ export async function migrateLegacyLocalStockRequests(): Promise<void> {
 
   const headers = {
     'Content-Type': 'application/json',
-    ...getAdminAuthHeader(),
   };
 
   try {
@@ -67,9 +58,10 @@ export async function migrateLegacyLocalStockRequests(): Promise<void> {
         for (const w of parsed) {
           if (w?.status === 'PENDING_APPROVAL' && isUuid(w?.productId)) {
             try {
-              const res = await fetch(
+              const res = await authorizedPortalFetch(
                 `${API_BASE}/inventory/products/${encodeURIComponent(w.productId)}/stock-manage-requests`,
                 {
+                  portal: 'admin',
                   method: 'POST',
                   headers: {
                     ...headers,
@@ -119,9 +111,10 @@ export async function migrateLegacyLocalStockRequests(): Promise<void> {
         if (mr?.status === 'PENDING_APPROVAL' && isUuid(mr?.productId)) {
           try {
             const opType = mr.type === 'RETURN' ? 'RETURN' : 'RESTOCK';
-            const res = await fetch(
+            const res = await authorizedPortalFetch(
               `${API_BASE}/inventory/products/${encodeURIComponent(mr.productId)}/stock-manage-requests`,
               {
+                portal: 'admin',
                 method: 'POST',
                 headers: { ...headers, 'x-merchant-code': mCode },
                 body: JSON.stringify({
@@ -155,8 +148,8 @@ export async function migrateLegacyLocalStockRequests(): Promise<void> {
 
 export async function fetchAllStockManageRequests(): Promise<StockManageRequestRecord[]> {
   await migrateLegacyLocalStockRequests();
-  const res = await fetch(`${API_BASE}/inventory/stock-manage-requests`, {
-    headers: { ...getAdminAuthHeader() },
+  const res = await authorizedPortalFetch(`${API_BASE}/inventory/stock-manage-requests`, {
+    portal: 'admin',
   });
   if (!res.ok) return [];
   const data = await res.json();
@@ -170,13 +163,13 @@ export async function reviewStockManageRequestApi(
   rejectionReason?: string
 ): Promise<{ ok: boolean; data?: any; error?: string }> {
   try {
-    const res = await fetch(
+    const res = await authorizedPortalFetch(
       `${API_BASE}/inventory/stock-manage-requests/${encodeURIComponent(requestId)}/review`,
       {
+        portal: 'admin',
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          ...getAdminAuthHeader(),
         },
         body: JSON.stringify({
           action,

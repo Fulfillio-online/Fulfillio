@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { Key, Copy, Check, Globe, Send, ShieldCheck, Activity, BookOpen, RefreshCw } from 'lucide-react';
 import { MerchantWebhookLog } from '../../types';
 import { INITIAL_WEBHOOK_LOGS } from '../../mockData';
-import { getAuthHeaders } from '@/lib/warehouseSync';
+import { authorizedPortalFetch } from '@/lib/warehouseSync';
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
 
@@ -35,9 +35,10 @@ export function MerchantApiKeysTab({
   const handleGenerateApiKey = async () => {
     setIsRotatingKey(true);
     try {
-      const res = await fetch(`${API_BASE}/auth/api-keys`, {
+      const res = await authorizedPortalFetch(`${API_BASE}/auth/api-keys`, {
+        portal: 'merchant',
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.apiKey) {
@@ -78,9 +79,10 @@ export function MerchantApiKeysTab({
     setWebhookError(null);
     setIsSaving(true);
     try {
-      const res = await fetch(`${API_BASE}/merchants/webhooks`, {
+      const res = await authorizedPortalFetch(`${API_BASE}/merchants/webhooks`, {
+        portal: 'merchant',
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ webhookUrl: webhookUrl.trim() }),
       });
       const data = await res.json().catch(() => ({}));

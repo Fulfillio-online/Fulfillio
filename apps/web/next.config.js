@@ -5,17 +5,81 @@ const apiBaseUrl = (
   'http://localhost:4000/api'
 ).replace(/\/$/, '');
 
+const publicApiUrl = (
+  process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api'
+).replace(/\/$/, '');
+
+let publicApiOrigin = '';
+try {
+  publicApiOrigin = new URL(publicApiUrl).origin;
+} catch {
+  publicApiOrigin = '';
+}
+
+const isProd = process.env.NODE_ENV === 'production';
+
+const connectSources = Array.from(
+  new Set(
+    [
+      "'self'",
+      publicApiOrigin,
+      ...(!isProd
+        ? ['http://localhost:4000', 'http://127.0.0.1:4000', 'ws:', 'wss:']
+        : []),
+    ].filter(Boolean)
+  )
+).join(' ');
+
+const imgSources = [
+  "'self'",
+  'data:',
+  'blob:',
+  'https:',
+  ...(!isProd ? ['http://localhost:4000', 'http://127.0.0.1:4000'] : []),
+].join(' ');
+
+const cspDirectives = [
+  "default-src 'self'",
+  `script-src 'self' 'unsafe-inline'${isProd ? '' : " 'unsafe-eval'"}`,
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  `img-src ${imgSources}`,
+  `connect-src ${connectSources}`,
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "object-src 'none'",
+].join('; ');
+
 const nextConfig = {
+  poweredByHeader: false,
   env: {
     NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api',
   },
   images: {
-    remotePatterns: [
+    remotePatterns: [],
+  },
+  async headers() {
+    const securityHeaders = [
+      { key: 'X-Frame-Options', value: 'DENY' },
+      { key: 'X-Content-Type-Options', value: 'nosniff' },
+      { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+      { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=()' },
+      { key: 'Content-Security-Policy', value: cspDirectives },
+    ];
+
+    if (isProd) {
+      securityHeaders.push({
+        key: 'Strict-Transport-Security',
+        value: 'max-age=31536000; includeSubDomains',
+      });
+    }
+
+    return [
       {
-        protocol: 'https',
-        hostname: '**',
+        source: '/:path*',
+        headers: securityHeaders,
       },
-    ],
+    ];
   },
   async rewrites() {
     return [

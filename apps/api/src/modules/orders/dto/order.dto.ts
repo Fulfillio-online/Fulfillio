@@ -20,18 +20,6 @@ export class ActorMetadataDto {
   @IsOptional()
   @IsString()
   actorStaffId?: string;
-
-  @IsOptional()
-  @IsString()
-  actorStaffCode?: string;
-
-  @IsOptional()
-  @IsString()
-  actorName?: string;
-
-  @IsOptional()
-  @IsString()
-  actorRole?: string;
 }
 
 export class CreateOrderItemDto {

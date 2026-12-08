@@ -50,7 +50,7 @@ import {
   updateOrderStatusInDatabase,
   updateOrderNotesInDatabase,
   cancelOrderInDatabase,
-  getAuthHeaders,
+  authorizedPortalFetch,
   getActiveWorkerSession,
   ActiveWorkerSession,
 } from '@/lib/warehouseSync';
@@ -199,6 +199,21 @@ export function OrdersPipelineManager({
       if (isFetching) return;
       isFetching = true;
       try {
+        if (portalMode === 'worker') {
+          try {
+            const dbOrders = await fetchOrdersFromDatabase({ limit: 500, throwOnError: true });
+            if (isCancelled) return;
+            setOrders(dbOrders);
+          } catch (dbErr: any) {
+            console.warn('[OrdersPipelineManager] Worker DB fetch failed:', dbErr);
+            if (!isCancelled && !isBackgroundRefresh) {
+              setOrders([]);
+              showToast(dbErr?.message || 'Unable to load warehouse orders from server.');
+            }
+          }
+          return;
+        }
+
         let baseOrders = INITIAL_PIPELINE_ORDERS;
         try {
           const stored = localStorage.getItem(STORAGE_KEY_ORDERS);
@@ -825,10 +840,10 @@ export function OrdersPipelineManager({
           : o
       )
     );
-    const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
-    fetch(`${API_BASE}/orders/${encodeURIComponent(orderId)}/courier`, {
+    const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
+    authorizedPortalFetch(`${API_BASE}/orders/${encodeURIComponent(orderId)}/courier`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ courierProvider: newCourier || null }),
     }).catch(() => {});
     showToast(

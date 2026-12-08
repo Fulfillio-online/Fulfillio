@@ -150,9 +150,10 @@ export class UploadMerchantDocumentDto {
   @MaxLength(120)
   fileType?: string;
 
-  @IsOptional()
   @IsString()
-  base64Data?: string;
+  @IsNotEmpty()
+  @MaxLength(10000000)
+  base64Data: string;
 
   @IsOptional()
   @IsString()

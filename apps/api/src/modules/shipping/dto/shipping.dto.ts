@@ -112,6 +112,10 @@ export class BookConsignmentDto {
   @IsOptional()
   @IsBoolean()
   forceRebook?: boolean;
+
+  @IsOptional()
+  @IsString()
+  actorStaffId?: string;
 }
 
 export class BookBulkConsignmentsDto {
@@ -124,6 +128,10 @@ export class BookBulkConsignmentsDto {
   @IsString()
   @MaxLength(60)
   provider?: string;
+
+  @IsOptional()
+  @IsString()
+  actorStaffId?: string;
 }
 
 export class CourierReturnRequestDto {

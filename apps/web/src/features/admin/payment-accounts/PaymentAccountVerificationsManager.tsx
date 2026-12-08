@@ -27,6 +27,7 @@ import { DocumentViewerModal } from '@/components/ui';
 import { PaymentRequestsPagination } from '@/features/admin/payouts/components/PaymentRequestsPagination';
 import { useMerchantDirectory } from '@/features/admin/merchants/useMerchantDirectory';
 import { MerchantRecord } from '@/features/admin/merchants/types';
+import { sanitizeSafeHref, sanitizeSafeMediaSrc } from '@/lib/urlSafety';
 
 type VerificationFilter = 'ALL' | 'PENDING_REVIEW' | 'VERIFIED' | 'REJECTED';
 type ChannelFilter = 'ALL' | 'BANK' | 'BKASH' | 'NAGAD';
@@ -1063,21 +1064,38 @@ export function PaymentAccountVerificationsManager() {
               </div>
             </div>
 
-            {inspectMerchant.payoutAccount?.chequeLeafUrl && (
-              <div className="space-y-2">
-                <span className="text-[11px] uppercase font-bold text-slate-500 dark:text-slate-400 block">
-                  Uploaded Cheque Leaf / Proof
-                </span>
-                <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-navy-950 p-2 overflow-hidden">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={inspectMerchant.payoutAccount.chequeLeafUrl}
-                    alt="Cheque leaf verification proof"
-                    className="w-full max-h-64 object-contain rounded-lg"
-                  />
+            {inspectMerchant.payoutAccount?.chequeLeafUrl && (() => {
+              const rawUrl = inspectMerchant.payoutAccount?.chequeLeafUrl;
+              const safeMediaSrc = sanitizeSafeMediaSrc(rawUrl);
+              const safeHref = sanitizeSafeHref(rawUrl);
+              if (!safeMediaSrc && !safeHref) return null;
+              return (
+                <div className="space-y-2">
+                  <span className="text-[11px] uppercase font-bold text-slate-500 dark:text-slate-400 block">
+                    Uploaded Cheque Leaf / Proof
+                  </span>
+                  {safeMediaSrc ? (
+                    <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-navy-950 p-2 overflow-hidden">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={safeMediaSrc}
+                        alt="Cheque leaf verification proof"
+                        className="w-full max-h-64 object-contain rounded-lg"
+                      />
+                    </div>
+                  ) : safeHref ? (
+                    <a
+                      href={safeHref}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 border border-indigo-500/30 font-semibold"
+                    >
+                      Open Attached Proof Document
+                    </a>
+                  ) : null}
                 </div>
-              </div>
-            )}
+              );
+            })()}
           </div>
         )}
       </Modal>

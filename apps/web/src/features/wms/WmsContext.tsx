@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import { WmsOrder, WmsStationProfile, WmsStage } from './types';
-import { INITIAL_WMS_ORDERS, INITIAL_STATION_PROFILE } from './mockData';
+import { INITIAL_STATION_PROFILE } from './mockData';
 import { wmsApi } from './api';
 import {
   getActiveWorkerSession,
@@ -10,7 +10,6 @@ import {
   ActiveWorkerSession,
 } from '@/lib/warehouseSync';
 
-const STORAGE_KEY_ORDERS = 'fulfillio_wms_orders_v1';
 const STORAGE_KEY_STATION = 'fulfillio_wms_station_v1';
 
 export type AudioToneType = 'success' | 'error' | 'print';
@@ -21,6 +20,7 @@ interface WmsContextType {
   activeWorker: ActiveWorkerSession | null;
   audioEnabled: boolean;
   loading: boolean;
+  error: string | null;
   toggleAudio: () => void;
   playAudio: (type: AudioToneType) => void;
   toastMessage: string | null;
@@ -54,23 +54,17 @@ interface WmsContextType {
 const WmsContext = createContext<WmsContextType | undefined>(undefined);
 
 export function WmsProvider({ children }: { children: ReactNode }) {
-  const [orders, setOrders] = useState<WmsOrder[]>(INITIAL_WMS_ORDERS);
+  const [orders, setOrders] = useState<WmsOrder[]>([]);
   const [station, setStation] = useState<WmsStationProfile>(INITIAL_STATION_PROFILE);
   const [activeWorker, setActiveWorker] = useState<ActiveWorkerSession | null>(null);
   const [audioEnabled, setAudioEnabled] = useState(true);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [activePrintOrder, setActivePrintOrder] = useState<WmsOrder | null>(null);
 
   const saveOrders = (updated: WmsOrder[]) => {
     setOrders(updated);
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(updated));
-      } catch (e) {
-        console.error(e);
-      }
-    }
   };
 
   const showToast = useCallback((msg: string) => {
@@ -80,16 +74,17 @@ export function WmsProvider({ children }: { children: ReactNode }) {
     }, 4000);
   }, []);
 
-  // Fetch orders from backend API with fallback
+  // Fetch orders directly from backend API and surface real errors
   const refreshOrders = useCallback(async () => {
     setLoading(true);
     try {
       const liveOrders = await wmsApi.getOrders();
-      if (liveOrders && liveOrders.length > 0) {
-        saveOrders(liveOrders);
-      }
-    } catch (err) {
-      console.warn('WMS live order fetch fallback to cache', err);
+      setOrders(liveOrders);
+      setError(null);
+    } catch (err: any) {
+      const message = err?.message || 'Unable to load warehouse orders from server.';
+      console.warn('WMS live order fetch failed:', message);
+      setError(message);
     } finally {
       setLoading(false);
     }
@@ -476,6 +471,7 @@ export function WmsProvider({ children }: { children: ReactNode }) {
         activeWorker,
         audioEnabled,
         loading,
+        error,
         toggleAudio,
         playAudio,
         toastMessage,

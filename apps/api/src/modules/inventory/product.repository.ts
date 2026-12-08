@@ -1354,7 +1354,17 @@ export class ProductRepository {
     if (merchantId) where.merchantId = merchantId;
 
     const productInclude = {
-      merchant: true,
+      merchant: {
+        select: {
+          id: true,
+          merchantCode: true,
+          businessName: true,
+          phone: true,
+          location: true,
+          logoUrl: true,
+          status: true,
+        },
+      },
       variants: {
         orderBy: { createdAt: 'asc' as const },
         include: {

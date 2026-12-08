@@ -33,7 +33,7 @@ import { ProductsCatalogTab } from './components/tabs/ProductsCatalogTab';
 import { ProductsApprovalTab } from './components/tabs/ProductsApprovalTab';
 import { WarehouseBinsTab } from './components/tabs/WarehouseBinsTab';
 import { WarehouseStockLedgerTab } from './components/tabs/WarehouseStockLedgerTab';
-import { getAuthHeaders } from '@/lib/warehouseSync';
+import { authorizedPortalFetch } from '@/lib/warehouseSync';
 import { StockAdjustModal } from './components/modals/StockAdjustModal';
 import { ApprovalActionModal } from './components/modals/ApprovalActionModal';
 import { AcceptStockModal } from './components/modals/AcceptStockModal';
@@ -376,7 +376,7 @@ export function ProductsManager({
         setProducts(reconciled);
 
         // Fetch products directly from PostgreSQL backend to ensure all merchant uploads are present
-        fetch(`${API_BASE}/inventory/products`, { headers: getAuthHeaders() })
+        authorizedPortalFetch(`${API_BASE}/inventory/products`, { portal: 'admin' })
           .then((res) => (res.ok ? res.json() : null))
           .then((backendProds) => {
             if (backendProds && Array.isArray(backendProds) && backendProds.length > 0) {
@@ -1614,9 +1614,10 @@ syncAdminProductsToMerchant(next);
     });
 
     // Sync to PostgreSQL (pgAdmin) database
-    fetch(`${API_BASE}/inventory/products/${encodeURIComponent(productId)}/status`, {
+    authorizedPortalFetch(`${API_BASE}/inventory/products/${encodeURIComponent(productId)}/status`, {
+      portal: 'admin',
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: 'DRAFT' }),
     }).catch(() => {});
 
@@ -1646,9 +1647,10 @@ syncAdminProductsToMerchant(next);
     });
 
     // Sync to PostgreSQL (pgAdmin) database — requires Admin Approval again
-    fetch(`${API_BASE}/inventory/products/${encodeURIComponent(productId)}/status`, {
+    authorizedPortalFetch(`${API_BASE}/inventory/products/${encodeURIComponent(productId)}/status`, {
+      portal: 'admin',
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: 'PENDING_APPROVAL' }),
     }).catch(() => {});
 
@@ -1679,9 +1681,10 @@ syncAdminProductsToMerchant(next);
 
     // Sync each to PostgreSQL (pgAdmin) database
     productIds.forEach((id) => {
-      fetch(`${API_BASE}/inventory/products/${encodeURIComponent(id)}/status`, {
+      authorizedPortalFetch(`${API_BASE}/inventory/products/${encodeURIComponent(id)}/status`, {
+        portal: 'admin',
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'DRAFT' }),
       }).catch(() => {});
     });
@@ -1711,9 +1714,10 @@ syncAdminProductsToMerchant(next);
 
     // Sync each to PostgreSQL (pgAdmin) database — requires Admin Approval again
     productIds.forEach((id) => {
-      fetch(`${API_BASE}/inventory/products/${encodeURIComponent(id)}/status`, {
+      authorizedPortalFetch(`${API_BASE}/inventory/products/${encodeURIComponent(id)}/status`, {
+        portal: 'admin',
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'PENDING_APPROVAL' }),
       }).catch(() => {});
     });
@@ -1925,9 +1929,10 @@ syncAdminProductsToMerchant(next);
     const endpoint = willSuspend
       ? `${API_BASE}/inventory/products/${encodeURIComponent(productId)}/suspend`
       : `${API_BASE}/inventory/products/${encodeURIComponent(productId)}/reactivate`;
-    fetch(endpoint, {
+    authorizedPortalFetch(endpoint, {
+      portal: 'admin',
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      headers: { 'Content-Type': 'application/json' },
       body: willSuspend ? JSON.stringify({ reason: 'Suspended by warehouse admin' }) : undefined,
     }).catch(() => {});
 

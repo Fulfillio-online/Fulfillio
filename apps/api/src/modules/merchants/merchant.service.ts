@@ -3,6 +3,7 @@ import * as crypto from 'crypto';
 import { MerchantRepository } from './merchant.repository';
 import { MerchantStatus } from '@fulfillio/contracts';
 import { validateOutboundWebhookUrl } from '../../common/utils/webhook-url.util';
+import { assertSafeWebOrMediaUrl } from '../../common/utils/url-safety.util';
 import { RedisService } from '../../redis/redis.service';
 
 @Injectable()
@@ -208,6 +209,67 @@ export class MerchantService {
       throw new NotFoundException(`Merchant '${merchantId}' not found`);
     }
 
+    const resolvedBusinessName = data.businessName || data.storeName;
+    const rawLogoUrl = data.logoUrl || data.avatarUrl;
+    const resolvedLogoUrl =
+      typeof rawLogoUrl === 'string' && rawLogoUrl.trim()
+        ? assertSafeWebOrMediaUrl(rawLogoUrl, 'logoUrl', {
+            allowDataImage: true,
+            allowDataPdf: false,
+            allowRelativeUploads: true,
+          })
+        : undefined;
+
+    if (Array.isArray(data.socialChannels)) {
+      for (const ch of data.socialChannels) {
+        if (!ch || typeof ch !== 'object') continue;
+        const rawUrl = typeof ch.url === 'string' ? ch.url.trim() : '';
+        if (!rawUrl) continue;
+        const isWhatsappPhone =
+          String(ch.platform || '').trim().toLowerCase() === 'whatsapp' &&
+          /^\+?[0-9\s\-()]{6,25}$/.test(rawUrl);
+        if (!isWhatsappPhone) {
+          ch.url = assertSafeWebOrMediaUrl(rawUrl, 'socialChannels[].url', {
+            allowDataImage: false,
+            allowDataPdf: false,
+            allowRelativeUploads: false,
+          });
+        }
+      }
+    }
+
+    if (data.payoutAccount && typeof data.payoutAccount === 'object') {
+      const chequeLeaf =
+        typeof data.payoutAccount.chequeLeafUrl === 'string'
+          ? data.payoutAccount.chequeLeafUrl.trim()
+          : '';
+      if (chequeLeaf) {
+        data.payoutAccount.chequeLeafUrl = assertSafeWebOrMediaUrl(
+          chequeLeaf,
+          'payoutAccount.chequeLeafUrl',
+          {
+            allowDataImage: true,
+            allowDataPdf: true,
+            allowRelativeUploads: true,
+          },
+        );
+      }
+    }
+
+    if (data.kycData && typeof data.kycData === 'object') {
+      for (const docField of ['tradeLicenseDocUrl', 'nidDocUrl', 'nidBackDocUrl', 'selfieDocUrl']) {
+        const rawDocUrl =
+          typeof data.kycData[docField] === 'string' ? data.kycData[docField].trim() : '';
+        if (rawDocUrl) {
+          data.kycData[docField] = assertSafeWebOrMediaUrl(rawDocUrl, `kycData.${docField}`, {
+            allowDataImage: true,
+            allowDataPdf: true,
+            allowRelativeUploads: true,
+          });
+        }
+      }
+    }
+
     const nowIso = new Date().toISOString();
     const existingPayout = (existing.payoutAccount as Record<string, any>) || {};
     const payoutPayload = data.payoutAccount
@@ -253,9 +315,6 @@ export class MerchantService {
       };
     }
 
-    const resolvedBusinessName = data.businessName || data.storeName;
-    const resolvedLogoUrl = data.logoUrl || data.avatarUrl;
-
     const updated = await this.merchantRepository.update(existing.id, {
       ...(resolvedBusinessName && { businessName: resolvedBusinessName }),
       ...(data.ownerName && { ownerName: data.ownerName }),
@@ -280,18 +339,43 @@ export class MerchantService {
   }
 
   /**
-   * Save uploaded document (cheque leaf or trade license)
+   * Save uploaded document (cheque leaf, KYC, or trade license) as validated raster/PDF Data URL
    */
   async saveUploadedDocument(
     merchantId: string,
-    fileInfo: { fileName: string; fileType?: string; base64Data?: string }
+    fileInfo: { fileName: string; fileType?: string; base64Data?: string },
   ) {
-    const timestamp = Date.now();
-    const cleanName = fileInfo.fileName.replace(/[^a-zA-Z0-9.-]/g, '_');
-    const secureUrl = `/uploads/merchants/${merchantId}_${timestamp}_${cleanName}`;
+    const fileName = String(fileInfo?.fileName || '').trim();
+    if (!fileName) {
+      throw new BadRequestException('fileName is required.');
+    }
+
+    const rawData = typeof fileInfo?.base64Data === 'string' ? fileInfo.base64Data.trim() : '';
+    if (!rawData) {
+      throw new BadRequestException(
+        'base64Data is required and must be a valid raster image or PDF Data URL.',
+      );
+    }
+
+    if (rawData.length > 10 * 1024 * 1024) {
+      throw new BadRequestException('Uploaded document exceeds maximum allowed size.');
+    }
+
+    const validatedDataUrl = assertSafeWebOrMediaUrl(rawData, 'base64Data', {
+      allowDataImage: true,
+      allowDataPdf: true,
+      allowRelativeUploads: false,
+    });
+
+    if (!validatedDataUrl.toLowerCase().startsWith('data:')) {
+      throw new BadRequestException(
+        'base64Data must be a valid base64 raster image (png/jpeg/webp/gif) or PDF Data URL.',
+      );
+    }
+
     return {
-      url: secureUrl,
-      fileName: fileInfo.fileName,
+      url: validatedDataUrl,
+      fileName,
       uploadedAt: new Date().toISOString(),
     };
   }

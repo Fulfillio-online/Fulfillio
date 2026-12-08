@@ -11,7 +11,7 @@ export class InboundService {
     payload: {
       carrierName: string;
       trackingReference?: string;
-      expectedArrivalDate: string;
+      expectedArrivalDate?: string;
       notes?: string;
       items: Array<{ variantId: string; expectedQuantity: number; assignedBinCode?: string }>;
     },
@@ -32,13 +32,13 @@ export class InboundService {
   }
 
   async listInboundShipments(merchantId?: string, isWarehouseStaff = false) {
+    if (merchantId) {
+      return this.repository.findByMerchant(merchantId);
+    }
     if (isWarehouseStaff) {
       return this.repository.findAllForWarehouse();
     }
-    if (!merchantId) {
-      return [];
-    }
-    return this.repository.findByMerchant(merchantId);
+    return [];
   }
 
   async confirmWarehouseReceipt(

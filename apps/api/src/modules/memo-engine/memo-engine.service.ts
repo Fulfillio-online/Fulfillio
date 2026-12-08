@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
 import { MemoEngineRepository } from './memo-engine.repository';
 import { MemoTemplateLayout, MemoPaperSize } from '@fulfillio/contracts';
+import { assertSafeWebOrMediaUrl } from '../../common/utils/url-safety.util';
 
 @Injectable()
 export class MemoEngineService {
@@ -18,6 +19,28 @@ export class MemoEngineService {
       layout: MemoTemplateLayout;
     },
   ) {
+    const layoutCopy: any = data.layout && typeof data.layout === 'object' ? { ...data.layout } : {};
+    const rawTopLogo = typeof layoutCopy.logoUrl === 'string' ? layoutCopy.logoUrl.trim() : '';
+    if (rawTopLogo) {
+      layoutCopy.logoUrl = assertSafeWebOrMediaUrl(rawTopLogo, 'layout.logoUrl', {
+        allowDataImage: true,
+        allowDataPdf: false,
+        allowRelativeUploads: true,
+      });
+    }
+    if (layoutCopy.header && typeof layoutCopy.header === 'object') {
+      layoutCopy.header = { ...layoutCopy.header };
+      const rawHeaderLogo =
+        typeof layoutCopy.header.logoUrl === 'string' ? layoutCopy.header.logoUrl.trim() : '';
+      if (rawHeaderLogo) {
+        layoutCopy.header.logoUrl = assertSafeWebOrMediaUrl(rawHeaderLogo, 'layout.header.logoUrl', {
+          allowDataImage: true,
+          allowDataPdf: false,
+          allowRelativeUploads: true,
+        });
+      }
+    }
+
     const merchantId =
       (await this.memoRepo.resolveMerchantId(merchantIdOrCode)) || merchantIdOrCode;
     const memoCode = data.memoCode?.trim() || `MEMO-${Math.floor(100000 + Math.random() * 900000)}`;
@@ -36,7 +59,7 @@ export class MemoEngineService {
       memoCode,
       name: data.name,
       isDefault: data.isDefault ?? false,
-      layout: data.layout,
+      layout: layoutCopy,
     });
   }
 

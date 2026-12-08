@@ -110,7 +110,17 @@ export class MemoEngineRepository {
     return this.prisma.order.findUnique({
       where: { id: orderId },
       include: {
-        merchant: true,
+        merchant: {
+          select: {
+            id: true,
+            merchantCode: true,
+            businessName: true,
+            phone: true,
+            location: true,
+            logoUrl: true,
+            status: true,
+          },
+        },
         items: {
           include: {
             variant: {

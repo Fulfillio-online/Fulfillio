@@ -233,7 +233,17 @@ export class OrderRepository {
     return this.prisma.order.findFirst({
       where,
       include: {
-        merchant: true,
+        merchant: {
+          select: {
+            id: true,
+            merchantCode: true,
+            businessName: true,
+            phone: true,
+            location: true,
+            logoUrl: true,
+            status: true,
+          },
+        },
         ...this.getStaffRelationsInclude(),
         items: {
           include: {
@@ -472,6 +482,7 @@ export class OrderRepository {
     return this.prisma.order.updateMany({
       where: {
         id: { in: orderIds },
+        memoPrintedAt: null,
         status: { in: [OrderStatus.ALLOCATED, OrderStatus.PICKING, OrderStatus.PACKED] },
       },
       data: {

@@ -23,6 +23,7 @@ import {
 } from '@fulfillio/contracts';
 import { CourierAdapterRegistry } from './adapters/courier-adapter.registry';
 import { CourierBookOrderInput, CourierRuntimeConfig } from './adapters/courier-adapter.interface';
+import { assertSafeExternalEndpointUrl } from '../../common/utils/url-safety.util';
 import {
   decryptJson,
   decryptString,
@@ -186,7 +187,7 @@ export class ShippingService {
 
     if (body.displayName !== undefined) updateData.displayName = body.displayName.trim();
     if (body.baseUrl !== undefined && body.baseUrl.trim()) {
-      updateData.baseUrl = body.baseUrl.trim().replace(/\/+$/, '');
+      updateData.baseUrl = assertSafeExternalEndpointUrl(body.baseUrl, 'baseUrl').replace(/\/+$/, '');
     }
     if (body.status !== undefined) {
       updateData.status = body.status;

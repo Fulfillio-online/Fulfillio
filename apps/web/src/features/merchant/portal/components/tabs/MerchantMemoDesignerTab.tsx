@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { MerchantProfileData, ResellerMemo } from '../../types';
+import { sanitizeSafeMediaSrc } from '@/lib/urlSafety';
 
 interface PaperSizeSpec {
   id: string;
@@ -149,18 +150,8 @@ export function MerchantMemoDesignerTab({
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
-    const safeLogoUrl = (() => {
-      const trimmed = String(memoData.logoUrl || '').trim();
-      if (
-        trimmed.startsWith('https://') ||
-        trimmed.startsWith('http://') ||
-        trimmed.startsWith('/uploads/') ||
-        /^data:image\/(?:png|jpe?g|webp|gif);base64,/i.test(trimmed)
-      ) {
-        return safeHtml(trimmed);
-      }
-      return '';
-    })();
+    const sanitizedLogo = sanitizeSafeMediaSrc(memoData.logoUrl);
+    const safeLogoUrl = sanitizedLogo ? safeHtml(sanitizedLogo) : '';
     printWin.document.write(`<!DOCTYPE html>
 <html>
 <head>
@@ -233,10 +224,20 @@ export function MerchantMemoDesignerTab({
         onTriggerToast('Logo file size should be less than 2MB');
         return;
       }
+      const allowedTypes = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif']);
+      if (!allowedTypes.has((file.type || '').toLowerCase())) {
+        onTriggerToast('Unsupported logo format. Please upload PNG, JPG, WEBP, or GIF.');
+        return;
+      }
       const reader = new FileReader();
       reader.onload = (uploadEvent) => {
         const result = uploadEvent.target?.result as string;
-        setResellerLogo(result);
+        const safeSrc = sanitizeSafeMediaSrc(result);
+        if (!safeSrc) {
+          onTriggerToast('Invalid or unsafe logo file blocked.');
+          return;
+        }
+        setResellerLogo(safeSrc);
         onTriggerToast('Store logo uploaded successfully!');
       };
       reader.readAsDataURL(file);
@@ -422,11 +423,11 @@ export function MerchantMemoDesignerTab({
                 Store / Brand Logo
               </label>
               <div className="flex items-center gap-3">
-                {resellerLogo ? (
+                {sanitizeSafeMediaSrc(resellerLogo) ? (
                   <div className="relative group w-20 h-16 rounded-xl bg-white border border-slate-200 dark:border-white/10 flex items-center justify-center p-1.5 overflow-hidden shrink-0 shadow-sm">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src={resellerLogo}
+                      src={sanitizeSafeMediaSrc(resellerLogo)!}
                       alt="Store Logo"
                       className="max-h-full max-w-full object-contain"
                     />
@@ -450,7 +451,7 @@ export function MerchantMemoDesignerTab({
                   <input
                     ref={logoInputRef}
                     type="file"
-                    accept="image/*"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
                     onChange={handleLogoUpload}
                     className="hidden"
                     id="store-logo-upload"
@@ -475,7 +476,7 @@ export function MerchantMemoDesignerTab({
                     )}
                   </div>
                   <p className="text-[10px] text-slate-500">
-                    Upload PNG, JPG, or SVG. Shows at the top of the memo slip instead of or above text.
+                    Upload PNG, JPG, WEBP, or GIF. Shows at the top of the memo slip instead of or above text.
                   </p>
                 </div>
               </div>
@@ -538,11 +539,11 @@ export function MerchantMemoDesignerTab({
               >
                 {/* Header */}
                 <div className="text-center space-y-0.5">
-                  {resellerLogo ? (
+                  {sanitizeSafeMediaSrc(resellerLogo) ? (
                     <div className="flex justify-center mb-2">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={resellerLogo}
+                        src={sanitizeSafeMediaSrc(resellerLogo)!}
                         alt={resellerStoreName}
                         className="max-h-12 max-w-[180px] object-contain"
                       />
@@ -686,11 +687,11 @@ export function MerchantMemoDesignerTab({
               <div className="bg-white text-slate-800 p-4 rounded-xl font-sans border-2 border-dashed border-slate-300 shadow-sm space-y-2 text-left">
                 {/* Header */}
                 <div className="text-center space-y-0.5">
-                  {memo.logoUrl ? (
+                  {sanitizeSafeMediaSrc(memo.logoUrl) ? (
                     <div className="flex justify-center mb-1.5">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={memo.logoUrl}
+                        src={sanitizeSafeMediaSrc(memo.logoUrl)!}
                         alt={memo.resellerName}
                         className="max-h-8 max-w-[140px] object-contain"
                       />

@@ -10,6 +10,7 @@ import {
   Camera,
   FileText,
 } from 'lucide-react';
+import { DocumentUploadDropzone, DocumentViewerModal } from '@/components/ui';
 import { Modal } from '@/components/admin/AdminModal';
 import { MerchantRecord } from '../../types';
 
@@ -279,20 +280,12 @@ export function MerchantKycTab({
 
       {/* Document Preview Modal */}
       {previewDoc && (
-        <Modal
+        <DocumentViewerModal
           isOpen={Boolean(previewDoc)}
           onClose={() => setPreviewDoc(null)}
           title={previewDoc.title}
-        >
-          <div className="p-4 flex items-center justify-center bg-slate-100 dark:bg-navy-950 rounded-xl">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={previewDoc.url}
-              alt={previewDoc.title}
-              className="max-h-[70vh] max-w-full rounded-lg object-contain"
-            />
-          </div>
-        </Modal>
+          documentUrl={previewDoc.url}
+        />
       )}
     </div>
   );

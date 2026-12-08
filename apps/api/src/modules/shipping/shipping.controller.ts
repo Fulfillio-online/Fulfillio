@@ -10,15 +10,22 @@ import {
   Headers,
   HttpCode,
   UseGuards,
+  Optional,
+  BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { ShippingService } from './shipping.service';
+import { PrismaService } from '../../prisma/prisma.service';
 import { CourierProvider, UserRole } from '@fulfillio/contracts';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { JwtOrApiKeyGuard } from '../auth/guards/jwt-or-api-key.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RateLimit } from '../../common/decorators/rate-limit.decorator';
-import { resolveOptionalScopedMerchant } from '../../common/utils/tenant-scope.util';
+import {
+  isCourierRole,
+  resolveOptionalScopedMerchant,
+} from '../../common/utils/tenant-scope.util';
 import {
   BookBulkConsignmentsDto,
   BookConsignmentDto,
@@ -28,7 +35,10 @@ import {
 
 @Controller('shipping')
 export class ShippingController {
-  constructor(private readonly shippingService: ShippingService) {}
+  constructor(
+    private readonly shippingService: ShippingService,
+    @Optional() private readonly prisma?: PrismaService,
+  ) {}
 
   // =========================================================================
   // COURIER INTEGRATIONS (DB-BACKED, ENCRYPTED — ADMIN / STAFF ONLY)
@@ -36,7 +46,7 @@ export class ShippingController {
 
   @Get('integrations')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async listIntegrations() {
     return this.shippingService.listIntegrations();
   }
@@ -70,19 +80,71 @@ export class ShippingController {
   // CONSIGNMENT BOOKING (SINGLE & BULK — STAFF / ADMIN ONLY)
   // =========================================================================
 
-  private extractActor(req: any) {
+  private async extractActor(req: any, body?: any) {
     const u = req?.user;
-    const hId = req?.headers?.['x-staff-id'];
-    const hCode = req?.headers?.['x-staff-code'];
-    const hName = req?.headers?.['x-staff-name'];
-    const staffId = (Array.isArray(hId) ? hId[0] : hId) || u?.sub || null;
-    const staffCode = (Array.isArray(hCode) ? hCode[0] : hCode) || u?.staffCode || null;
+    if (!u) return undefined;
+
+    const jwtRole = u.role as string | undefined;
+    const rawHId = req?.headers?.['x-staff-id'];
+    const hId = Array.isArray(rawHId) ? rawHId[0] : rawHId;
+    const requestedOverrideId =
+      typeof body?.actorStaffId === 'string' && body.actorStaffId.trim()
+        ? body.actorStaffId.trim()
+        : typeof hId === 'string' && hId.trim()
+          ? hId.trim()
+          : undefined;
+
+    if (
+      jwtRole === UserRole.SUPER_ADMIN &&
+      requestedOverrideId &&
+      requestedOverrideId !== u.sub
+    ) {
+      if (typeof this.prisma?.user?.findUnique !== 'function') {
+        throw new ForbiddenException(
+          'Staff override verification is unavailable in this execution context.',
+        );
+      }
+      const targetUser = await this.prisma.user.findUnique({
+        where: { id: requestedOverrideId },
+        select: {
+          id: true,
+          staffCode: true,
+          name: true,
+          role: true,
+          isActive: true,
+        },
+      });
+      const allowedStaffRoles = new Set<string>([
+        UserRole.SUPER_ADMIN,
+        UserRole.WAREHOUSE_OPERATOR,
+        UserRole.COURIER_AGENT,
+      ]);
+      if (
+        !targetUser ||
+        targetUser.isActive === false ||
+        !allowedStaffRoles.has(targetUser.role)
+      ) {
+        throw new BadRequestException(
+          `Invalid or inactive staff override target '${requestedOverrideId}'.`,
+        );
+      }
+      return {
+        staffId: targetUser.id,
+        staffCode: targetUser.staffCode || null,
+        staffName: targetUser.name || 'Warehouse Staff',
+      };
+    }
+
+    const staffId = u.sub ? String(u.sub) : null;
+    const staffCode = u.staffCode ? String(u.staffCode) : null;
     const staffName =
-      (Array.isArray(hName) ? hName[0] : hName) ||
-      u?.name ||
-      (u?.role === 'SUPER_ADMIN' ? 'Super Admin' : u?.email || null);
+      u.name || (jwtRole === UserRole.SUPER_ADMIN ? 'Super Admin' : u.email || null);
     if (!staffName && !staffId) return undefined;
-    return { staffId, staffCode, staffName: staffName || 'Warehouse Staff' };
+    return {
+      staffId,
+      staffCode,
+      staffName: String(staffName || 'Warehouse Staff'),
+    };
   }
 
   @Post('book')
@@ -96,7 +158,7 @@ export class ShippingController {
       alternativePhone: body.alternativePhone,
       recipientEmail: body.recipientEmail,
       forceRebook: body.forceRebook,
-      actor: this.extractActor(req),
+      actor: await this.extractActor(req, body),
     });
   }
 
@@ -107,7 +169,7 @@ export class ShippingController {
     return this.shippingService.bookBulkConsignments(
       body.orderIds || [],
       body.provider,
-      this.extractActor(req),
+      await this.extractActor(req, body),
     );
   }
 
@@ -125,19 +187,37 @@ export class ShippingController {
 
   @Get('orders/:orderId/tracking-history')
   @UseGuards(JwtOrApiKeyGuard, RolesGuard)
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.WAREHOUSE_OPERATOR,
+    UserRole.COURIER_AGENT,
+    UserRole.MERCHANT,
+    UserRole.RESELLER,
+  )
   async getOrderTrackingHistory(@Req() req: any, @Param('orderId') orderId: string) {
-    const scopedMerchantId = resolveOptionalScopedMerchant(req);
+    const scopedMerchantId = isCourierRole(req.user?.role)
+      ? undefined
+      : resolveOptionalScopedMerchant(req);
     return this.shippingService.getOrderTrackingHistory(orderId, scopedMerchantId);
   }
 
   @Post('orders/:orderId/return-request')
   @UseGuards(JwtOrApiKeyGuard, RolesGuard)
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.WAREHOUSE_OPERATOR,
+    UserRole.COURIER_AGENT,
+    UserRole.MERCHANT,
+    UserRole.RESELLER,
+  )
   async createReturnRequest(
     @Req() req: any,
     @Param('orderId') orderId: string,
     @Body() body: CourierReturnRequestDto,
   ) {
-    const scopedMerchantId = resolveOptionalScopedMerchant(req);
+    const scopedMerchantId = isCourierRole(req.user?.role)
+      ? undefined
+      : resolveOptionalScopedMerchant(req);
     return this.shippingService.createCourierReturnRequest(
       orderId,
       body?.reason,

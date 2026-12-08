@@ -108,12 +108,25 @@ export class StockReservationRepository {
     orderReference?: string,
     txClient?: any,
   ): Promise<boolean> {
+    const aggregatedByVariant = new Map<string, number>();
+    for (const item of items || []) {
+      const vid = String(item?.variantId || '').trim();
+      const qty = Number(item?.quantity) || 0;
+      if (!vid || qty <= 0) continue;
+      aggregatedByVariant.set(vid, (aggregatedByVariant.get(vid) || 0) + qty);
+    }
+
+    const sortedItems = Array.from(aggregatedByVariant.entries())
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([variantId, quantity]) => ({ variantId, quantity }));
+
     const runInTx = async (tx: any) => {
-      for (const item of items) {
+      for (const item of sortedItems) {
         const rows = await tx.$queryRaw<Array<{ id: string; quantity_available: number }>>`
           SELECT id, "quantityAvailable" as quantity_available
           FROM inventory_items
           WHERE "variantId" = ${item.variantId}
+          ORDER BY id ASC
           FOR UPDATE
         `;
 
@@ -196,15 +209,19 @@ export class StockReservationRepository {
     merchantId?: string,
     orderReference?: string,
   ): Promise<boolean> {
+    const sortedItems = [...(items || [])]
+      .filter((it) => it?.variantId && (Number(it.quantity) || 0) > 0)
+      .sort((a, b) => (a.variantId < b.variantId ? -1 : a.variantId > b.variantId ? 1 : 0));
+
     return this.prisma.$transaction(async (tx) => {
-      for (const item of items) {
+      for (const item of sortedItems) {
         if (!item?.variantId || (Number(item.quantity) || 0) <= 0) continue;
         const rows = await tx.$queryRaw<Array<{ id: string; quantity_reserved: number }>>`
           SELECT id, "quantityReserved" as quantity_reserved
           FROM inventory_items
           WHERE "variantId" = ${item.variantId}
             AND "quantityReserved" > 0
-          ORDER BY "quantityReserved" DESC
+          ORDER BY id ASC
           FOR UPDATE
         `;
 
@@ -247,8 +264,12 @@ export class StockReservationRepository {
     merchantId?: string,
     orderReference?: string,
   ) {
+    const sortedItems = [...(items || [])]
+      .filter((it) => it?.variantId && (Number(it.quantity) || 0) > 0)
+      .sort((a, b) => (a.variantId < b.variantId ? -1 : a.variantId > b.variantId ? 1 : 0));
+
     return this.prisma.$transaction(async (tx) => {
-      for (const item of items) {
+      for (const item of sortedItems) {
         if (!item?.variantId || (Number(item.quantity) || 0) <= 0) continue;
         const rows = await tx.$queryRaw<
           Array<{ id: string; quantity_available: number; quantity_reserved: number }>
@@ -256,7 +277,7 @@ export class StockReservationRepository {
           SELECT id, "quantityAvailable" as quantity_available, "quantityReserved" as quantity_reserved
           FROM inventory_items
           WHERE "variantId" = ${item.variantId}
-          ORDER BY "quantityReserved" DESC, "quantityAvailable" DESC
+          ORDER BY "quantityReserved" DESC, "quantityAvailable" DESC, id ASC
           FOR UPDATE
         `;
 

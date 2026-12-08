@@ -1,5 +1,4 @@
 import { ConfigService } from '@nestjs/config';
-import * as crypto from 'crypto';
 
 const DEV_FALLBACK_ACCESS_SECRET = 'fulfillio_dev_only_access_secret_do_not_use_in_prod';
 const DEV_FALLBACK_REFRESH_SECRET = 'fulfillio_dev_only_refresh_secret_do_not_use_in_prod';
@@ -12,16 +11,21 @@ const KNOWN_WEAK_SECRETS = new Set([
   DEV_FALLBACK_REFRESH_SECRET,
 ]);
 
-let ephemeralProdAccessSecret: string | null = null;
-let ephemeralProdRefreshSecret: string | null = null;
 let warnedAccess = false;
 let warnedRefresh = false;
 
+function isStrictSecretMode(configService?: ConfigService): boolean {
+  const isProd =
+    (configService?.get<string>('NODE_ENV') || process.env.NODE_ENV) === 'production';
+  const strictEnv =
+    (configService?.get<string>('STRICT_JWT_SECRETS') || process.env.STRICT_JWT_SECRETS) ===
+    'true';
+  return isProd || strictEnv;
+}
+
 /**
  * Resolves the JWT access token signing secret.
- * Never falls back to a publicly known hardcoded string in production:
- * if JWT_ACCESS_SECRET is missing in production, generates a 384-bit CSPRNG secret per process
- * (or fails closed when STRICT_JWT_SECRETS=true).
+ * Never falls back to a hardcoded string in production or when STRICT_JWT_SECRETS=true.
  */
 export function getJwtAccessSecret(configService?: ConfigService): string {
   const configured = (
@@ -32,16 +36,15 @@ export function getJwtAccessSecret(configService?: ConfigService): string {
     ''
   ).trim();
 
-  const isProd = (configService?.get<string>('NODE_ENV') || process.env.NODE_ENV) === 'production';
-  const strict = process.env.STRICT_JWT_SECRETS === 'true';
+  const strict = isStrictSecretMode(configService);
 
-  if (configured && (!isProd || (!KNOWN_WEAK_SECRETS.has(configured) && configured.length >= 24))) {
+  if (configured && (!strict || (!KNOWN_WEAK_SECRETS.has(configured) && configured.length >= 24))) {
     return configured;
   }
 
-  if (isProd) {
+  if (strict) {
     throw new Error(
-      '[Security] JWT_ACCESS_SECRET must be configured with a strong non-placeholder secret (>= 24 chars) in production.',
+      '[Security] JWT_ACCESS_SECRET must be configured with a strong non-placeholder secret (>= 24 chars) in production or when STRICT_JWT_SECRETS=true.',
     );
   }
 
@@ -56,6 +59,7 @@ export function getJwtAccessSecret(configService?: ConfigService): string {
 
 /**
  * Resolves the JWT refresh token signing secret.
+ * Never falls back to a hardcoded string in production or when STRICT_JWT_SECRETS=true.
  */
 export function getJwtRefreshSecret(configService?: ConfigService): string {
   const configured = (
@@ -64,16 +68,15 @@ export function getJwtRefreshSecret(configService?: ConfigService): string {
     ''
   ).trim();
 
-  const isProd = (configService?.get<string>('NODE_ENV') || process.env.NODE_ENV) === 'production';
-  const strict = process.env.STRICT_JWT_SECRETS === 'true';
+  const strict = isStrictSecretMode(configService);
 
-  if (configured && (!isProd || (!KNOWN_WEAK_SECRETS.has(configured) && configured.length >= 24))) {
+  if (configured && (!strict || (!KNOWN_WEAK_SECRETS.has(configured) && configured.length >= 24))) {
     return configured;
   }
 
-  if (isProd) {
+  if (strict) {
     throw new Error(
-      '[Security] JWT_REFRESH_SECRET must be configured with a strong non-placeholder secret (>= 24 chars) in production.',
+      '[Security] JWT_REFRESH_SECRET must be configured with a strong non-placeholder secret (>= 24 chars) in production or when STRICT_JWT_SECRETS=true.',
     );
   }
 

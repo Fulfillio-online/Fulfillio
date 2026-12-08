@@ -1,7 +1,8 @@
 'use client';
 
 import React from 'react';
-import { X, ExternalLink, Download, FileText } from 'lucide-react';
+import { X, ExternalLink, Download, FileText, ShieldAlert } from 'lucide-react';
+import { sanitizeSafeHref, sanitizeSafeMediaSrc } from '@/lib/urlSafety';
 
 export interface DocumentViewerModalProps {
   isOpen: boolean;
@@ -20,6 +21,15 @@ export function DocumentViewerModal({
 }: DocumentViewerModalProps) {
   if (!isOpen) return null;
 
+  const hasRawUrl = Boolean(typeof documentUrl === 'string' && documentUrl.trim().length > 0);
+  const safeHref = sanitizeSafeHref(documentUrl);
+  const safeMediaSrc = sanitizeSafeMediaSrc(documentUrl);
+  const isPdf = Boolean(
+    safeHref &&
+      (safeHref.toLowerCase().startsWith('data:application/pdf') ||
+        safeHref.split('?')[0].split('#')[0].toLowerCase().endsWith('.pdf'))
+  );
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in">
       <div className="w-full max-w-3xl bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
@@ -31,11 +41,11 @@ export function DocumentViewerModal({
           </div>
 
           <div className="flex items-center gap-2">
-            {documentUrl && (
+            {safeHref && (
               <a
-                href={documentUrl}
+                href={safeHref}
                 target="_blank"
-                rel="noreferrer"
+                rel="noreferrer noopener"
                 download
                 className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
                 title="Open in new window"
@@ -55,31 +65,44 @@ export function DocumentViewerModal({
 
         {/* Document Viewer Body */}
         <div className="p-4 sm:p-6 overflow-y-auto flex-1 flex items-center justify-center bg-slate-950/50 min-h-[300px]">
-          {documentUrl ? (
-            documentUrl.endsWith('.pdf') ? (
+          {safeHref ? (
+            isPdf ? (
               <div className="text-center space-y-3 p-8">
                 <FileText className="h-16 w-16 text-indigo-400 mx-auto" />
                 <p className="text-sm font-semibold text-slate-200">PDF Document Attached</p>
                 <a
-                  href={documentUrl}
+                  href={safeHref}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noreferrer noopener"
                   className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>Download / View PDF</span>
                 </a>
               </div>
-            ) : (
+            ) : safeMediaSrc ? (
               <div className="rounded-xl overflow-hidden border border-slate-800 bg-slate-900 shadow-md">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={documentUrl}
+                  src={safeMediaSrc}
                   alt={title}
                   className="max-h-[60vh] max-w-full object-contain mx-auto"
                 />
               </div>
+            ) : (
+              <div className="text-center text-amber-400 py-12 space-y-2">
+                <ShieldAlert className="h-12 w-12 mx-auto opacity-80" />
+                <p className="text-sm font-semibold">Unsupported media format blocked for security</p>
+              </div>
             )
+          ) : hasRawUrl ? (
+            <div className="text-center text-rose-400 py-12 space-y-2">
+              <ShieldAlert className="h-12 w-12 mx-auto opacity-80" />
+              <p className="text-sm font-semibold">Unsafe or invalid document URL blocked</p>
+              <p className="text-xs text-slate-400">
+                Only verified HTTPS/HTTP links, raster images, and PDF documents can be previewed.
+              </p>
+            </div>
           ) : (
             <div className="text-center text-slate-500 py-12">
               <FileText className="h-12 w-12 mx-auto mb-2 opacity-50" />

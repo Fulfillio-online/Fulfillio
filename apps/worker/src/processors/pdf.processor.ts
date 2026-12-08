@@ -219,14 +219,29 @@ export async function processPdfJob(job: Job<PdfJobData>) {
 
   const htmlContent = compileInvoiceHtml(templateData);
 
-  // 4. Output Directory
+  // 4. Output Directory & Path Containment
   const outDir = path.resolve(process.cwd(), workerConfig.storage.invoicesDir);
   if (!fs.existsSync(outDir)) {
     fs.mkdirSync(outDir, { recursive: true });
   }
 
-  let outputFileName = `invoice-${order.id}.pdf`;
-  let outputFilePath = path.join(outDir, outputFileName);
+  const safeOrderId = String(order.id || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+  if (!safeOrderId) {
+    throw new Error('Invalid order ID for invoice output path.');
+  }
+
+  const resolveContainedPath = (fileName: string): string => {
+    const resolvedOutDir = path.resolve(outDir);
+    const resolvedTarget = path.resolve(resolvedOutDir, fileName);
+    const relative = path.relative(resolvedOutDir, resolvedTarget);
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+      throw new Error(`Resolved invoice path escapes output directory: ${fileName}`);
+    }
+    return resolvedTarget;
+  };
+
+  let outputFileName = `invoice-${safeOrderId}.pdf`;
+  let outputFilePath = resolveContainedPath(outputFileName);
   let renderEngine = 'puppeteer';
 
   // 5. Render via Puppeteer (hardened: JS disabled + all external network requests blocked to prevent SSRF)
@@ -296,8 +311,8 @@ export async function processPdfJob(job: Job<PdfJobData>) {
   } catch (err: any) {
     console.warn(`[Worker - PDF] Puppeteer render failed, falling back to printable HTML: ${err.message}`);
     renderEngine = 'html-fallback';
-    outputFileName = `invoice-${order.id}.html`;
-    outputFilePath = path.join(outDir, outputFileName);
+    outputFileName = `invoice-${safeOrderId}.html`;
+    outputFilePath = resolveContainedPath(outputFileName);
     fs.writeFileSync(outputFilePath, htmlContent, 'utf-8');
   }
 

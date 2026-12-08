@@ -599,3 +599,202 @@ export class SubmitStockManageRequestDto {
   @Type(() => StockAdjustmentItemDto)
   adjustments?: StockAdjustmentItemDto[];
 }
+
+export class ApproveSubmissionDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  binCode?: string;
+}
+
+export class RejectSubmissionDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(1000)
+  reason: string;
+}
+
+export class RequestEditAccessDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  reason?: string;
+}
+
+export class ReviewEditPermissionDto {
+  @IsIn(['GRANT', 'DENY'])
+  action: 'GRANT' | 'DENY';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  reason?: string;
+}
+
+export class SubmitRevisionDto {
+  @IsObject()
+  proposedSnapshot: Record<string, any>;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  reason?: string;
+}
+
+export class ReviewRevisionDto {
+  @IsIn(['APPROVE', 'REJECT'])
+  action: 'APPROVE' | 'REJECT';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  reason?: string;
+}
+
+export class RequestRestockDto {
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  requestedQuantity: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  estimatedDeliveryDate?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  notes?: string;
+}
+
+export class ReviewRestockDto {
+  @IsIn(['APPROVE', 'REJECT'])
+  action: 'APPROVE' | 'REJECT';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  approvedQuantity?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  rejectionReason?: string;
+}
+
+export class ReceiveRestockDto {
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  actualQuantity: number;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  acceptedQuantity: number;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  damagedQuantity: number;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(60)
+  binCode: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  receivingNotes?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  receivedBy?: string;
+}
+
+export class RequestReturnDto {
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  requestedQuantity: number;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  returnReason: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  notes?: string;
+}
+
+export class ReviewReturnDto {
+  @IsIn(['APPROVE', 'REJECT'])
+  action: 'APPROVE' | 'REJECT';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  approvedQuantity?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  rejectionReason?: string;
+}
+
+export class DispatchReturnDto {
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  dispatchedQuantity: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  courierName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  trackingNumber?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  notes?: string;
+}
+
+export class SuspendProductDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(1000)
+  reason: string;
+}
+
+export class MarkAllNotificationsReadDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  role?: string;
+
+  @IsOptional()
+  @IsString()
+  merchantId?: string;
+}
+
+export class ReviewStockManageRequestDto {
+  @IsIn(['APPROVE', 'REJECT'])
+  action: 'APPROVE' | 'REJECT';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  rejectionReason?: string;
+}

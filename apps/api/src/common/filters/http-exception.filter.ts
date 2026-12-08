@@ -187,7 +187,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const request = ctx.getRequest<Request>();
 
     const { statusCode, errorCode, message } = this.resolveException(exception);
-    const path = request?.url || '';
+    const path = String(request?.url || '').split('?')[0];
     const method = request?.method || 'UNKNOWN';
 
     if (statusCode >= HttpStatus.INTERNAL_SERVER_ERROR) {

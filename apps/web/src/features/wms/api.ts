@@ -1,33 +1,24 @@
 import { WmsOrder, WmsStage } from './types';
-import { INITIAL_WMS_ORDERS } from './mockData';
-import { getAuthHeaders, handleUnauthorizedPortalResponse } from '@/lib/warehouseSync';
+import { authorizedPortalFetch } from '@/lib/warehouseSync';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
-const STORAGE_KEY_ORDERS = 'fulfillio_wms_orders_v1';
-
-function getAuthHeader(): Record<string, string> {
-  if (typeof window === 'undefined') return {};
-  return getAuthHeaders();
-}
+const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
 
 async function safeFetch<T>(endpoint: string, options: RequestInit = {}): Promise<T | null> {
   try {
-    const res = await fetch(`${API_BASE}${endpoint}`, {
+    const res = await authorizedPortalFetch(`${API_BASE}${endpoint}`, {
       cache: 'no-store',
       ...options,
       headers: {
         'Content-Type': 'application/json',
-        ...getAuthHeader(),
         ...(options.headers || {}),
       },
     });
     if (!res.ok) {
-      handleUnauthorizedPortalResponse(res.status);
       return null;
     }
     return (await res.json()) as T;
   } catch {
-    return null; // Graceful fallback
+    return null;
   }
 }
 
@@ -157,28 +148,22 @@ export function mapBackendOrderToWms(order: BackendOrder): WmsOrder {
 
 export const wmsApi = {
   /**
-   * Fetch all active orders from backend with graceful fallback to local cache
+   * Fetch all active orders from backend API (no mock or stale localStorage fallback)
    */
   async getOrders(): Promise<WmsOrder[]> {
-    const res = await safeFetch<BackendOrderListResponse>('/orders?limit=500');
-    if (res && res.items && res.items.length > 0) {
-      return res.items.map(mapBackendOrderToWms);
+    const res = await authorizedPortalFetch(`${API_BASE}/orders?limit=500`, {
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(
+        errBody?.message || `Failed to load warehouse orders (HTTP ${res.status})`
+      );
     }
-
-    // Fallback: Read local storage cache if available
-    if (typeof window !== 'undefined') {
-      const cached = localStorage.getItem(STORAGE_KEY_ORDERS);
-      if (cached) {
-        try {
-          const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            return parsed;
-          }
-        } catch {}
-      }
-    }
-
-    return INITIAL_WMS_ORDERS;
+    const data = (await res.json()) as BackendOrderListResponse;
+    const items = Array.isArray(data?.items) ? data.items : [];
+    return items.map(mapBackendOrderToWms);
   },
 
   /**
@@ -226,11 +211,10 @@ export const wmsApi = {
         ? 'REDX'
         : 'STEADFAST';
 
-    const res = await fetch(`${API_BASE}/shipping/book`, {
+    const res = await authorizedPortalFetch(`${API_BASE}/shipping/book`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...getAuthHeader(),
       },
       body: JSON.stringify({ orderId, provider }),
     });
@@ -270,11 +254,10 @@ export const wmsApi = {
         ? 'REDX'
         : 'STEADFAST';
 
-    const res = await fetch(`${API_BASE}/shipping/book/bulk`, {
+    const res = await authorizedPortalFetch(`${API_BASE}/shipping/book/bulk`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...getAuthHeader(),
       },
       body: JSON.stringify({ orderIds, provider }),
     });

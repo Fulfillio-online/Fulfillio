@@ -4,7 +4,8 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { Copy, Printer, RefreshCw, Loader2 } from 'lucide-react';
 import { UnifiedThermalSticker } from '@/features/shared/thermal-print/UnifiedThermalSticker';
-import { SyncedAdminMemoItem, getAuthHeaders } from '@/lib/warehouseSync';
+import { authorizedPortalFetch, SyncedAdminMemoItem } from '@/lib/warehouseSync';
+import { sanitizeSafeMediaSrc } from '@/lib/urlSafety';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
 
@@ -59,10 +60,9 @@ export default function AdminMemosPage() {
   const syncMemosFromDatabase = useCallback(async () => {
     setIsLoading(true);
     try {
-      const headers = getAuthHeaders();
       const [memosRes, merchantsRes] = await Promise.all([
-        fetch(`${API_BASE}/memos`, { headers }).catch(() => null),
-        fetch(`${API_BASE}/merchants/public-directory`, { headers }).catch(() => null),
+        authorizedPortalFetch(`${API_BASE}/memos`, { portal: 'admin' }).catch(() => null),
+        authorizedPortalFetch(`${API_BASE}/merchants/public-directory`, { portal: 'admin' }).catch(() => null),
       ]);
 
       if (memosRes?.ok) {
@@ -218,16 +218,20 @@ export default function AdminMemosPage() {
               <div className="rounded-xl border-2 border-dashed border-slate-300 dark:border-white/15 bg-white text-slate-950 p-4 shadow-inner space-y-3 font-sans text-xs">
                 {/* Reseller Branding Header */}
                 <div className="text-center pb-2 border-b border-slate-200 dark:border-white/15">
-                  {memo.logoUrl ? (
-                    <div className="flex justify-center mb-1.5">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={memo.logoUrl}
-                        alt={memo.resellerName}
-                        className="max-h-9 max-w-[140px] object-contain"
-                      />
-                    </div>
-                  ) : null}
+                  {(() => {
+                    const safeLogoSrc = sanitizeSafeMediaSrc(memo.logoUrl);
+                    if (!safeLogoSrc) return null;
+                    return (
+                      <div className="flex justify-center mb-1.5">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={safeLogoSrc}
+                          alt={memo.resellerName}
+                          className="max-h-9 max-w-[140px] object-contain"
+                        />
+                      </div>
+                    );
+                  })()}
                   <div
                     className="font-extrabold text-sm uppercase tracking-wide"
                     style={{ color: memo.color }}

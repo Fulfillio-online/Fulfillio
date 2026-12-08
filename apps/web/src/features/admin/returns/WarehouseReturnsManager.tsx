@@ -31,7 +31,7 @@ import { CancelledOrdersTable } from './components/CancelledOrdersTable';
 import { ReturnsStockLedgerTab } from './components/ReturnsStockLedgerTab';
 import { QcInspectionModal } from './components/modals/QcInspectionModal';
 import { LogNewReturnModal } from './components/modals/LogNewReturnModal';
-import { getAuthHeaders } from '@/lib/warehouseSync';
+import { authorizedPortalFetch } from '@/lib/warehouseSync';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
 
@@ -73,13 +73,12 @@ export function WarehouseReturnsManager({
   // Load all Returns, Cancelled Orders, Recovery Ledger, Bins, and Merchants directly from Neon PostgreSQL
   const syncDataFromDatabase = useCallback(async () => {
     try {
-      const authHeaders = getAuthHeaders();
       const [cancelledRes, returnsRes, ledgerRes, binsRes, merchantsRes] = await Promise.all([
-        fetch(`${API_BASE}/returns/cancelled`, { headers: authHeaders }).catch(() => null),
-        fetch(`${API_BASE}/returns`, { headers: authHeaders }).catch(() => null),
-        fetch(`${API_BASE}/returns/ledger`, { headers: authHeaders }).catch(() => null),
-        fetch(`${API_BASE}/returns/bins`, { headers: authHeaders }).catch(() => null),
-        fetch(`${API_BASE}/merchants/public-directory`, { headers: authHeaders }).catch(() => null),
+        authorizedPortalFetch(`${API_BASE}/returns/cancelled`, { portal: 'admin' }).catch(() => null),
+        authorizedPortalFetch(`${API_BASE}/returns`, { portal: 'admin' }).catch(() => null),
+        authorizedPortalFetch(`${API_BASE}/returns/ledger`, { portal: 'admin' }).catch(() => null),
+        authorizedPortalFetch(`${API_BASE}/returns/bins`, { portal: 'admin' }).catch(() => null),
+        authorizedPortalFetch(`${API_BASE}/merchants/public-directory`, { portal: 'admin' }).catch(() => null),
       ]);
 
       if (cancelledRes?.ok) {
@@ -190,11 +189,12 @@ export function WarehouseReturnsManager({
     const cleanId = (order.orderId || order.id || '').replace(/^#/, '').trim();
     setRestockingId(order.id);
     try {
-      const res = await fetch(
+      const res = await authorizedPortalFetch(
         `${API_BASE}/returns/cancelled/${encodeURIComponent(cleanId)}/restock`,
         {
+          portal: 'admin',
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             binCode,
             notes: `Manually restocked cancelled order #${cleanId} (+${order.qty} pcs) into Bin ${binCode}`,
@@ -275,9 +275,10 @@ export function WarehouseReturnsManager({
     }
 
     try {
-      const res = await fetch(`${API_BASE}/returns/qc-inspect`, {
+      const res = await authorizedPortalFetch(`${API_BASE}/returns/qc-inspect`, {
+        portal: 'admin',
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           orderId: cleanOrderId,
           decisions,
@@ -311,9 +312,10 @@ export function WarehouseReturnsManager({
       return;
     }
     try {
-      const res = await fetch(`${API_BASE}/returns/intake`, {
+      const res = await authorizedPortalFetch(`${API_BASE}/returns/intake`, {
+        portal: 'admin',
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           orderId: cleanOrderId,
           isUndamaged: false,

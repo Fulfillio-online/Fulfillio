@@ -292,8 +292,10 @@ export class ReturnsService {
     orderId: string,
     decisions: Array<{
       variantId: string;
-      restockGoodQty: number;
-      quarantineDamageQty: number;
+      restockGoodQty?: number;
+      quarantineDamageQty?: number;
+      restockQty?: number;
+      damagedQty?: number;
       notes?: string;
     }>,
   ) {
@@ -328,8 +330,8 @@ export class ReturnsService {
 
     const requestedQtyByVariant = new Map<string, number>();
     for (const d of decisions) {
-      const goodQty = Math.round(Number(d?.restockGoodQty) || 0);
-      const dmgQty = Math.round(Number(d?.quarantineDamageQty) || 0);
+      const goodQty = Math.round(Number(d?.restockGoodQty ?? d?.restockQty) || 0);
+      const dmgQty = Math.round(Number(d?.quarantineDamageQty ?? d?.damagedQty) || 0);
       if (goodQty < 0 || dmgQty < 0) {
         throw new BadRequestException('QC quantities cannot be negative.');
       }
@@ -372,8 +374,8 @@ export class ReturnsService {
       ].includes((order as any).previousStatus || '');
 
       for (const d of decisions) {
-        const goodQty = Math.round(Number(d.restockGoodQty) || 0);
-        const dmgQty = Math.round(Number(d.quarantineDamageQty) || 0);
+        const goodQty = Math.round(Number(d.restockGoodQty ?? d.restockQty) || 0);
+        const dmgQty = Math.round(Number(d.quarantineDamageQty ?? d.damagedQty) || 0);
         if (goodQty > 0) {
           await this.repository.restockOrQuarantineVariant(
             order.merchantId,

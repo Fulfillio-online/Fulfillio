@@ -28,7 +28,7 @@ import {
   MerchantProductItem,
   MerchantProfileData,
 } from '../../types';
-import { getAuthHeaders } from '@/lib/warehouseSync';
+import { authorizedPortalFetch } from '@/lib/warehouseSync';
 import {
   WarehouseReturnRecord,
   CancelledOrderItemRecord,
@@ -69,11 +69,10 @@ export function MerchantReturnsTab({
     const syncData = async () => {
       try {
         const qs = `merchantCode=${encodeURIComponent(merchantCode)}`;
-        const authHeaders = getAuthHeaders();
         const [cancelledRes, returnsRes, ledgerRes] = await Promise.all([
-          fetch(`${API_BASE}/returns/cancelled?${qs}`, { headers: authHeaders }).catch(() => null),
-          fetch(`${API_BASE}/returns?${qs}`, { headers: authHeaders }).catch(() => null),
-          fetch(`${API_BASE}/returns/ledger?${qs}`, { headers: authHeaders }).catch(() => null),
+          authorizedPortalFetch(`${API_BASE}/returns/cancelled?${qs}`, { portal: 'merchant' }).catch(() => null),
+          authorizedPortalFetch(`${API_BASE}/returns?${qs}`, { portal: 'merchant' }).catch(() => null),
+          authorizedPortalFetch(`${API_BASE}/returns/ledger?${qs}`, { portal: 'merchant' }).catch(() => null),
         ]);
 
         if (cancelledRes?.ok) {

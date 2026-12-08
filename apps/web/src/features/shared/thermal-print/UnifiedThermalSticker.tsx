@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { Truck, ShieldCheck, PackageCheck } from 'lucide-react';
+import { sanitizeSafeMediaSrc } from '@/lib/urlSafety';
 
 export interface ThermalStickerItem {
   sku: string;
@@ -105,6 +106,7 @@ export function UnifiedThermalSticker({
   const isFullyPaid =
     paymentStatus === 'Paid' || (resolvedCod === 0 && resolvedTotal > 0);
   const displayDate = orderDate || new Date().toLocaleDateString('en-GB');
+  const safeLogoSrc = sanitizeSafeMediaSrc(logoUrl);
 
   return (
     <div
@@ -117,11 +119,11 @@ export function UnifiedThermalSticker({
         style={{ borderTop: `5px solid ${brandColor}`, paddingTop: '6px' }}
       >
         <div className="flex items-start gap-2 flex-1 min-w-0">
-          {logoUrl ? (
+          {safeLogoSrc ? (
             <div className="w-11 h-9 flex items-center justify-center p-0.5 rounded bg-white border border-neutral-300 shrink-0 overflow-hidden">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={logoUrl}
+                src={safeLogoSrc}
                 alt={resellerName}
                 className="max-h-full max-w-full object-contain"
               />

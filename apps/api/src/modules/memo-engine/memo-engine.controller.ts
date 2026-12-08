@@ -2,14 +2,17 @@ import { Controller, Post, Get, Patch, Delete, Param, Query, Body, UseGuards, Re
 import { MemoEngineService } from './memo-engine.service';
 import { JwtOrApiKeyGuard } from '../auth/guards/jwt-or-api-key.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
+import { Roles } from '../../common/decorators/roles.decorator';
 import {
   requireScopedMerchant,
   resolveOptionalScopedMerchant,
 } from '../../common/utils/tenant-scope.util';
-import { MemoTemplateLayout } from '@fulfillio/contracts';
+import { UserRole } from '@fulfillio/contracts';
+import { CreateMemoDto } from './dto/memo-engine.dto';
 
 @Controller('memos')
 @UseGuards(JwtOrApiKeyGuard, RolesGuard)
+@Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.MERCHANT, UserRole.RESELLER)
 export class MemoEngineController {
   constructor(private readonly memoEngineService: MemoEngineService) {}
 
@@ -17,25 +20,21 @@ export class MemoEngineController {
    * Save a custom memo template with unique memo_code
    */
   @Post()
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.MERCHANT, UserRole.RESELLER)
   async createTemplate(
     @Request() req: any,
-    @Body()
-    body: {
-      memoCode?: string;
-      name: string;
-      isDefault?: boolean;
-      layout: MemoTemplateLayout;
-    },
+    @Body() body: CreateMemoDto,
   ) {
-    const merchantId = requireScopedMerchant(req);
-    return this.memoEngineService.createTemplate(merchantId, body);
+    const merchantId = requireScopedMerchant(req, body?.merchantId || body?.merchantCode);
+    return this.memoEngineService.createTemplate(merchantId, body as any);
   }
 
   /**
-   * List memo designs: scoped to the authenticated merchant for MERCHANT callers,
+   * List memo designs: scoped to the authenticated merchant for MERCHANT/RESELLER callers,
    * or all / optionally filtered merchants for SUPER_ADMIN / WAREHOUSE_OPERATOR.
    */
   @Get()
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.MERCHANT, UserRole.RESELLER)
   async listTemplates(
     @Request() req: any,
     @Query('merchantId') merchantId?: string,
@@ -49,8 +48,14 @@ export class MemoEngineController {
    * Set a memo template as default for merchant
    */
   @Patch(':id/default')
-  async setDefaultTemplate(@Request() req: any, @Param('id') id: string) {
-    const merchantId = requireScopedMerchant(req);
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.MERCHANT, UserRole.RESELLER)
+  async setDefaultTemplate(
+    @Request() req: any,
+    @Param('id') id: string,
+    @Query('merchantId') merchantIdQuery?: string,
+    @Query('merchantCode') merchantCodeQuery?: string,
+  ) {
+    const merchantId = requireScopedMerchant(req, merchantIdQuery || merchantCodeQuery);
     return this.memoEngineService.setDefaultTemplate(merchantId, id);
   }
 
@@ -58,8 +63,14 @@ export class MemoEngineController {
    * Delete a memo template for merchant
    */
   @Delete(':id')
-  async deleteTemplate(@Request() req: any, @Param('id') id: string) {
-    const merchantId = requireScopedMerchant(req);
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.MERCHANT, UserRole.RESELLER)
+  async deleteTemplate(
+    @Request() req: any,
+    @Param('id') id: string,
+    @Query('merchantId') merchantIdQuery?: string,
+    @Query('merchantCode') merchantCodeQuery?: string,
+  ) {
+    const merchantId = requireScopedMerchant(req, merchantIdQuery || merchantCodeQuery);
     return this.memoEngineService.deleteTemplate(merchantId, id);
   }
 
@@ -67,8 +78,14 @@ export class MemoEngineController {
    * Preview compiled invoice for an order (Authenticated & tenant-scoped to prevent PII leak)
    */
   @Get('preview/:orderId')
-  async previewInvoice(@Request() req: any, @Param('orderId') orderId: string) {
-    const scopedMerchantId = resolveOptionalScopedMerchant(req);
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.MERCHANT, UserRole.RESELLER)
+  async previewInvoice(
+    @Request() req: any,
+    @Param('orderId') orderId: string,
+    @Query('merchantId') merchantId?: string,
+    @Query('merchantCode') merchantCode?: string,
+  ) {
+    const scopedMerchantId = resolveOptionalScopedMerchant(req, merchantId || merchantCode);
     return this.memoEngineService.compileInvoice(orderId, scopedMerchantId);
   }
 }

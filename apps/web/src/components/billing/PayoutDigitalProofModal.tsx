@@ -15,6 +15,7 @@ import {
   Smartphone,
   Hash,
 } from 'lucide-react';
+import { sanitizeSafeHref, sanitizeSafeMediaSrc } from '@/lib/urlSafety';
 
 export interface PayoutDigitalProofData {
   requestCode?: string;
@@ -67,21 +68,6 @@ function escapeHtml(val: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function sanitizeProofUrl(raw?: string): string {
-  const trimmed = String(raw || '').trim();
-  if (!trimmed) return '';
-  if (
-    trimmed.startsWith('https://') ||
-    trimmed.startsWith('http://') ||
-    trimmed.startsWith('/uploads/') ||
-    /^data:image\/(?:png|jpe?g|webp|gif);base64,/i.test(trimmed) ||
-    /^data:application\/pdf;base64,/i.test(trimmed)
-  ) {
-    return trimmed;
-  }
-  return '';
-}
-
 export function PayoutDigitalProofModal({
   isOpen,
   onClose,
@@ -111,12 +97,13 @@ export function PayoutDigitalProofModal({
   if (!isOpen || !mounted || !proof) return null;
 
   const trxId = proof.trxId || proof.transactionRef || '—';
-  const docUrl = sanitizeProofUrl(proof.proofDocumentUrl);
+  const docUrl = sanitizeSafeHref(proof.proofDocumentUrl) || '';
+  const safeMediaUrl = sanitizeSafeMediaSrc(proof.proofDocumentUrl) || '';
   const isPdf =
     Boolean(docUrl) &&
-    (docUrl.startsWith('data:application/pdf') ||
+    (docUrl.toLowerCase().startsWith('data:application/pdf') ||
       proof.proofDocumentMime === 'application/pdf' ||
-      docUrl.toLowerCase().endsWith('.pdf'));
+      docUrl.split('?')[0].split('#')[0].toLowerCase().endsWith('.pdf'));
 
   const handleCopyTrx = () => {
     if (!trxId || trxId === '—' || typeof navigator === 'undefined') return;
@@ -141,10 +128,10 @@ export function PayoutDigitalProofModal({
     if (!win) return;
 
     const imageBlock =
-      docUrl && !isPdf
+      safeMediaUrl && !isPdf
         ? `<div style="margin-top:20px;text-align:center;">
              <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#64748b;margin-bottom:8px;">Attached Digital Receipt</div>
-             <img src="${escapeHtml(docUrl)}" alt="Digital Proof" style="max-width:100%;max-height:420px;border:1px solid #e2e8f0;border-radius:10px;" />
+             <img src="${escapeHtml(safeMediaUrl)}" alt="Digital Proof" style="max-width:100%;max-height:420px;border:1px solid #e2e8f0;border-radius:10px;" />
            </div>`
         : isPdf
           ? `<div style="margin-top:16px;padding:12px;border:1px dashed #cbd5e1;border-radius:8px;font-size:12px;color:#334155;">PDF Receipt Attached: ${escapeHtml(proof.proofDocumentName || 'payout-receipt.pdf')}</div>`
@@ -365,16 +352,16 @@ export function PayoutDigitalProofModal({
                     <span>Download PDF Receipt</span>
                   </button>
                 </div>
-              ) : (
+              ) : safeMediaUrl ? (
                 <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-navy-950 p-3 flex items-center justify-center">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={docUrl}
+                    src={safeMediaUrl}
                     alt={`Digital proof for ${trxId}`}
                     className="max-h-72 max-w-full rounded-xl object-contain"
                   />
                 </div>
-              )
+              ) : null
             ) : (
               <div className="rounded-2xl border border-dashed border-slate-300 dark:border-white/15 p-6 text-center text-xs text-slate-500 dark:text-slate-400">
                 No receipt file attached to this legacy settlement record.

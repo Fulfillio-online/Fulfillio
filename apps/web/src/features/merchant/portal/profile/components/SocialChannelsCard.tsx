@@ -3,6 +3,7 @@
 import React from 'react';
 import { Share2, Plus, ExternalLink, Pencil, Trash2, Globe } from 'lucide-react';
 import { SocialChannel } from '../types';
+import { sanitizeSafeHref } from '@/lib/urlSafety';
 
 interface SocialChannelsCardProps {
   channels: SocialChannel[];
@@ -92,19 +93,34 @@ export function SocialChannelsCard({
                   >
                     {ch.platform}
                   </span>
-                  <a
-                    href={
+                  {(() => {
+                    const rawHref =
                       ch.platform === 'WhatsApp'
                         ? `https://wa.me/${ch.url.replace(/\D/g, '')}`
-                        : ch.url
+                        : ch.url;
+                    const safeHref = sanitizeSafeHref(rawHref);
+                    if (!safeHref) {
+                      return (
+                        <span
+                          className="text-xs text-slate-500 dark:text-slate-400 font-medium truncate block"
+                          title="Invalid or unsafe URL blocked"
+                        >
+                          {ch.url}
+                        </span>
+                      );
                     }
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-xs text-slate-700 dark:text-slate-300 hover:text-orange-600 dark:hover:text-orange-400 font-medium truncate block transition-colors"
-                    title={ch.url}
-                  >
-                    {ch.url}
-                  </a>
+                    return (
+                      <a
+                        href={safeHref}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="text-xs text-slate-700 dark:text-slate-300 hover:text-orange-600 dark:hover:text-orange-400 font-medium truncate block transition-colors"
+                        title={ch.url}
+                      >
+                        {ch.url}
+                      </a>
+                    );
+                  })()}
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">

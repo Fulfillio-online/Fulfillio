@@ -12,7 +12,7 @@ import {
 } from '@/features/admin/products/mockData';
 import { WarehouseBinsTab } from '@/features/admin/products/components/tabs/WarehouseBinsTab';
 import { CreateBinModal } from '@/features/admin/products/components/modals/CreateBinModal';
-import { getAuthHeaders } from '@/lib/warehouseSync';
+import { authorizedPortalFetch } from '@/lib/warehouseSync';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
 
@@ -50,8 +50,8 @@ export function WarehouseBinsManager() {
 
     // Load canonical warehouse bin locations from PostgreSQL backend
     try {
-      const res = await fetch(`${API_BASE}/warehouses/locations`, {
-        headers: getAuthHeaders(),
+      const res = await authorizedPortalFetch(`${API_BASE}/warehouses/locations`, {
+        portal: 'admin',
       });
       if (res.ok) {
         const dbLocations = await res.json();
@@ -103,9 +103,10 @@ export function WarehouseBinsManager() {
     const shelf = (parts[3] || '01').trim();
 
     try {
-      const res = await fetch(`${API_BASE}/warehouses/locations`, {
+      const res = await authorizedPortalFetch(`${API_BASE}/warehouses/locations`, {
+        portal: 'admin',
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           zone,
           aisle,

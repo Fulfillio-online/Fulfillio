@@ -22,7 +22,7 @@ export class CreateStaffBodyDto {
   email: string;
 
   @IsString()
-  @MinLength(4, { message: 'Password must be at least 4 characters long' })
+  @MinLength(8, { message: 'Password must be at least 8 characters long' })
   @MaxLength(128)
   password: string;
 

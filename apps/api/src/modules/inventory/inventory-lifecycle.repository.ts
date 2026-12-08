@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ProductRepository } from './product.repository';
 
@@ -638,8 +638,23 @@ export class InventoryLifecycleRepository {
           });
         }
         if (!product) throw new BadRequestException(`Product '${productId}' not found`);
+        if (merchantId && product.merchantId !== merchantId) {
+          throw new ForbiddenException('You are not authorized to submit a revision for this product.');
+        }
         if (product.isSuspended) {
           throw new BadRequestException(`Cannot submit edit for suspended product '${product.title}'.`);
+        }
+        const statusUpper = String((product as any).status || '').trim().toUpperCase();
+        const lifecycleUpper = String((product as any).lifecycleStatus || '').trim().toUpperCase();
+        if (statusUpper === 'REJECTED' || lifecycleUpper === 'REJECTED') {
+          throw new BadRequestException(`Cannot submit revision for rejected product '${product.title}'.`);
+        }
+        const currentEditState = String((product as any).editState || 'NONE').trim().toUpperCase();
+        const allowedEditStates = new Set(['NONE', 'EDIT_ALLOWED', 'EDIT_APPROVAL_PENDING']);
+        if (!allowedEditStates.has(currentEditState)) {
+          throw new BadRequestException(
+            `Cannot submit revision while product editState is '${currentEditState}'.`,
+          );
         }
 
         const originalSnapshot = this.buildLiveProductSnapshot(product);
@@ -768,7 +783,17 @@ export class InventoryLifecycleRepository {
     try {
       const updatedId = await this.prisma.$transaction(async (tx) => {
         const includeSpec = {
-          merchant: true,
+          merchant: {
+            select: {
+              id: true,
+              merchantCode: true,
+              businessName: true,
+              phone: true,
+              location: true,
+              logoUrl: true,
+              status: true,
+            },
+          },
           variants: {
             orderBy: { createdAt: 'asc' as const },
             include: {

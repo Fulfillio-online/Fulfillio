@@ -1,8 +1,17 @@
 'use client';
 
-import React, { useState, useRef } from 'react';
-import { UploadCloud, CheckCircle, FileText, Image as ImageIcon, X } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import { UploadCloud, FileText, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { sanitizeSafeHref, sanitizeSafeMediaSrc } from '@/lib/urlSafety';
+
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+]);
 
 export interface DocumentUploadDropzoneProps {
   label?: string;
@@ -17,7 +26,7 @@ export interface DocumentUploadDropzoneProps {
 
 export function DocumentUploadDropzone({
   label = 'Upload Document or Photo',
-  sublabel = 'Supports PNG, JPG, or PDF up to 5MB',
+  sublabel = 'Supports PNG, JPG, WEBP, or PDF up to 5MB',
   currentUrl,
   accept = 'image/png,image/jpeg,image/webp,application/pdf',
   maxSizeMb = 5,
@@ -26,10 +35,33 @@ export function DocumentUploadDropzone({
   className,
 }: DocumentUploadDropzoneProps) {
   const [isDragging, setIsDragging] = useState(false);
-  const [preview, setPreview] = useState<string | null>(currentUrl || null);
-  const [fileName, setFileName] = useState<string | null>(null);
+  const [preview, setPreview] = useState<string | null>(() => sanitizeSafeMediaSrc(currentUrl));
+  const [fileName, setFileName] = useState<string | null>(() => {
+    const safeHref = sanitizeSafeHref(currentUrl);
+    if (safeHref && !sanitizeSafeMediaSrc(currentUrl)) {
+      return 'Attached PDF Document';
+    }
+    return null;
+  });
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const safeMedia = sanitizeSafeMediaSrc(currentUrl);
+    if (safeMedia) {
+      setPreview(safeMedia);
+      setFileName(null);
+      return;
+    }
+    const safeHref = sanitizeSafeHref(currentUrl);
+    if (safeHref) {
+      setPreview(null);
+      setFileName('Attached PDF Document');
+      return;
+    }
+    setPreview(null);
+    setFileName(null);
+  }, [currentUrl]);
 
   const handleFiles = (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -40,21 +72,53 @@ export function DocumentUploadDropzone({
       return;
     }
 
+    const mime = (file.type || '').toLowerCase();
+    const isAllowedImage = ALLOWED_IMAGE_MIME_TYPES.has(mime);
+    const isPdf = mime === 'application/pdf';
+    const allowsPdf = accept.toLowerCase().includes('application/pdf') || accept.toLowerCase().includes('.pdf');
+
+    if (!isAllowedImage && !(isPdf && allowsPdf)) {
+      setError(
+        allowsPdf
+          ? 'Unsupported file type. Please upload a PNG, JPG, WEBP, GIF, or PDF file.'
+          : 'Unsupported file type. Please upload a PNG, JPG, WEBP, or GIF image.'
+      );
+      return;
+    }
+
     setError(null);
     setFileName(file.name);
 
-    if (file.type.startsWith('image/')) {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const result = e.target?.result as string;
-        setPreview(result);
-        if (onUploadSuccess) onUploadSuccess(result);
-      };
-      reader.readAsDataURL(file);
-    } else {
-      setPreview(null);
-      if (onUploadSuccess) onUploadSuccess(`/uploads/${file.name}`);
-    }
+    const reader = new FileReader();
+    reader.onerror = () => {
+      setError('Failed to read selected file. Please try again.');
+    };
+    reader.onload = (e) => {
+      const result = typeof e.target?.result === 'string' ? e.target.result : '';
+      if (!result) {
+        setError('Could not encode selected file.');
+        return;
+      }
+
+      if (isPdf) {
+        const safePdfUrl = sanitizeSafeHref(result);
+        if (!safePdfUrl) {
+          setError('Invalid or unsafe PDF payload.');
+          return;
+        }
+        setPreview(null);
+        if (onUploadSuccess) onUploadSuccess(safePdfUrl);
+      } else {
+        const safeImageUrl = sanitizeSafeMediaSrc(result);
+        if (!safeImageUrl) {
+          setError('Invalid or unsafe image payload.');
+          return;
+        }
+        setPreview(safeImageUrl);
+        if (onUploadSuccess) onUploadSuccess(safeImageUrl);
+      }
+    };
+    reader.readAsDataURL(file);
 
     if (onFileSelected) {
       onFileSelected(file);

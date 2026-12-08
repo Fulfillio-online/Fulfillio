@@ -83,6 +83,13 @@ export class PackingService {
     packagingType?: string,
     actor?: { staffId?: string | null; staffCode?: string | null; staffName?: string | null },
   ) {
+    const uniqueOrderIds = Array.from(
+      new Set((orderIds || []).map((id) => String(id || '').trim()).filter(Boolean)),
+    );
+    if (uniqueOrderIds.length === 0) {
+      throw new BadRequestException('Select at least one order to print and pack.');
+    }
+
     const now = new Date();
     const resolvedPackagingType =
       packagingType && Object.values(PackagingType).includes(packagingType as PackagingType)
@@ -100,65 +107,119 @@ export class PackingService {
       validStaffId = staffRow?.id || null;
     }
 
-    const updateResult = await this.prisma.order.updateMany({
-      where: {
-        id: { in: orderIds },
-        status: { in: [OrderStatus.ALLOCATED, OrderStatus.PICKING, OrderStatus.PACKED] },
-      },
-      data: {
-        status: OrderStatus.PACKED,
-        isMemoPrinted: true,
-        memoPrintedAt: now,
-        ...(resolvedPackagingType
-          ? { packagingType: resolvedPackagingType, packagingCost: resolvedPackagingCost }
-          : {}),
-        ...(actor?.staffName
-          ? {
-              packedByStaffId: validStaffId,
-              packedByStaffName: actor.staffName,
-              packedAt: now,
-              ...(validStaffId ? { lastHandledByStaffId: validStaffId } : {}),
-              lastHandledAt: now,
-            }
-          : {}),
-      },
-    });
-
-    // Enqueue background webhook notifications & staff audit entries for merchants
-    for (const orderId of orderIds) {
-      const order = await this.prisma.order.findUnique({
-        where: { id: orderId },
-        select: { merchantId: true, memoCode: true },
+    const runInTx = async (tx: any) => {
+      const orders = await tx.order.findMany({
+        where: { id: { in: uniqueOrderIds } },
+        select: {
+          id: true,
+          status: true,
+          isMemoPrinted: true,
+          memoPrintedAt: true,
+          merchantId: true,
+          memoCode: true,
+        },
       });
-      if (order) {
-        if (actor?.staffName) {
-          await this.prisma.orderStaffActivity
+
+      const foundMap = new Map<string, any>(orders.map((o: any) => [o.id, o]));
+      const missingIds = uniqueOrderIds.filter((id) => !foundMap.has(id));
+      if (missingIds.length > 0) {
+        throw new NotFoundException(`Order(s) not found: ${missingIds.join(', ')}`);
+      }
+
+      const packableStatuses = new Set<string>([
+        OrderStatus.ALLOCATED,
+        OrderStatus.PICKING,
+        OrderStatus.PACKED,
+      ]);
+      const nonPackable = orders.filter((o: any) => !packableStatuses.has(String(o.status)));
+      if (nonPackable.length > 0) {
+        throw new BadRequestException(
+          `Cannot print & pack order(s) in non-packable status: ${nonPackable
+            .map((o: any) => `${o.id} (${o.status})`)
+            .join(', ')}`,
+        );
+      }
+
+      const alreadyPrinted = orders.filter(
+        (o: any) => o.memoPrintedAt !== null || o.isMemoPrinted === true,
+      );
+      if (alreadyPrinted.length > 0) {
+        throw new BadRequestException(
+          `Double-Print Prevention Lock: ${alreadyPrinted.length} order(s) have already been printed!`,
+        );
+      }
+
+      const updateResult = await tx.order.updateMany({
+        where: {
+          id: { in: uniqueOrderIds },
+          memoPrintedAt: null,
+          status: { in: [OrderStatus.ALLOCATED, OrderStatus.PICKING, OrderStatus.PACKED] },
+        },
+        data: {
+          status: OrderStatus.PACKED,
+          isMemoPrinted: true,
+          memoPrintedAt: now,
+          ...(resolvedPackagingType
+            ? { packagingType: resolvedPackagingType, packagingCost: resolvedPackagingCost }
+            : {}),
+          ...(actor?.staffName
+            ? {
+                packedByStaffId: validStaffId,
+                packedByStaffName: actor.staffName,
+                packedAt: now,
+                ...(validStaffId ? { lastHandledByStaffId: validStaffId } : {}),
+                lastHandledAt: now,
+              }
+            : {}),
+        },
+      });
+
+      if (updateResult.count !== uniqueOrderIds.length) {
+        throw new BadRequestException(
+          'Double-Print Prevention Lock: One or more orders were already printed or changed status concurrently.',
+        );
+      }
+
+      if (actor?.staffName && typeof tx.orderStaffActivity?.create === 'function') {
+        for (const order of orders) {
+          await tx.orderStaffActivity
             .create({
               data: {
-                orderId,
-                staffId: actor.staffId || null,
+                orderId: order.id,
+                staffId: validStaffId,
                 staffCode: actor.staffCode || null,
                 staffName: actor.staffName,
                 action: 'PACKED_AND_PRINTED',
-                fromStage: OrderStatus.PICKING,
+                fromStage: order.status,
                 toStage: OrderStatus.PACKED,
                 notes: '4x6" Thermal Memo printed & parcel sealed',
               },
             })
             .catch(() => {});
         }
-        await this.queueService.enqueueWebhook(order.merchantId, 'order.packed', {
-          orderId,
-          memoCode: order.memoCode,
-          packedAt: now.toISOString(),
-        });
       }
+
+      return { orders, printedCount: updateResult.count };
+    };
+
+    const { orders, printedCount } =
+      typeof (this.prisma as any)?.$transaction === 'function'
+        ? await this.prisma.$transaction(async (tx) => runInTx(tx))
+        : await runInTx(this.prisma);
+
+    // Enqueue background webhook notifications for validated updated orders
+    for (const order of orders) {
+      await this.queueService.enqueueWebhook(order.merchantId, 'order.packed', {
+        orderId: order.id,
+        memoCode: order.memoCode,
+        packedAt: now.toISOString(),
+      });
     }
 
     return {
       success: true,
-      printedCount: updateResult.count,
-      orderIds,
+      printedCount,
+      orderIds: uniqueOrderIds,
       packedAt: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
   }
@@ -225,6 +286,14 @@ export class PackingService {
 
     if (isPackingComplete) {
       const now = new Date();
+      let validStaffId: string | null = null;
+      if (actor?.staffId) {
+        const staffRow = await this.prisma.user
+          .findUnique({ where: { id: actor.staffId }, select: { id: true } })
+          .catch(() => null);
+        validStaffId = staffRow?.id || null;
+      }
+
       // Transition order status to PACKED
       await this.prisma.order.update({
         where: { id: orderId },
@@ -234,10 +303,10 @@ export class PackingService {
           memoPrintedAt: now,
           ...(actor?.staffName
             ? {
-                packedByStaffId: actor.staffId || null,
+                packedByStaffId: validStaffId,
                 packedByStaffName: actor.staffName,
                 packedAt: now,
-                lastHandledByStaffId: actor.staffId || null,
+                ...(validStaffId ? { lastHandledByStaffId: validStaffId } : {}),
                 lastHandledAt: now,
               }
             : {}),
@@ -249,7 +318,7 @@ export class PackingService {
           .create({
             data: {
               orderId,
-              staffId: actor.staffId || null,
+              staffId: validStaffId,
               staffCode: actor.staffCode || null,
               staffName: actor.staffName,
               action: 'PACKED_AND_PRINTED',

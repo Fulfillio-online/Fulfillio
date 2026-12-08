@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   WmsProvider,
   WmsHeader,
@@ -10,7 +10,7 @@ import {
   ThermalMemoModal,
   useWms,
 } from '@/features/wms';
-import { isAdminLoggedIn, isWorkerLoggedIn } from '@/lib/warehouseSync';
+import { ensurePortalSessionFresh, isAdminLoggedIn, isWorkerLoggedIn } from '@/lib/warehouseSync';
 import { CheckCircle2 } from 'lucide-react';
 
 function WmsLayoutInner({ children }: { children: React.ReactNode }) {
@@ -54,17 +54,37 @@ function WmsLayoutInner({ children }: { children: React.ReactNode }) {
 }
 
 export default function WmsRootLayout({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
   const router = useRouter();
   const [authChecked, setAuthChecked] = useState(false);
+  const isLoginRoute = pathname === '/wms/login' || Boolean(pathname?.startsWith('/wms/login'));
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    if (!isWorkerLoggedIn() && !isAdminLoggedIn()) {
-      router.replace('/login');
+    if (isLoginRoute) {
+      setAuthChecked(true);
       return;
     }
-    setAuthChecked(true);
-  }, [router]);
+    let cancelled = false;
+    const verifySession = async () => {
+      if (typeof window === 'undefined') return;
+      const workerOk = isWorkerLoggedIn() ? await ensurePortalSessionFresh('worker') : false;
+      const adminOk = !workerOk && isAdminLoggedIn() ? await ensurePortalSessionFresh('admin') : false;
+      if (cancelled) return;
+      if (!workerOk && !adminOk) {
+        router.replace('/login?role=staff');
+        return;
+      }
+      setAuthChecked(true);
+    };
+    void verifySession();
+    return () => {
+      cancelled = true;
+    };
+  }, [isLoginRoute, router]);
+
+  if (isLoginRoute) {
+    return <>{children}</>;
+  }
 
   if (!authChecked) {
     return (

@@ -11,8 +11,10 @@ import {
   BadRequestException,
   ForbiddenException,
   HttpException,
+  Optional,
 } from '@nestjs/common';
 import { OrderService } from './order.service';
+import { PrismaService } from '../../prisma/prisma.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { JwtOrApiKeyGuard } from '../auth/guards/jwt-or-api-key.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -37,47 +39,93 @@ import {
   WavePickDto,
 } from './dto/order.dto';
 
+function EnforceBodyDto(dtoClass: any, paramIndex: number): MethodDecorator {
+  return (target, propertyKey) => {
+    const existing = Reflect.getMetadata('design:paramtypes', target, propertyKey) || [];
+    const updated = [...existing];
+    updated[paramIndex] = dtoClass;
+    Reflect.defineMetadata('design:paramtypes', updated, target, propertyKey);
+  };
+}
+
 @Controller('orders')
 @UseGuards(JwtOrApiKeyGuard, RolesGuard)
 export class OrderController {
-  constructor(private readonly orderService: OrderService) {}
+  constructor(
+    private readonly orderService: OrderService,
+    @Optional() private readonly prisma?: PrismaService,
+  ) {}
 
-  private extractActorFromRequest(req: any, body?: any) {
+  private async extractActorFromRequest(req: any, body?: any) {
     const jwtPayload = req?.user;
-    const isStaff = isStaffRole(jwtPayload?.role);
-    const headerStaffId = isStaff ? req?.headers?.['x-staff-id'] : undefined;
-    const headerStaffCode = isStaff ? req?.headers?.['x-staff-code'] : undefined;
-    const headerStaffName = isStaff ? req?.headers?.['x-staff-name'] : undefined;
-    const headerActorRole = isStaff ? req?.headers?.['x-actor-role'] : undefined;
+    if (!jwtPayload) return undefined;
 
-    const staffId =
-      (isStaff ? body?.actorStaffId : undefined) ||
-      (Array.isArray(headerStaffId) ? headerStaffId[0] : headerStaffId) ||
-      jwtPayload?.sub ||
-      undefined;
-    const staffCode =
-      (isStaff ? body?.actorStaffCode : undefined) ||
-      (Array.isArray(headerStaffCode) ? headerStaffCode[0] : headerStaffCode) ||
-      jwtPayload?.staffCode ||
-      undefined;
+    const jwtRole = jwtPayload.role as string | undefined;
+    const rawHeaderStaffId = req?.headers?.['x-staff-id'];
+    const headerStaffId = Array.isArray(rawHeaderStaffId) ? rawHeaderStaffId[0] : rawHeaderStaffId;
+    const requestedOverrideId =
+      typeof body?.actorStaffId === 'string' && body.actorStaffId.trim()
+        ? body.actorStaffId.trim()
+        : typeof headerStaffId === 'string' && headerStaffId.trim()
+          ? headerStaffId.trim()
+          : undefined;
+
+    if (
+      jwtRole === UserRole.SUPER_ADMIN &&
+      requestedOverrideId &&
+      requestedOverrideId !== jwtPayload.sub
+    ) {
+      if (typeof this.prisma?.user?.findUnique !== 'function') {
+        throw new ForbiddenException(
+          'Staff override verification is unavailable in this execution context.',
+        );
+      }
+      const targetUser = await this.prisma.user.findUnique({
+        where: { id: requestedOverrideId },
+        select: {
+          id: true,
+          staffCode: true,
+          name: true,
+          role: true,
+          isActive: true,
+        },
+      });
+      const allowedStaffRoles = new Set<string>([
+        UserRole.SUPER_ADMIN,
+        UserRole.WAREHOUSE_OPERATOR,
+        UserRole.COURIER_AGENT,
+      ]);
+      if (
+        !targetUser ||
+        targetUser.isActive === false ||
+        !allowedStaffRoles.has(targetUser.role)
+      ) {
+        throw new BadRequestException(
+          `Invalid or inactive staff override target '${requestedOverrideId}'.`,
+        );
+      }
+      return {
+        userId: jwtPayload.sub,
+        staffId: targetUser.id,
+        staffCode: targetUser.staffCode || undefined,
+        name: targetUser.name || undefined,
+        role: targetUser.role,
+      };
+    }
+
+    const staffId = jwtPayload.sub ? String(jwtPayload.sub) : undefined;
+    const staffCode = jwtPayload.staffCode ? String(jwtPayload.staffCode) : undefined;
     const name =
-      (isStaff ? body?.actorName : undefined) ||
-      (Array.isArray(headerStaffName) ? headerStaffName[0] : headerStaffName) ||
-      jwtPayload?.name ||
-      (jwtPayload?.role === 'SUPER_ADMIN' ? 'Super Admin' : undefined);
-    const role =
-      (isStaff ? body?.actorRole : undefined) ||
-      (Array.isArray(headerActorRole) ? headerActorRole[0] : headerActorRole) ||
-      jwtPayload?.role ||
-      undefined;
+      jwtPayload.name ||
+      (jwtRole === UserRole.SUPER_ADMIN ? 'Super Admin' : jwtPayload.email || undefined);
 
     if (!staffId && !staffCode && !name) return undefined;
     return {
-      userId: jwtPayload?.sub,
-      staffId: staffId ? String(staffId) : undefined,
-      staffCode: staffCode ? String(staffCode) : undefined,
+      userId: jwtPayload.sub,
+      staffId,
+      staffCode,
       name: name ? String(name) : undefined,
-      role: role ? String(role) : undefined,
+      role: jwtRole ? String(jwtRole) : undefined,
     };
   }
 
@@ -85,6 +133,12 @@ export class OrderController {
    * List orders with pagination, search, status filtering, and strict multi-tenant isolation
    */
   @Get()
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.WAREHOUSE_OPERATOR,
+    UserRole.MERCHANT,
+    UserRole.RESELLER,
+  )
   async listOrders(
     @Request() req: any,
     @Query('status') status?: OrderStatus,
@@ -131,6 +185,12 @@ export class OrderController {
    * (Declared before :id route to ensure clean route matching)
    */
   @Get('fraud-check/:phone')
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.WAREHOUSE_OPERATOR,
+    UserRole.MERCHANT,
+    UserRole.RESELLER,
+  )
   async checkFraudRatio(@Param('phone') phone: string) {
     return this.orderService.evaluateCustomerFraudRatio(phone);
   }
@@ -140,14 +200,14 @@ export class OrderController {
    */
   @Post('bulk-assign')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async bulkAssignStaff(
     @Request() req: any,
     @Body() body: BulkAssignStaffDto,
   ) {
     return this.orderService.bulkAssignOrderStaff(body.orderIds || [], body.staffId ?? null, {
       notes: body.notes,
-      actor: this.extractActorFromRequest(req, body),
+      actor: await this.extractActorFromRequest(req, body),
     });
   }
 
@@ -155,6 +215,12 @@ export class OrderController {
    * Get single order by ID with line items, fulfillments, and staff attribution (tenant-isolated)
    */
   @Get(':id')
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.WAREHOUSE_OPERATOR,
+    UserRole.MERCHANT,
+    UserRole.RESELLER,
+  )
   async getOrderById(@Request() req: any, @Param('id') id: string) {
     const rawMerchant = resolveOptionalScopedMerchant(req);
     let effectiveMerchantId: string | undefined = undefined;
@@ -170,7 +236,7 @@ export class OrderController {
    */
   @Patch(':id/assign')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async assignStaff(
     @Request() req: any,
     @Param('id') id: string,
@@ -178,7 +244,7 @@ export class OrderController {
   ) {
     return this.orderService.assignOrderStaff(id, body.staffId ?? null, {
       notes: body.notes,
-      actor: this.extractActorFromRequest(req, body),
+      actor: await this.extractActorFromRequest(req, body),
     });
   }
 
@@ -187,7 +253,7 @@ export class OrderController {
    */
   @Get(':id/staff-activity')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async getStaffActivity(@Param('id') id: string) {
     return this.orderService.getOrderStaffActivities(id);
   }
@@ -195,15 +261,39 @@ export class OrderController {
   /**
    * Update order status (Merchants restricted to CANCELLED on own orders; warehouse transitions require Staff/Admin)
    */
+  updateStatus(
+    req: any,
+    id: string,
+    status: OrderStatus,
+    isMemoPrinted?: boolean,
+    notes?: string,
+    body?: UpdateOrderStatusDto,
+  ): Promise<any>;
+  updateStatus(req: any, id: string, body: UpdateOrderStatusDto): Promise<any>;
   @Patch(':id/status')
+  @EnforceBodyDto(UpdateOrderStatusDto, 2)
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.WAREHOUSE_OPERATOR,
+    UserRole.MERCHANT,
+    UserRole.RESELLER,
+  )
   async updateStatus(
     @Request() req: any,
     @Param('id') id: string,
-    @Body('status') status: OrderStatus,
-    @Body('isMemoPrinted') isMemoPrinted?: boolean,
-    @Body('notes') notes?: string,
-    @Body() body?: UpdateOrderStatusDto,
+    @Body() bodyOrStatus: UpdateOrderStatusDto | OrderStatus,
+    _isMemoPrinted?: boolean,
+    _notes?: string,
+    _body?: UpdateOrderStatusDto,
   ) {
+    const isStringArg = typeof bodyOrStatus === 'string';
+    const status = isStringArg
+      ? (bodyOrStatus as OrderStatus)
+      : bodyOrStatus?.status;
+    const isMemoPrinted = isStringArg ? _isMemoPrinted : bodyOrStatus?.isMemoPrinted;
+    const notes = isStringArg ? _notes : bodyOrStatus?.notes;
+    const body = isStringArg ? _body : bodyOrStatus;
+
     const isStaff = isStaffRole(req.user?.role);
 
     if (!isStaff) {
@@ -225,7 +315,7 @@ export class OrderController {
     return this.orderService.updateOrderStatus(id, status, effectiveMerchantId, {
       ...(isStaff && isMemoPrinted !== undefined ? { isMemoPrinted: Boolean(isMemoPrinted) } : {}),
       notes,
-      actor: this.extractActorFromRequest(req, body),
+      actor: await this.extractActorFromRequest(req, body),
     });
   }
 
@@ -234,7 +324,7 @@ export class OrderController {
    */
   @Patch(':id/courier')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async updateCourier(
     @Request() req: any,
     @Param('id') id: string,
@@ -243,7 +333,7 @@ export class OrderController {
     return this.orderService.updateOrderCourier(
       id,
       body?.courierProvider,
-      this.extractActorFromRequest(req, body),
+      await this.extractActorFromRequest(req, body),
     );
   }
 
@@ -252,7 +342,7 @@ export class OrderController {
    */
   @Patch(':id/notes')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async updateNotes(
     @Request() req: any,
     @Param('id') id: string,
@@ -264,7 +354,7 @@ export class OrderController {
         ...(body.personalNote !== undefined ? { personalNote: body.personalNote } : {}),
         ...(body.courierNote !== undefined ? { courierNote: body.courierNote } : {}),
       },
-      this.extractActorFromRequest(req, body),
+      await this.extractActorFromRequest(req, body),
     );
   }
 
@@ -273,7 +363,7 @@ export class OrderController {
    */
   @Post(':id/items/:itemId/verify')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async verifyItem(
     @Param('id') orderId: string,
     @Param('itemId') itemId: string,
@@ -286,6 +376,12 @@ export class OrderController {
    * External store ingestion endpoint (WooCommerce / Shopify / Custom REST API / Merchant Portal)
    */
   @Post()
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.WAREHOUSE_OPERATOR,
+    UserRole.MERCHANT,
+    UserRole.RESELLER,
+  )
   async ingestOrder(@Request() req: any, @Body() body: CreateOrderDto) {
     try {
       const effectiveMerchant = requireScopedMerchant(
@@ -313,6 +409,12 @@ export class OrderController {
    * Bulk CSV / Excel Order Import endpoint (max 500 orders per request)
    */
   @Post('bulk')
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.WAREHOUSE_OPERATOR,
+    UserRole.MERCHANT,
+    UserRole.RESELLER,
+  )
   async bulkCreateOrders(@Request() req: any, @Body() body: BulkCreateOrdersDto) {
     const effectiveMerchant = requireScopedMerchant(
       req,
@@ -333,7 +435,7 @@ export class OrderController {
    */
   @Post('batch-print-lock')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async batchPrintLock(
     @Request() req: any,
     @Body() body: BatchPrintLockDto,
@@ -341,7 +443,7 @@ export class OrderController {
     return this.orderService.lockBatchMemoPrintAndPack(
       body.orderIds,
       body.packagingType,
-      this.extractActorFromRequest(req, body),
+      await this.extractActorFromRequest(req, body),
     );
   }
 
@@ -349,6 +451,12 @@ export class OrderController {
    * Cancel order pre-dispatch (strictly scoped to requesting merchant unless Staff/Admin)
    */
   @Post(':id/cancel')
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.WAREHOUSE_OPERATOR,
+    UserRole.MERCHANT,
+    UserRole.RESELLER,
+  )
   async cancelOrder(
     @Request() req: any,
     @Param('id') id: string,
@@ -364,7 +472,7 @@ export class OrderController {
       id,
       body?.reason,
       effectiveMerchantId,
-      this.extractActorFromRequest(req, body),
+      await this.extractActorFromRequest(req, body),
     );
   }
 
@@ -373,7 +481,7 @@ export class OrderController {
    */
   @Post('wave-pick')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async generateWavePick(@Body() body?: WavePickDto) {
     return this.orderService.generateWavePickList(body?.orderIds);
   }

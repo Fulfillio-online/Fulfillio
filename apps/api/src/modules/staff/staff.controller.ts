@@ -26,7 +26,7 @@ export class StaffController {
   constructor(private readonly staffService: StaffService) {}
 
   @Get()
-  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async listStaff(
     @Query('search') search?: string,
     @Query('status') status?: string,
@@ -44,7 +44,7 @@ export class StaffController {
   }
 
   @Get('fulfillment-audit')
-  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async getProductFulfillmentAudit(
     @Query('search') search?: string,
     @Query('staffId') staffId?: string,
@@ -68,13 +68,13 @@ export class StaffController {
   }
 
   @Get(':id')
-  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async getStaffProfile(@Param('id') id: string) {
     return this.staffService.getStaffProfile(id);
   }
 
   @Get(':id/orders')
-  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async getStaffOrders(@Param('id') id: string) {
     const data = await this.staffService.getStaffProfile(id);
     return {

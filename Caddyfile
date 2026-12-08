@@ -1,12 +1,19 @@
 {
-    # Global options
+    # Global options (local HTTP development)
     auto_https off
 }
 
-# Local / VPS Reverse Proxy
+# Local / VPS Development Reverse Proxy
 :80 {
     # Compress responses
     encode gzip zstd
+
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
 
     # API endpoints
     handle /api/* {

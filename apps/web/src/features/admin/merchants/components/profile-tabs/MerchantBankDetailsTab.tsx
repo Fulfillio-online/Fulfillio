@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Landmark, Eye, CheckCircle2, XCircle, Clock, AlertTriangle } from 'lucide-react';
 import { Modal } from '@/components/admin/AdminModal';
 import { MerchantRecord } from '../../types';
+import { sanitizeSafeMediaSrc } from '@/lib/urlSafety';
 
 export interface MerchantBankDetailsTabProps {
   merchant: MerchantRecord;
@@ -331,16 +332,20 @@ export function MerchantBankDetailsTab({
             </span>
           </div>
         </div>
-        {merchant.payoutAccount?.chequeLeafUrl && (
-          <div className="mt-4 rounded-xl border border-slate-200 dark:border-white/10 overflow-hidden bg-slate-50 dark:bg-navy-950 p-2">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={merchant.payoutAccount.chequeLeafUrl}
-              alt="Uploaded Cheque Leaf"
-              className="w-full max-h-64 object-contain rounded-lg"
-            />
-          </div>
-        )}
+        {(() => {
+          const safeChequeLeafSrc = sanitizeSafeMediaSrc(merchant.payoutAccount?.chequeLeafUrl);
+          if (!safeChequeLeafSrc) return null;
+          return (
+            <div className="mt-4 rounded-xl border border-slate-200 dark:border-white/10 overflow-hidden bg-slate-50 dark:bg-navy-950 p-2">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={safeChequeLeafSrc}
+                alt="Uploaded Cheque Leaf"
+                className="w-full max-h-64 object-contain rounded-lg"
+              />
+            </div>
+          );
+        })()}
       </Modal>
     </div>
     </div>

@@ -122,7 +122,7 @@ export class MerchantController {
    */
   @Get('profile')
   @UseGuards(JwtOrApiKeyGuard, RolesGuard)
-  @Roles(UserRole.MERCHANT, UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async getProfile(
     @Request() req: any,
     @Query('merchantCode') merchantCode?: string,
@@ -154,7 +154,7 @@ export class MerchantController {
    */
   @Patch('profile')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.MERCHANT, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
   async updateProfile(
     @Request() req: any,
     @Query('merchantCode') merchantCode: string | undefined,
@@ -172,7 +172,7 @@ export class MerchantController {
    */
   @Post('profile/upload')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.MERCHANT, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
   async uploadDocument(
     @Request() req: any,
     @Query('merchantCode') merchantCode: string | undefined,
@@ -200,7 +200,7 @@ export class MerchantController {
    */
   @Post('webhooks')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.MERCHANT, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
   async configureWebhook(@Request() req: any, @Body() body: ConfigureWebhookDto) {
     const scopedMerchant = requireScopedMerchant(req, body?.merchantId || body?.merchantCode);
     return this.merchantService.configureWebhook(scopedMerchant, body.webhookUrl);
@@ -208,7 +208,7 @@ export class MerchantController {
 
   @Get('dashboard')
   @UseGuards(JwtOrApiKeyGuard, RolesGuard)
-  @Roles(UserRole.MERCHANT, UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
   async getDashboard(@Request() req: any, @Query('merchantCode') merchantCode?: string) {
     const scopedMerchant = requireScopedMerchant(req, merchantCode);
     return this.merchantService.getDashboardStats(scopedMerchant);

@@ -12,12 +12,15 @@ import { useCustomerNoteDesigns } from '@/features/shared/thermal-print/customer
 import { WarehousePipelineOrder } from '@/features/admin/orders/types';
 import { STORAGE_KEY_ORDERS } from '@/features/admin/orders/mockData';
 import {
+  authorizedPortalFetch,
+  ensurePortalSessionFresh,
   fetchOrderByIdFromDatabase,
   getActiveMerchantSession,
-  getAuthHeaders,
   getPortalAuthToken,
   isAdminLoggedIn,
+  isMerchantLoggedIn,
   isWorkerLoggedIn,
+  resolveActivePortal,
   getStoredMerchantOrdersForCode,
   getStoredMerchantProductsForCode,
   getStoredMerchantProfileForCode,
@@ -77,12 +80,28 @@ export default function DedicatedThermalMemoPrintPage() {
 
     const loadOrder = async () => {
       try {
-        if (typeof window !== 'undefined' && !getPortalAuthToken()) {
-          if (!cancelled) {
-            setAuthRequired(true);
-            setIsLoading(false);
+        if (typeof window !== 'undefined') {
+          const activePortal = resolveActivePortal();
+          const hasAnySession =
+            Boolean(getPortalAuthToken()) ||
+            isAdminLoggedIn() ||
+            isWorkerLoggedIn() ||
+            isMerchantLoggedIn();
+          if (!hasAnySession) {
+            if (!cancelled) {
+              setAuthRequired(true);
+              setIsLoading(false);
+            }
+            return;
           }
-          return;
+          if (!getPortalAuthToken()) {
+            const refreshed = await ensurePortalSessionFresh(activePortal);
+            if (!refreshed && !cancelled) {
+              setAuthRequired(true);
+              setIsLoading(false);
+              return;
+            }
+          }
         }
 
         // 1. Primary source: PostgreSQL backend via authenticated /api/orders/:id
@@ -137,9 +156,8 @@ export default function DedicatedThermalMemoPrintPage() {
           let enrichedFromDb = false;
           try {
             const targetId = resolved.dbId || resolved.id || cleanOrderId;
-            const previewRes = await fetch(
+            const previewRes = await authorizedPortalFetch(
               `${API_BASE}/memos/preview/${encodeURIComponent(targetId)}`,
-              { headers: getAuthHeaders() },
             );
             if (previewRes.ok) {
               const compiled = await previewRes.json();

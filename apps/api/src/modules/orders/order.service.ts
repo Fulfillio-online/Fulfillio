@@ -17,6 +17,7 @@ import {
   CustomerFraudReport,
   PackagingType,
   PACKAGING_COSTS,
+  StockMovementReason,
 } from '@fulfillio/contracts';
 
 @Injectable()
@@ -308,6 +309,21 @@ export class OrderService {
     }
 
     if (
+      prevStatus === OrderStatus.PENDING &&
+      [
+        OrderStatus.PICKING,
+        OrderStatus.PACKED,
+        OrderStatus.DISPATCHED,
+        OrderStatus.DELIVERED,
+        OrderStatus.PARTIAL_DELIVERED,
+      ].includes(status)
+    ) {
+      throw new BadRequestException(
+        `Invalid status transition: Order is PENDING (unreserved) and cannot jump directly to '${status}'. Reserve stock by moving to ALLOCATED first.`,
+      );
+    }
+
+    if (
       prevStatus === OrderStatus.ON_HOLD_STOCK &&
       [
         OrderStatus.PICKING,
@@ -322,8 +338,11 @@ export class OrderService {
       );
     }
 
-    // Moving ON_HOLD_STOCK -> ALLOCATED must atomically reserve physical stock first
-    if (prevStatus === OrderStatus.ON_HOLD_STOCK && status === OrderStatus.ALLOCATED) {
+    // Moving PENDING or ON_HOLD_STOCK -> ALLOCATED must atomically reserve physical stock first
+    if (
+      (prevStatus === OrderStatus.ON_HOLD_STOCK || prevStatus === OrderStatus.PENDING) &&
+      status === OrderStatus.ALLOCATED
+    ) {
       const itemsToReserve = (order.items || [])
         .filter((it: any) => Boolean(it?.variantId))
         .map((it: any) => ({
@@ -380,7 +399,7 @@ export class OrderService {
       } else if (
         status === OrderStatus.PICKING ||
         (status === OrderStatus.PACKED &&
-          [OrderStatus.PENDING, OrderStatus.ALLOCATED, OrderStatus.PICKING].includes(prevStatus))
+          [OrderStatus.ALLOCATED, OrderStatus.PICKING].includes(prevStatus))
       ) {
         extraData.pickedByStaffId = resolvedActor.staffId;
         extraData.pickedByStaffName = resolvedActor.staffName;
@@ -390,9 +409,11 @@ export class OrderService {
         activityAction = 'PUT_ON_HOLD';
       } else if (
         status === OrderStatus.ALLOCATED &&
-        (prevStatus === OrderStatus.ON_HOLD_STOCK || prevStatus === OrderStatus.ON_HOLD_FRAUD)
+        (prevStatus === OrderStatus.ON_HOLD_STOCK ||
+          prevStatus === OrderStatus.ON_HOLD_FRAUD ||
+          prevStatus === OrderStatus.PENDING)
       ) {
-        activityAction = 'RESUMED_PICK';
+        activityAction = prevStatus === OrderStatus.PENDING ? 'ALLOCATED' : 'RESUMED_PICK';
       } else if (status === OrderStatus.DISPATCHED) {
         extraData.dispatchedByStaffId = resolvedActor.staffId;
         extraData.dispatchedByStaffName = resolvedActor.staffName;
@@ -1104,13 +1125,35 @@ export class OrderService {
         }
       }
 
-      return this.orderRepository.createOrderWithItems(
+      const createdOrder = await this.orderRepository.createOrderWithItems(
         {
           ...orderInsertPayload,
           status: targetStatus,
         },
         tx,
       );
+
+      if (
+        !payload.externalOrderId &&
+        createdOrder?.id &&
+        mergedItemsToReserve.length > 0 &&
+        typeof tx?.inventoryAuditLog?.updateMany === 'function'
+      ) {
+        await tx.inventoryAuditLog
+          .updateMany({
+            where: {
+              merchantId,
+              reason: StockMovementReason.ORDER_RESERVED,
+              referenceId: null,
+              variantId: { in: mergedItemsToReserve.map((i) => i.variantId) },
+              createdAt: { gte: new Date(Date.now() - 10_000) },
+            },
+            data: { referenceId: createdOrder.id },
+          })
+          .catch(() => {});
+      }
+
+      return createdOrder;
     };
 
     let order: any;
@@ -1204,19 +1247,14 @@ export class OrderService {
       role?: string | null;
     },
   ) {
-    if (!orderIds || orderIds.length === 0) {
+    const uniqueOrderIds = Array.from(
+      new Set((orderIds || []).map((id) => String(id || '').trim()).filter(Boolean)),
+    );
+    if (uniqueOrderIds.length === 0) {
       throw new BadRequestException('Select at least one order to print and pack.');
     }
 
     const packCost = PACKAGING_COSTS[packagingType] ?? 5;
-
-    const alreadyPrinted = await this.orderRepository.findPrintedOrders(orderIds);
-    if (alreadyPrinted.length > 0) {
-      throw new BadRequestException(
-        `Double-Print Prevention Lock: ${alreadyPrinted.length} order(s) have already been printed!`,
-      );
-    }
-
     const resolvedActor = await this.resolveActor(actor);
     const now = new Date();
     const extraData: Record<string, any> = {};
@@ -1230,29 +1268,94 @@ export class OrderService {
       extraData.packedAt = now;
     }
 
-    await this.orderRepository.lockBatchMemoPrintAndPack(orderIds, packagingType, packCost, extraData);
+    const runInTx = async (tx: any) => {
+      const orders = await tx.order.findMany({
+        where: { id: { in: uniqueOrderIds } },
+        select: { id: true, status: true, isMemoPrinted: true, memoPrintedAt: true },
+      });
 
-    if (resolvedActor) {
-      await Promise.all(
-        orderIds.map((oid) =>
-          this.orderRepository
-            .recordStaffActivity({
-              orderId: oid,
-              staffId: resolvedActor.staffId,
-              staffCode: resolvedActor.staffCode,
-              staffName: resolvedActor.staffName,
-              action: 'PACKED_AND_PRINTED',
-              fromStage: OrderStatus.PICKING,
-              toStage: OrderStatus.PACKED,
-              notes: `Packed (${packagingType}) & 4x6 thermal memo printed`,
-            })
-            .catch(() => {}),
-        ),
+      const foundMap = new Map<string, any>(orders.map((o: any) => [o.id, o]));
+      const missingIds = uniqueOrderIds.filter((id) => !foundMap.has(id));
+      if (missingIds.length > 0) {
+        throw new NotFoundException(`Order(s) not found: ${missingIds.join(', ')}`);
+      }
+
+      const packableStatuses = new Set<string>([
+        OrderStatus.ALLOCATED,
+        OrderStatus.PICKING,
+        OrderStatus.PACKED,
+      ]);
+      const nonPackable = orders.filter((o: any) => !packableStatuses.has(String(o.status)));
+      if (nonPackable.length > 0) {
+        throw new BadRequestException(
+          `Cannot print & pack order(s) in non-packable status: ${nonPackable
+            .map((o: any) => `${o.id} (${o.status})`)
+            .join(', ')}`,
+        );
+      }
+
+      const alreadyPrinted = orders.filter(
+        (o: any) => o.memoPrintedAt !== null || o.isMemoPrinted === true,
       );
-    }
+      if (alreadyPrinted.length > 0) {
+        throw new BadRequestException(
+          `Double-Print Prevention Lock: ${alreadyPrinted.length} order(s) have already been printed!`,
+        );
+      }
+
+      const updateRes = await tx.order.updateMany({
+        where: {
+          id: { in: uniqueOrderIds },
+          memoPrintedAt: null,
+          status: { in: [OrderStatus.ALLOCATED, OrderStatus.PICKING, OrderStatus.PACKED] },
+        },
+        data: {
+          status: OrderStatus.PACKED,
+          isMemoPrinted: true,
+          memoPrintedAt: now,
+          packagingType,
+          packagingCost: packCost,
+          ...extraData,
+        },
+      });
+
+      if (updateRes.count !== uniqueOrderIds.length) {
+        throw new BadRequestException(
+          'Double-Print Prevention Lock: One or more orders were already printed or changed status concurrently.',
+        );
+      }
+
+      if (resolvedActor && typeof tx.orderStaffActivity?.create === 'function') {
+        await Promise.all(
+          orders.map((o: any) =>
+            tx.orderStaffActivity
+              .create({
+                data: {
+                  orderId: o.id,
+                  staffId: resolvedActor.staffId || null,
+                  staffCode: resolvedActor.staffCode || null,
+                  staffName: resolvedActor.staffName,
+                  action: 'PACKED_AND_PRINTED',
+                  fromStage: o.status,
+                  toStage: OrderStatus.PACKED,
+                  notes: `Packed (${packagingType}) & 4x6 thermal memo printed`,
+                },
+              })
+              .catch(() => {}),
+          ),
+        );
+      }
+
+      return updateRes.count;
+    };
+
+    const packedCount =
+      typeof (this.prisma as any)?.$transaction === 'function'
+        ? await this.prisma.$transaction(async (tx) => runInTx(tx))
+        : await runInTx(this.prisma);
 
     return {
-      packedCount: orderIds.length,
+      packedCount,
       packagingType,
       packagingUnitCost: packCost,
       printedAt: now.toISOString(),

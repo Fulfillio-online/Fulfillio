@@ -18,9 +18,10 @@ import {
   ArrowRightLeft,
   ChevronRight,
   CheckCircle2,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { useWms, StationSwitchModal } from '@/features/wms';
-import { STORAGE_KEY_ORDERS, INITIAL_PIPELINE_ORDERS } from '@/features/admin/orders/mockData';
 import type { WarehousePipelineOrder } from '@/features/admin/orders/types';
 import { fetchOrdersFromDatabase } from '@/lib/warehouseSync';
 
@@ -32,10 +33,10 @@ function getTimeGreeting(): string {
 }
 
 export default function StaffPortalDashboardPage() {
-  const { station, activeWorker } = useWms();
-  const [pipelineOrders, setPipelineOrders] = useState<WarehousePipelineOrder[]>(
-    INITIAL_PIPELINE_ORDERS
-  );
+  const { station, activeWorker, error: wmsError, refreshOrders } = useWms();
+  const [pipelineOrders, setPipelineOrders] = useState<WarehousePipelineOrder[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [isSwitchModalOpen, setIsSwitchModalOpen] = useState(false);
   const [greeting, setGreeting] = useState('Welcome');
 
@@ -47,16 +48,16 @@ export default function StaffPortalDashboardPage() {
     let isCancelled = false;
     const load = async () => {
       try {
-        const stored = localStorage.getItem(STORAGE_KEY_ORDERS);
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (!isCancelled && Array.isArray(parsed) && parsed.length > 0) setPipelineOrders(parsed);
+        const db = await fetchOrdersFromDatabase({ limit: 500, throwOnError: true });
+        if (!isCancelled) {
+          setPipelineOrders(db);
+          setLoadError(null);
         }
-      } catch {}
-      try {
-        const db = await fetchOrdersFromDatabase({ limit: 500 });
-        if (!isCancelled && db && db.length > 0) setPipelineOrders(db);
-      } catch {}
+      } catch (err: any) {
+        if (!isCancelled) {
+          setLoadError(err?.message || 'Unable to load warehouse orders from server.');
+        }
+      }
     };
     const handleFocusOrVisible = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
@@ -79,7 +80,7 @@ export default function StaffPortalDashboardPage() {
       window.removeEventListener('focus', handleFocusOrVisible);
       document.removeEventListener('visibilitychange', handleFocusOrVisible);
     };
-  }, []);
+  }, [reloadNonce]);
 
   const staffName = activeWorker?.name || station.operatorName;
   const staffCode = activeWorker?.staffCode || station.operatorId;
@@ -179,8 +180,31 @@ export default function StaffPortalDashboardPage() {
     },
   ];
 
+  const activeError = loadError || wmsError;
+
   return (
     <div className="space-y-4 sm:space-y-6">
+      {activeError && (
+        <div className="p-3.5 sm:p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/80 border border-rose-300 dark:border-rose-500/40 text-rose-950 dark:text-rose-100 text-xs sm:text-sm font-semibold flex items-center justify-between gap-3 shadow-sm">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <AlertCircle className="h-5 w-5 text-rose-600 dark:text-rose-400 shrink-0" />
+            <span className="leading-snug truncate sm:whitespace-normal">
+              Failed to load live warehouse orders: {activeError}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setReloadNonce((n) => n + 1);
+              void refreshOrders();
+            }}
+            className="inline-flex items-center gap-1.5 text-rose-800 dark:text-rose-200 hover:text-rose-950 dark:hover:text-white text-xs font-bold px-3 py-1.5 rounded-lg bg-rose-100 dark:bg-rose-900/60 hover:bg-rose-200 dark:hover:bg-rose-800 transition-colors cursor-pointer shrink-0"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
       {/* 1. Flagship Staff Identity & Active Shift Hero Card */}
       <section className="relative overflow-hidden rounded-3xl bg-navy-900 dark:bg-navy-900 text-white p-5 sm:p-6 shadow-xl border border-white/10">
         {/* Subtle dot grid & warm orange edge accent */}

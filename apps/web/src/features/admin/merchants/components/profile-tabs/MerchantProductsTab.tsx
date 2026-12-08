@@ -31,7 +31,7 @@ import {
   deleteProductFromDatabase,
   rejectProductInDatabase,
   reviewProductRevisionInDatabase,
-  getAuthHeaders,
+  authorizedPortalFetch,
 } from '@/lib/warehouseSync';
 import {
   extractPendingEditFromApiProduct,
@@ -145,7 +145,7 @@ export function MerchantProductsTab({
     reloadFromStorage();
 
     // Fetch products directly from PostgreSQL backend to stay in sync with /admin/products
-    fetch(`${API_BASE}/inventory/products`, { headers: getAuthHeaders() })
+    authorizedPortalFetch(`${API_BASE}/inventory/products`, { portal: 'admin' })
       .then((res) => (res.ok ? res.json() : null))
       .then((backendProds) => {
         if (backendProds && Array.isArray(backendProds) && backendProds.length > 0) {
@@ -715,9 +715,10 @@ export function MerchantProductsTab({
       return next;
     });
 
-    fetch(`${API_BASE}/inventory/products/${encodeURIComponent(productId)}/status`, {
+    authorizedPortalFetch(`${API_BASE}/inventory/products/${encodeURIComponent(productId)}/status`, {
+      portal: 'admin',
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: 'DRAFT' }),
     }).catch(() => {});
 
@@ -740,9 +741,10 @@ export function MerchantProductsTab({
       return next;
     });
 
-    fetch(`${API_BASE}/inventory/products/${encodeURIComponent(productId)}/status`, {
+    authorizedPortalFetch(`${API_BASE}/inventory/products/${encodeURIComponent(productId)}/status`, {
+      portal: 'admin',
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: 'PENDING_APPROVAL' }),
     }).catch(() => {});
 

@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { AdminSidebar } from '@/components/admin/AdminSidebar';
 import { AdminHeader } from '@/components/admin/AdminHeader';
-import { isAdminLoggedIn } from '@/lib/warehouseSync';
+import { ensurePortalSessionFresh, isAdminLoggedIn } from '@/lib/warehouseSync';
 
 interface AdminLayoutProps {
   children: React.ReactNode;
@@ -22,13 +22,25 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
       setAuthChecked(true);
       return;
     }
-    if (typeof window !== 'undefined') {
+    let cancelled = false;
+    const verifySession = async () => {
+      if (typeof window === 'undefined') return;
       if (!isAdminLoggedIn()) {
         router.replace('/admin/login');
         return;
       }
+      const fresh = await ensurePortalSessionFresh('admin');
+      if (cancelled) return;
+      if (!fresh) {
+        router.replace('/admin/login?expired=1');
+        return;
+      }
       setAuthChecked(true);
-    }
+    };
+    void verifySession();
+    return () => {
+      cancelled = true;
+    };
   }, [isLoginRoute, router]);
 
   // If on admin login page, render full-bleed standalone layout without admin sidebar/header
