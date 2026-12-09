@@ -17,7 +17,7 @@ export class MemoHeaderDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(2000000)
+  @MaxLength(3000000)
   logoUrl?: string;
 
   @IsOptional()
@@ -102,7 +102,7 @@ export class MemoLayoutDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(2000000)
+  @MaxLength(3000000)
   logoUrl?: string;
 
   @IsOptional()
@@ -153,6 +153,11 @@ export class CreateMemoDto {
   @IsBoolean()
   isDefault?: boolean;
 
+  @IsOptional()
+  @IsString()
+  @MaxLength(3000000)
+  logoUrl?: string;
+
   @ValidateNested()
   @Type(() => MemoLayoutDto)
   layout: MemoLayoutDto;
@@ -178,7 +183,32 @@ export class UpdateMemoDto {
   isDefault?: boolean;
 
   @IsOptional()
+  @IsString()
+  @MaxLength(3000000)
+  logoUrl?: string;
+
+  @IsOptional()
   @ValidateNested()
   @Type(() => MemoLayoutDto)
   layout?: MemoLayoutDto;
+}
+
+export class UploadMemoLogoDto {
+  @IsOptional()
+  @IsString()
+  merchantId?: string;
+
+  @IsOptional()
+  @IsString()
+  merchantCode?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(3000000)
+  logoUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(3000000)
+  base64Data?: string;
 }

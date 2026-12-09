@@ -5,6 +5,102 @@ import { getPrismaClient } from '../db/prisma.client';
 import { workerConfig } from '../config/worker.config';
 import { compileInvoiceHtml, InvoiceTemplateData } from '../templates/invoice.html';
 import { MemoPaperSize, MemoTemplateLayout } from '@fulfillio/contracts';
+import { assertSafeOutboundEndpointUrl } from '../utils/url-safety';
+
+const MAX_REMOTE_LOGO_BYTES = 2 * 1024 * 1024;
+
+function detectRasterLogoMime(
+  buffer: Buffer,
+): 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif' | null {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12) return null;
+  if (
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  const gif = buffer.subarray(0, 6).toString('ascii');
+  if (gif === 'GIF87a' || gif === 'GIF89a') {
+    return 'image/gif';
+  }
+  if (
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+async function inlineRemoteLogoForPdf(
+  templateLayout: MemoTemplateLayout,
+): Promise<MemoTemplateLayout> {
+  if (!templateLayout || templateLayout.header?.showLogo === false) {
+    return templateLayout;
+  }
+
+  const rawLogo = String(
+    templateLayout.header?.logoUrl || (templateLayout as any)?.logoUrl || '',
+  ).trim();
+  if (!rawLogo || rawLogo.toLowerCase().startsWith('data:')) {
+    return templateLayout;
+  }
+  if (!rawLogo.toLowerCase().startsWith('https://')) {
+    return templateLayout;
+  }
+
+  try {
+    const safeUrl = await assertSafeOutboundEndpointUrl(rawLogo, {
+      label: 'memo logo URL',
+      allowHttp: false,
+    });
+    const res = await fetch(safeUrl, {
+      method: 'GET',
+      redirect: 'error',
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) {
+      return templateLayout;
+    }
+
+    const contentLength = Number(res.headers.get('content-length') || 0);
+    if (contentLength > MAX_REMOTE_LOGO_BYTES) {
+      return templateLayout;
+    }
+
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (buffer.length === 0 || buffer.length > MAX_REMOTE_LOGO_BYTES) {
+      return templateLayout;
+    }
+
+    const mime = detectRasterLogoMime(buffer);
+    if (!mime) {
+      return templateLayout;
+    }
+
+    const dataUrl = `data:${mime};base64,${buffer.toString('base64')}`;
+    return {
+      ...templateLayout,
+      ...(typeof (templateLayout as any).logoUrl === 'string' ? { logoUrl: dataUrl } : {}),
+      header: {
+        ...(templateLayout.header || { showLogo: true, storeName: 'Merchant Store' }),
+        logoUrl: dataUrl,
+      },
+    };
+  } catch (err: any) {
+    console.warn(`[Worker - PDF] Skipping remote memo logo inline: ${err?.message || 'fetch failed'}`);
+    return templateLayout;
+  }
+}
 
 export interface PdfJobData {
   orderId: string;
@@ -188,6 +284,8 @@ export async function processPdfJob(job: Job<PdfJobData>) {
       paperSize: MemoPaperSize.A4,
     };
   }
+
+  templateLayout = await inlineRemoteLogoForPdf(templateLayout);
 
   // 3. Compile Template Data
   const templateData: InvoiceTemplateData = {

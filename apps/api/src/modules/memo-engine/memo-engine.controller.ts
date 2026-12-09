@@ -1,4 +1,18 @@
-import { Controller, Post, Get, Patch, Delete, Param, Query, Body, UseGuards, Request } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Get,
+  Patch,
+  Delete,
+  Param,
+  Query,
+  Body,
+  UseGuards,
+  UseInterceptors,
+  UploadedFile,
+  Request,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { MemoEngineService } from './memo-engine.service';
 import { JwtOrApiKeyGuard } from '../auth/guards/jwt-or-api-key.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -8,7 +22,7 @@ import {
   resolveOptionalScopedMerchant,
 } from '../../common/utils/tenant-scope.util';
 import { UserRole } from '@fulfillio/contracts';
-import { CreateMemoDto, UpdateMemoDto } from './dto/memo-engine.dto';
+import { CreateMemoDto, UpdateMemoDto, UploadMemoLogoDto } from './dto/memo-engine.dto';
 
 @Controller('memos')
 @UseGuards(JwtOrApiKeyGuard, RolesGuard)
@@ -57,6 +71,56 @@ export class MemoEngineController {
   ) {
     const merchantId = requireScopedMerchant(req, merchantIdQuery || merchantCodeQuery);
     return this.memoEngineService.setDefaultTemplate(merchantId, id);
+  }
+
+  /**
+   * Upload or set a brand logo on an existing memo template (multipart file or JSON logoUrl/base64Data)
+   */
+  @Post(':id/logo')
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.MERCHANT, UserRole.RESELLER)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: {
+        fileSize: 2 * 1024 * 1024,
+        files: 1,
+      },
+    }),
+  )
+  async uploadTemplateLogo(
+    @Request() req: any,
+    @Param('id') id: string,
+    @UploadedFile()
+    file:
+      | { buffer?: Buffer; mimetype?: string; originalname?: string; size?: number }
+      | undefined,
+    @Body() body: UploadMemoLogoDto,
+    @Query('merchantId') merchantIdQuery?: string,
+    @Query('merchantCode') merchantCodeQuery?: string,
+  ) {
+    const merchantId = requireScopedMerchant(
+      req,
+      body?.merchantId || body?.merchantCode || merchantIdQuery || merchantCodeQuery,
+    );
+    return this.memoEngineService.uploadTemplateLogo(merchantId, id, {
+      file,
+      logoUrl: body?.logoUrl,
+      base64Data: body?.base64Data,
+    });
+  }
+
+  /**
+   * Remove the brand logo from an existing memo template
+   */
+  @Delete(':id/logo')
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.MERCHANT, UserRole.RESELLER)
+  async removeTemplateLogo(
+    @Request() req: any,
+    @Param('id') id: string,
+    @Query('merchantId') merchantIdQuery?: string,
+    @Query('merchantCode') merchantCodeQuery?: string,
+  ) {
+    const merchantId = requireScopedMerchant(req, merchantIdQuery || merchantCodeQuery);
+    return this.memoEngineService.removeTemplateLogo(merchantId, id);
   }
 
   /**

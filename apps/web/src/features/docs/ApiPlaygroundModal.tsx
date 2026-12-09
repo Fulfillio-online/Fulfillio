@@ -26,6 +26,7 @@ export function ApiPlaygroundModal({
 }: ApiPlaygroundModalProps) {
   const [resolvedPath, setResolvedPath] = useState('');
   const [bodyText, setBodyText] = useState('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);
   const [responseStatus, setResponseStatus] = useState<number | null>(null);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
@@ -43,6 +44,7 @@ export function ApiPlaygroundModal({
       .replace(':code', 'SF-98451230');
     setResolvedPath(path);
     setBodyText(endpoint.requestBody ? JSON.stringify(endpoint.requestBody, null, 2) : '');
+    setSelectedFile(null);
     setResponseStatus(null);
     setLatencyMs(null);
     setResponseBody('');
@@ -71,9 +73,12 @@ export function ApiPlaygroundModal({
     }
 
     try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
+      const useMultipart = Boolean(endpoint.multipartFileField && selectedFile);
+      const headers: Record<string, string> = useMultipart
+        ? {}
+        : {
+            'Content-Type': 'application/json',
+          };
       if (endpoint.auth === 'JWT') {
         if (bearerToken.trim()) {
           headers['Authorization'] = `Bearer ${bearerToken.trim().replace(/^Bearer\s+/i, '')}`;
@@ -87,10 +92,19 @@ export function ApiPlaygroundModal({
         }
       }
 
+      let requestBodyPayload: BodyInit | undefined;
+      if (useMultipart && endpoint.multipartFileField && selectedFile) {
+        const formData = new FormData();
+        formData.append(endpoint.multipartFileField, selectedFile);
+        requestBodyPayload = formData;
+      } else if (hasBody && bodyText.trim()) {
+        requestBodyPayload = bodyText;
+      }
+
       const res = await fetch(rawTargetUrl, {
         method: endpoint.method,
         headers,
-        body: hasBody && bodyText.trim() ? bodyText : undefined,
+        body: requestBodyPayload,
       });
 
       const elapsed = Math.round(performance.now() - start);
@@ -205,6 +219,35 @@ export function ApiPlaygroundModal({
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 Credentials stay in memory for this tab only and are never saved to storage. Avoid pasting production keys on shared devices.
+              </p>
+            </div>
+          )}
+
+          {/* Optional Multipart File Upload */}
+          {endpoint.multipartFileField && (
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Multipart Logo File (field: {endpoint.multipartFileField})
+              </label>
+              <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-dashed border-slate-300 dark:border-white/15 bg-slate-50/70 dark:bg-navy-950/70 p-3.5">
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
+                  className="text-xs text-slate-600 dark:text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-orange-500/15 file:px-3 file:py-1.5 file:text-xs file:font-bold file:text-orange-600 dark:file:text-orange-400 hover:file:bg-orange-500/25 cursor-pointer"
+                />
+                {selectedFile && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedFile(null)}
+                    className="text-xs font-semibold text-rose-500 hover:underline cursor-pointer"
+                  >
+                    Clear file ({selectedFile.name})
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Attach a PNG/JPEG/WEBP/GIF file (max 2 MB) to send as <code className="font-mono">multipart/form-data</code>, or leave empty to send the JSON body (<code className="font-mono">logoUrl</code>) below.
               </p>
             </div>
           )}

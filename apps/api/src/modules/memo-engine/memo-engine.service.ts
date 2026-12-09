@@ -8,35 +8,104 @@ import { MemoEngineRepository } from './memo-engine.repository';
 import { MemoTemplateLayout, MemoPaperSize } from '@fulfillio/contracts';
 import { assertSafeWebOrMediaUrl } from '../../common/utils/url-safety.util';
 
+const MAX_MEMO_LOGO_BYTES = 2 * 1024 * 1024;
+
 @Injectable()
 export class MemoEngineService {
   constructor(private readonly memoRepo: MemoEngineRepository) {}
 
-  private sanitizeLayout(layout: MemoTemplateLayout | Record<string, any> | undefined) {
-    const layoutCopy: any = layout && typeof layout === 'object' ? { ...layout } : {};
-    if (typeof layoutCopy.logoUrl === 'string') {
-      const rawTopLogo = layoutCopy.logoUrl.trim();
-      layoutCopy.logoUrl = rawTopLogo
-        ? assertSafeWebOrMediaUrl(rawTopLogo, 'layout.logoUrl', {
-            allowDataImage: true,
-            allowDataPdf: false,
-            allowRelativeUploads: true,
-          })
-        : '';
+  private detectRasterImageMime(
+    buffer: Buffer,
+  ): 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif' | null {
+    if (!Buffer.isBuffer(buffer) || buffer.length < 12) return null;
+
+    // PNG: 89 50 4E 47 0D 0A 1A 0A
+    if (
+      buffer[0] === 0x89 &&
+      buffer[1] === 0x50 &&
+      buffer[2] === 0x4e &&
+      buffer[3] === 0x47 &&
+      buffer[4] === 0x0d &&
+      buffer[5] === 0x0a &&
+      buffer[6] === 0x1a &&
+      buffer[7] === 0x0a
+    ) {
+      return 'image/png';
     }
+
+    // JPEG: FF D8 FF
+    if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+      return 'image/jpeg';
+    }
+
+    // GIF: GIF87a or GIF89a
+    const gifHeader = buffer.subarray(0, 6).toString('ascii');
+    if (gifHeader === 'GIF87a' || gifHeader === 'GIF89a') {
+      return 'image/gif';
+    }
+
+    // WEBP: RIFF....WEBP
+    if (
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+    ) {
+      return 'image/webp';
+    }
+
+    return null;
+  }
+
+  private sanitizeLogoInput(raw: string, fieldName: string): string {
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    return assertSafeWebOrMediaUrl(trimmed, fieldName, {
+      allowDataImage: true,
+      allowDataPdf: false,
+      allowRelativeUploads: true,
+    });
+  }
+
+  private sanitizeLayout(
+    layout: MemoTemplateLayout | Record<string, any> | undefined,
+    topLevelLogoUrl?: string,
+  ) {
+    const layoutCopy: any = layout && typeof layout === 'object' ? { ...layout } : {};
     if (layoutCopy.header && typeof layoutCopy.header === 'object') {
       layoutCopy.header = { ...layoutCopy.header };
-      if (typeof layoutCopy.header.logoUrl === 'string') {
-        const rawHeaderLogo = layoutCopy.header.logoUrl.trim();
-        layoutCopy.header.logoUrl = rawHeaderLogo
-          ? assertSafeWebOrMediaUrl(rawHeaderLogo, 'layout.header.logoUrl', {
-              allowDataImage: true,
-              allowDataPdf: false,
-              allowRelativeUploads: true,
-            })
-          : '';
+    }
+
+    const hasTopLevelLogo = typeof topLevelLogoUrl === 'string';
+    const hasLayoutLogo = typeof layoutCopy.logoUrl === 'string';
+    const hasHeaderLogo =
+      Boolean(layoutCopy.header) && typeof layoutCopy.header.logoUrl === 'string';
+
+    const sanitizedTop = hasTopLevelLogo
+      ? this.sanitizeLogoInput(topLevelLogoUrl as string, 'logoUrl')
+      : undefined;
+    const sanitizedLayout = hasLayoutLogo
+      ? this.sanitizeLogoInput(layoutCopy.logoUrl, 'layout.logoUrl')
+      : undefined;
+    const sanitizedHeader = hasHeaderLogo
+      ? this.sanitizeLogoInput(layoutCopy.header.logoUrl, 'layout.header.logoUrl')
+      : undefined;
+
+    if (hasHeaderLogo || hasLayoutLogo || hasTopLevelLogo) {
+      const resolvedLogo =
+        (hasHeaderLogo ? sanitizedHeader : undefined) ??
+        (hasLayoutLogo ? sanitizedLayout : undefined) ??
+        sanitizedTop ??
+        '';
+
+      layoutCopy.logoUrl = resolvedLogo;
+      layoutCopy.header = {
+        ...(layoutCopy.header && typeof layoutCopy.header === 'object' ? layoutCopy.header : {}),
+        logoUrl: resolvedLogo,
+      };
+      if (layoutCopy.header.showLogo === undefined) {
+        layoutCopy.header.showLogo = Boolean(resolvedLogo);
       }
     }
+
     return layoutCopy;
   }
 
@@ -79,10 +148,11 @@ export class MemoEngineService {
       memoCode?: string;
       name: string;
       isDefault?: boolean;
+      logoUrl?: string;
       layout: MemoTemplateLayout;
     },
   ) {
-    const layoutCopy = this.sanitizeLayout(data.layout);
+    const layoutCopy = this.sanitizeLayout(data.layout, data.logoUrl);
 
     const merchantId =
       (await this.memoRepo.resolveMerchantId(merchantIdOrCode)) || merchantIdOrCode;
@@ -115,6 +185,7 @@ export class MemoEngineService {
     data: {
       name?: string;
       isDefault?: boolean;
+      logoUrl?: string;
       layout?: MemoTemplateLayout;
     },
   ) {
@@ -134,8 +205,8 @@ export class MemoEngineService {
     }
 
     let mergedLayout: MemoTemplateLayout | undefined;
-    if (data.layout !== undefined) {
-      const sanitizedIncoming = this.sanitizeLayout(data.layout);
+    if (data.layout !== undefined || data.logoUrl !== undefined) {
+      const sanitizedIncoming = this.sanitizeLayout(data.layout, data.logoUrl);
       mergedLayout = this.mergeLayouts(existing.layout, sanitizedIncoming);
     }
 
@@ -144,6 +215,93 @@ export class MemoEngineService {
       isDefault: data.isDefault,
       layout: mergedLayout,
     });
+  }
+
+  /**
+   * Upload or attach a logo image (multipart binary or URL/base64) to an existing memo template
+   */
+  async uploadTemplateLogo(
+    merchantIdOrCode: string,
+    id: string,
+    input: {
+      file?: { buffer?: Buffer; mimetype?: string; originalname?: string; size?: number };
+      logoUrl?: string;
+      base64Data?: string;
+    },
+  ) {
+    const merchantId =
+      (await this.memoRepo.resolveMerchantId(merchantIdOrCode)) || merchantIdOrCode;
+    const existing = await this.memoRepo.findByIdForMerchant(merchantId, id);
+    if (!existing) {
+      throw new NotFoundException(`Memo template '${id}' not found.`);
+    }
+
+    let resolvedLogo = '';
+    if (input?.file) {
+      const buf = input.file.buffer;
+      if (!Buffer.isBuffer(buf) || buf.length === 0) {
+        throw new BadRequestException('Uploaded logo file is empty or invalid.');
+      }
+      if (buf.length > MAX_MEMO_LOGO_BYTES) {
+        throw new BadRequestException('Logo file size must not exceed 2MB.');
+      }
+      const detectedMime = this.detectRasterImageMime(buf);
+      if (!detectedMime) {
+        throw new BadRequestException(
+          'Unsupported logo image format. Only PNG, JPEG, WEBP, and GIF raster images are allowed.',
+        );
+      }
+      const dataUrl = `data:${detectedMime};base64,${buf.toString('base64')}`;
+      resolvedLogo = assertSafeWebOrMediaUrl(dataUrl, 'file', {
+        allowDataImage: true,
+        allowDataPdf: false,
+        allowRelativeUploads: false,
+      });
+    } else if (typeof input?.logoUrl === 'string' && input.logoUrl.trim()) {
+      resolvedLogo = assertSafeWebOrMediaUrl(input.logoUrl.trim(), 'logoUrl', {
+        allowDataImage: true,
+        allowDataPdf: false,
+        allowRelativeUploads: true,
+      });
+    } else if (typeof input?.base64Data === 'string' && input.base64Data.trim()) {
+      resolvedLogo = assertSafeWebOrMediaUrl(input.base64Data.trim(), 'base64Data', {
+        allowDataImage: true,
+        allowDataPdf: false,
+        allowRelativeUploads: true,
+      });
+    } else {
+      throw new BadRequestException(
+        'Provide a logo image file (multipart field "file") or a valid logoUrl / base64Data.',
+      );
+    }
+
+    const mergedLayout = this.mergeLayouts(existing.layout, {
+      logoUrl: resolvedLogo,
+      header: {
+        logoUrl: resolvedLogo,
+        showLogo: true,
+      },
+    });
+
+    const updated = await this.memoRepo.updateById(merchantId, id, {
+      layout: mergedLayout,
+    });
+
+    return {
+      ...updated,
+      logoUrl: resolvedLogo,
+    };
+  }
+
+  /**
+   * Remove the brand logo from an existing memo template
+   */
+  async removeTemplateLogo(merchantIdOrCode: string, id: string) {
+    const updated = await this.updateTemplate(merchantIdOrCode, id, { logoUrl: '' });
+    return {
+      ...updated,
+      logoUrl: '',
+    };
   }
 
   /**

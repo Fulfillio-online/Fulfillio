@@ -917,14 +917,15 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         path: '/memos',
         title: 'Create Custom Memo Template',
         summary:
-          'Save a new branded invoice/packing-slip template with a unique memoCode (or auto-generated code) for order attribution and warehouse printing.',
+          'Save a new branded invoice/packing-slip template with a unique memoCode (or auto-generated code) and optional store logo for order attribution and warehouse printing.',
         auth: 'JWT_OR_API_KEY',
         badge: 'New',
         params: [
           { name: 'name', in: 'body', type: 'string', required: true, description: 'Human-readable template name.', example: 'Eid Promo Thermal Slip' },
           { name: 'memoCode', in: 'body', type: 'string', required: false, description: 'Unique immutable template code (auto-generated as MEMO-XXXXXX if omitted).', example: 'MEMO-EID-PROMO' },
           { name: 'isDefault', in: 'body', type: 'boolean', required: false, description: 'Set as the default memo template for your store (unsets previous default).', example: 'false' },
-          { name: 'layout', in: 'body', type: 'object', required: true, description: 'JSON template layout configuration (header, fields, footer, paperSize).' },
+          { name: 'logoUrl', in: 'body', type: 'string', required: false, description: 'Optional store/brand logo as a public https:// image URL or base64 data URI (data:image/png|jpeg|webp|gif;base64,..., max 2 MB). Automatically synced with layout.logoUrl and layout.header.logoUrl.', example: 'https://cdn.example.com/brand-logo.png' },
+          { name: 'layout', in: 'body', type: 'object', required: true, description: 'JSON template layout configuration (header, fields, footer, paperSize). Supports layout.logoUrl and layout.header.logoUrl (kept in sync automatically).' },
         ],
         requestBody: {
           memoCode: 'MEMO-EID-PROMO',
@@ -933,6 +934,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
           layout: {
             header: {
               showLogo: true,
+              logoUrl: 'https://cdn.example.com/brand-logo.png',
               storeName: 'Example Store',
               brandColor: '#F97316',
               phone: '01700000000',
@@ -956,8 +958,23 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
           memoCode: 'MEMO-EID-PROMO',
           name: 'Eid Promo Thermal Slip',
           isDefault: false,
+          layout: {
+            logoUrl: 'https://cdn.example.com/brand-logo.png',
+            paperSize: 'THERMAL_4X6',
+            header: {
+              showLogo: true,
+              logoUrl: 'https://cdn.example.com/brand-logo.png',
+              storeName: 'Example Store',
+              brandColor: '#F97316',
+              phone: '01700000000',
+            },
+          },
           createdAt: '2026-12-05T10:15:00.000Z',
         },
+        notes: [
+          'Logos accept public HTTPS URLs or raster base64 data URIs (PNG, JPEG, WEBP, GIF up to 2 MB). SVG and unsafe schemes (javascript:, http:// in production, private/internal IPs) are rejected.',
+          'Prefer uploading a raw image file instead of base64 JSON? Create the memo first, then call POST /api/memos/:id/logo with multipart/form-data.',
+        ],
       },
       {
         id: 'update-memo',
@@ -973,7 +990,8 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
           { name: 'id', in: 'path', type: 'string', required: true, description: 'Memo Template ID to update.', example: 'memo_2' },
           { name: 'name', in: 'body', type: 'string', required: false, description: 'Updated human-readable template name.', example: 'Eid Promo Thermal Slip (v2)' },
           { name: 'isDefault', in: 'body', type: 'boolean', required: false, description: 'Promote this template as the store default (unsets previous default).', example: 'true' },
-          { name: 'layout', in: 'body', type: 'object', required: false, description: 'Partial JSON template layout to merge with existing config (header, fields, footer, paperSize). Pass logoUrl: "" to remove an existing logo.' },
+          { name: 'logoUrl', in: 'body', type: 'string', required: false, description: 'Shortcut to update or clear the template logo (https:// URL or data:image/...;base64,..., max 2 MB). Pass "" to remove the logo.', example: 'https://cdn.example.com/brand-logo-v2.png' },
+          { name: 'layout', in: 'body', type: 'object', required: false, description: 'Partial JSON template layout to merge with existing config (header, fields, footer, paperSize). Updating logoUrl at any level syncs layout.logoUrl and layout.header.logoUrl; pass "" to remove.' },
         ],
         requestBody: {
           name: 'Eid Promo Thermal Slip (v2)',
@@ -986,6 +1004,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
             paperSize: 'THERMAL_4X6',
             header: {
               showLogo: true,
+              logoUrl: 'https://cdn.example.com/brand-logo-v2.png',
               storeName: 'Example Store BD',
               brandColor: '#F97316',
               phone: '01700000000',
@@ -1014,7 +1033,13 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
             phone: '01700000000',
             address: 'House 12, Road 5, Dhanmondi, Dhaka',
             note: 'Thank you for shopping! Exchange within 7 days with invoice.',
+            logoUrl: 'https://cdn.example.com/brand-logo-v2.png',
             paperSize: 'THERMAL_4X6',
+            header: {
+              showLogo: true,
+              logoUrl: 'https://cdn.example.com/brand-logo-v2.png',
+              storeName: 'Example Store BD',
+            },
           },
           createdAt: '2026-12-05T10:15:00.000Z',
           updatedAt: '2026-12-10T03:00:00.000Z',
@@ -1027,9 +1052,85 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         },
         notes: [
           'memoCode is immutable after creation and cannot be included in the PATCH body (sending memoCode returns 400 Bad Request).',
-          'Partial updates are supported: omitted top-level fields and omitted layout keys preserve their existing values. Pass logoUrl: "" to remove an existing logo.',
+          'Partial updates are supported: omitted top-level fields and omitted layout keys preserve their existing values.',
+          'Updating logoUrl at any level (top-level logoUrl, layout.logoUrl, or layout.header.logoUrl) synchronizes both layout fields. Passing logoUrl: "" removes the logo and sets header.showLogo: false.',
           'Strictly tenant-scoped — callers can only update memo templates belonging to their authenticated merchant store.',
         ],
+      },
+      {
+        id: 'upload-memo-logo',
+        category: 'memos-returns',
+        method: 'POST',
+        path: '/memos/:id/logo',
+        title: 'Upload or Attach Memo Brand Logo',
+        summary:
+          'Upload a raster brand logo file directly via multipart/form-data (field "file") OR attach a public HTTPS logo URL / base64 data URI via JSON. Automatically updates layout.logoUrl, layout.header.logoUrl, and sets header.showLogo: true.',
+        auth: 'JWT_OR_API_KEY',
+        badge: 'New',
+        multipartFileField: 'file',
+        params: [
+          { name: 'id', in: 'path', type: 'string', required: true, description: 'Memo Template ID to attach the logo to.', example: 'memo_2' },
+          { name: 'file', in: 'body', type: 'file (multipart/form-data)', required: false, description: 'Binary image upload (PNG, JPEG, WEBP, or GIF; max 2 MB). Validated by magic bytes on the server.', example: 'brand-logo.png' },
+          { name: 'logoUrl', in: 'body', type: 'string (JSON alternative)', required: false, description: 'Public https:// image URL or base64 data URI when sending application/json instead of multipart file.', example: 'https://cdn.example.com/brand-logo.png' },
+          { name: 'base64Data', in: 'body', type: 'string (JSON alternative)', required: false, description: 'Alias for base64 raster image Data URI (data:image/png;base64,...).', example: 'data:image/png;base64,iVBORw0KGgo...' },
+        ],
+        requestBody: {
+          logoUrl: 'https://cdn.example.com/brand-logo.png',
+        },
+        responseExample: {
+          id: 'memo_2',
+          merchantId: 'mrc_example_001',
+          memoCode: 'MEMO-EID-PROMO',
+          name: 'Eid Promo Thermal Slip',
+          logoUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA...',
+          layout: {
+            logoUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA...',
+            paperSize: 'THERMAL_4X6',
+            header: {
+              showLogo: true,
+              logoUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA...',
+              storeName: 'Example Store',
+            },
+          },
+          updatedAt: '2026-12-10T03:30:00.000Z',
+        },
+        errorExample: {
+          statusCode: 400,
+          errorCode: 'BAD_REQUEST',
+          message: 'Unsupported logo image format. Only PNG, JPEG, WEBP, and GIF raster images are allowed.',
+          path: '/api/memos/memo_2/logo',
+        },
+        notes: [
+          'Supports both multipart/form-data (binary file in field "file") and application/json ({ "logoUrl": "..." } or { "base64Data": "..." }).',
+          'Maximum file size is 2 MB. Uploaded files are magic-byte verified (PNG, JPEG, WEBP, GIF only — SVG files are blocked).',
+          'Both thermal 4x6 stickers and worker-rendered PDF invoices automatically render the attached logo.',
+        ],
+      },
+      {
+        id: 'remove-memo-logo',
+        category: 'memos-returns',
+        method: 'DELETE',
+        path: '/memos/:id/logo',
+        title: 'Remove Memo Brand Logo',
+        summary:
+          'Clear the brand logo from an existing custom memo template and disable header.showLogo without modifying other layout fields.',
+        auth: 'JWT_OR_API_KEY',
+        params: [
+          { name: 'id', in: 'path', type: 'string', required: true, description: 'Memo Template ID.', example: 'memo_2' },
+        ],
+        responseExample: {
+          id: 'memo_2',
+          memoCode: 'MEMO-EID-PROMO',
+          logoUrl: '',
+          layout: {
+            logoUrl: '',
+            header: {
+              showLogo: false,
+              logoUrl: '',
+            },
+          },
+          updatedAt: '2026-12-10T03:32:00.000Z',
+        },
       },
       {
         id: 'set-default-memo',
@@ -1579,6 +1680,8 @@ export function generateEndpointSnippet(
     .join('&');
 
   const fullUrl = `${baseUrl}${resolvedPath}${queryParams ? `?${queryParams}` : ''}`;
+  const isMultipart = Boolean(endpoint.multipartFileField);
+  const fileField = endpoint.multipartFileField || 'file';
   const hasBody = Boolean(endpoint.requestBody) && ['POST', 'PUT', 'PATCH'].includes(endpoint.method);
   const bodyJson = hasBody ? JSON.stringify(endpoint.requestBody, null, 2) : '';
   const isJwtOnly = endpoint.auth === 'JWT';
@@ -1591,6 +1694,10 @@ export function generateEndpointSnippet(
     } else if (isApiKeyAuth) {
       lines.push(`  -H "X-Fulfillio-Api-Key: ful_live_your_api_key_here" \\`);
     }
+    if (isMultipart) {
+      lines.push(`  -F "${fileField}=@/path/to/brand-logo.png"`);
+      return lines.join('\n');
+    }
     lines.push(`  -H "Content-Type: application/json"${hasBody ? ' \\' : ''}`);
     if (hasBody) {
       lines.push(`  -d '${bodyJson}'`);
@@ -1599,6 +1706,31 @@ export function generateEndpointSnippet(
   }
 
   if (lang === 'javascript') {
+    if (isMultipart) {
+      const authHeaderLine = isJwtOnly
+        ? `    Authorization: \`Bearer \${process.env.FULFILLIO_JWT_TOKEN}\`,`
+        : isApiKeyAuth
+          ? `    'X-Fulfillio-Api-Key': process.env.FULFILLIO_API_KEY,`
+          : '';
+      return `const formData = new FormData();
+formData.append('${fileField}', logoFileInput.files[0]);
+
+const response = await fetch('${fullUrl}', {
+  method: '${endpoint.method}',
+  headers: {
+${authHeaderLine}
+  },
+  body: formData,
+});
+
+if (!response.ok) {
+  throw new Error(\`Fulfillio API Error: \${response.status}\`);
+}
+
+const data = await response.json();
+console.log(data);`;
+    }
+
     const headerLines = [
       isJwtOnly ? `    Authorization: \`Bearer \${process.env.FULFILLIO_JWT_TOKEN}\`,` : null,
       isApiKeyAuth ? `    'X-Fulfillio-Api-Key': process.env.FULFILLIO_API_KEY,` : null,
@@ -1628,6 +1760,34 @@ console.log(data);`;
   }
 
   if (lang === 'php') {
+    if (isMultipart) {
+      const phpAuthHeaders = [
+        isJwtOnly ? `    'Authorization: Bearer ' . getenv('FULFILLIO_JWT_TOKEN'),` : null,
+        isApiKeyAuth ? `    'X-Fulfillio-Api-Key: ' . getenv('FULFILLIO_API_KEY'),` : null,
+      ]
+        .filter(Boolean)
+        .join('\n');
+      return `<?php
+$ch = curl_init('${fullUrl}');
+curl_setopt_array($ch, [
+  CURLOPT_RETURNTRANSFER => true,
+  CURLOPT_CUSTOMREQUEST  => '${endpoint.method}',
+  CURLOPT_HTTPHEADER     => [
+${phpAuthHeaders}
+  ],
+  CURLOPT_POSTFIELDS     => [
+    '${fileField}' => new CURLFile('/path/to/brand-logo.png', 'image/png', 'brand-logo.png'),
+  ],
+  CURLOPT_TIMEOUT        => 15,
+]);
+
+$response = curl_exec($ch);
+curl_close($ch);
+
+$data = json_decode($response, true);
+print_r($data);`;
+    }
+
     const headerArr = [
       isJwtOnly ? `    'Authorization: Bearer ' . getenv('FULFILLIO_JWT_TOKEN'),` : null,
       isApiKeyAuth ? `    'X-Fulfillio-Api-Key: ' . getenv('FULFILLIO_API_KEY'),` : null,
@@ -1663,6 +1823,31 @@ print_r($data);`;
   }
 
   // Python (requests)
+  if (isMultipart) {
+    const pyAuthHeaders = [
+      isJwtOnly ? `    "Authorization": f"Bearer {os.environ['FULFILLIO_JWT_TOKEN']}",` : null,
+      isApiKeyAuth ? `    "X-Fulfillio-Api-Key": os.environ["FULFILLIO_API_KEY"],` : null,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    return `import os
+import requests
+
+url = "${fullUrl}"
+headers = {
+${pyAuthHeaders}
+}
+with open("brand-logo.png", "rb") as f:
+    response = requests.${endpoint.method.toLowerCase()}(
+        url,
+        headers=headers,
+        files={"${fileField}": ("brand-logo.png", f, "image/png")},
+        timeout=15,
+    )
+response.raise_for_status()
+print(response.json())`;
+  }
+
   const pyHeaders = [
     isJwtOnly ? `    "Authorization": f"Bearer {os.environ['FULFILLIO_JWT_TOKEN']}",` : null,
     isApiKeyAuth ? `    "X-Fulfillio-Api-Key": os.environ["FULFILLIO_API_KEY"],` : null,
@@ -1718,10 +1903,11 @@ export function buildPostmanCollection(baseUrl: string = DEFAULT_API_BASE_URL) {
           .replace(':orderId', 'ord_example_001')
           .replace(':phone', '01711223344')
           .replace(':code', 'SF-98451230');
+        const isMultipart = Boolean(ep.multipartFileField);
         const hasBody = Boolean(ep.requestBody) && ['POST', 'PUT', 'PATCH'].includes(ep.method);
-        const headers: Array<{ key: string; value: string }> = [
-          { key: 'Content-Type', value: 'application/json' },
-        ];
+        const headers: Array<{ key: string; value: string }> = isMultipart
+          ? []
+          : [{ key: 'Content-Type', value: 'application/json' }];
         if (ep.auth === 'JWT') {
           headers.unshift({ key: 'Authorization', value: 'Bearer {{jwtToken}}' });
         } else if (ep.auth === 'API_KEY' || ep.auth === 'JWT_OR_API_KEY') {
@@ -1737,15 +1923,28 @@ export function buildPostmanCollection(baseUrl: string = DEFAULT_API_BASE_URL) {
               host: ['{{baseUrl}}'],
               path: resolvedPath.replace(/^\//, '').split('/'),
             },
-            ...(hasBody
+            ...(isMultipart
               ? {
                   body: {
-                    mode: 'raw',
-                    raw: JSON.stringify(ep.requestBody, null, 2),
-                    options: { raw: { language: 'json' } },
+                    mode: 'formdata',
+                    formdata: [
+                      {
+                        key: ep.multipartFileField || 'file',
+                        type: 'file',
+                        src: '',
+                      },
+                    ],
                   },
                 }
-              : {}),
+              : hasBody
+                ? {
+                    body: {
+                      mode: 'raw',
+                      raw: JSON.stringify(ep.requestBody, null, 2),
+                      options: { raw: { language: 'json' } },
+                    },
+                  }
+                : {}),
             description: ep.summary,
           },
         };

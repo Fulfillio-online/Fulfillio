@@ -7,7 +7,7 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import { MemoPaperSize, UserRole } from '@fulfillio/contracts';
-import { UpdateMemoDto } from './dto/memo-engine.dto';
+import { CreateMemoDto, UpdateMemoDto, UploadMemoLogoDto } from './dto/memo-engine.dto';
 import { MemoEngineService } from './memo-engine.service';
 import { MemoEngineController } from './memo-engine.controller';
 
@@ -204,5 +204,275 @@ describe('MemoEngine update flow', () => {
     assert.equal(calledWith.merchantId, 'mrc_verified');
     assert.equal(calledWith.id, 'memo_1');
     assert.equal(calledWith.body.name, 'Legit Edit');
+  });
+
+  it('validates CreateMemoDto, UpdateMemoDto, and UploadMemoLogoDto with top-level logoUrl and 2MB base64 payload', async () => {
+    const pipe = makePipe();
+    const valid2MbBase64 = `data:image/png;base64,${'A'.repeat(2_750_000)}`;
+
+    const created = await pipe.transform(
+      {
+        name: 'Logo Slip',
+        logoUrl: valid2MbBase64,
+        layout: {
+          paperSize: MemoPaperSize.THERMAL_4X6,
+          header: { storeName: 'Brand Store' },
+        },
+      },
+      { type: 'body', metatype: CreateMemoDto },
+    );
+    assert.equal(created.logoUrl, valid2MbBase64);
+
+    const updated = await pipe.transform(
+      {
+        logoUrl: 'https://cdn.example.com/updated-logo.png',
+      },
+      { type: 'body', metatype: UpdateMemoDto },
+    );
+    assert.equal(updated.logoUrl, 'https://cdn.example.com/updated-logo.png');
+
+    const uploadDto = await pipe.transform(
+      {
+        merchantCode: 'MC-101',
+        logoUrl: 'https://cdn.example.com/brand.png',
+        base64Data: 'data:image/png;base64,iVBORw0KGgo=',
+      },
+      { type: 'body', metatype: UploadMemoLogoDto },
+    );
+    assert.equal(uploadDto.merchantCode, 'MC-101');
+    assert.equal(uploadDto.logoUrl, 'https://cdn.example.com/brand.png');
+  });
+
+  it('syncs logoUrl across layout.logoUrl, layout.header.logoUrl, and header.showLogo on create and update', async () => {
+    let createdPayload: any = null;
+    let updatedPayload: any = null;
+    const storedTemplate: any = {
+      id: 'memo_1',
+      merchantId: 'mrc_1',
+      memoCode: 'MEMO-LOGO-1',
+      name: 'Logo Slip',
+      isDefault: false,
+      layout: {
+        paperSize: MemoPaperSize.THERMAL_4X6,
+        logoUrl: 'https://cdn.example.com/v1.png',
+        header: {
+          showLogo: true,
+          logoUrl: 'https://cdn.example.com/v1.png',
+          storeName: 'Brand Store',
+        },
+        fields: { showBarcode: true },
+      },
+    };
+
+    const fakeRepo = {
+      resolveMerchantId: async () => 'mrc_1',
+      findByCode: async () => null,
+      unsetDefault: async () => ({}),
+      create: async (data: any) => {
+        createdPayload = data;
+        return { id: 'memo_1', ...data };
+      },
+      findByIdForMerchant: async (merchantId: string, id: string) =>
+        merchantId === 'mrc_1' && id === 'memo_1' ? storedTemplate : null,
+      updateById: async (_merchantId: string, _id: string, data: any) => {
+        updatedPayload = data;
+        if (data.layout) storedTemplate.layout = data.layout;
+        return { ...storedTemplate, ...data };
+      },
+    } as any;
+
+    const service = new MemoEngineService(fakeRepo);
+
+    // Create with top-level logoUrl syncs both layout.logoUrl and layout.header.logoUrl
+    await service.createTemplate('MC-101', {
+      memoCode: 'MEMO-LOGO-1',
+      name: 'Logo Slip',
+      logoUrl: 'https://cdn.example.com/v1.png',
+      layout: {
+        paperSize: MemoPaperSize.THERMAL_4X6,
+        header: { storeName: 'Brand Store' },
+      } as any,
+    });
+    assert.equal(createdPayload.layout.logoUrl, 'https://cdn.example.com/v1.png');
+    assert.equal(createdPayload.layout.header.logoUrl, 'https://cdn.example.com/v1.png');
+    assert.equal(createdPayload.layout.header.showLogo, true);
+
+    // Reject SVG and private metadata IPs on create
+    await assert.rejects(
+      () =>
+        service.createTemplate('MC-101', {
+          name: 'Bad SVG',
+          logoUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+          layout: { paperSize: MemoPaperSize.A4 } as any,
+        }),
+      (err: unknown) => err instanceof BadRequestException,
+    );
+    await assert.rejects(
+      () =>
+        service.createTemplate('MC-101', {
+          name: 'SSRF Logo',
+          layout: {
+            paperSize: MemoPaperSize.A4,
+            header: { logoUrl: 'https://169.254.169.254/latest/meta-data/' },
+          } as any,
+        }),
+      (err: unknown) => err instanceof BadRequestException,
+    );
+
+    // Update via layout.header.logoUrl syncs layout.logoUrl and sets showLogo = true
+    const afterHeaderUpdate = (await service.updateTemplate('MC-101', 'memo_1', {
+      layout: {
+        header: { logoUrl: 'https://cdn.example.com/v2.png' },
+      } as any,
+    })) as any;
+    assert.equal(afterHeaderUpdate.layout.logoUrl, 'https://cdn.example.com/v2.png');
+    assert.equal(afterHeaderUpdate.layout.header.logoUrl, 'https://cdn.example.com/v2.png');
+    assert.equal(afterHeaderUpdate.layout.header.showLogo, true);
+    assert.equal(afterHeaderUpdate.layout.fields.showBarcode, true);
+
+    // Update via top-level logoUrl merges cleanly without clobbering existing fields
+    const afterTopUpdate = (await service.updateTemplate('MC-101', 'memo_1', {
+      logoUrl: 'https://cdn.example.com/top.png',
+    })) as any;
+    assert.equal(afterTopUpdate.layout.logoUrl, 'https://cdn.example.com/top.png');
+    assert.equal(afterTopUpdate.layout.header.logoUrl, 'https://cdn.example.com/top.png');
+    assert.equal(afterTopUpdate.layout.header.storeName, 'Brand Store');
+
+    // Clearing via layout.logoUrl: '' clears BOTH layout.logoUrl and layout.header.logoUrl and sets showLogo = false
+    const afterClear = (await service.updateTemplate('MC-101', 'memo_1', {
+      layout: { logoUrl: '' } as any,
+    })) as any;
+    assert.equal(updatedPayload.layout.logoUrl, '');
+    assert.equal(afterClear.layout.logoUrl, '');
+    assert.equal(afterClear.layout.header.logoUrl, '');
+    assert.equal(afterClear.layout.header.showLogo, false);
+  });
+
+  it('handles multipart binary uploadTemplateLogo, rejects spoofed SVG or >2MB files, and supports removeTemplateLogo', async () => {
+    const templateRecord: any = {
+      id: 'memo_99',
+      merchantId: 'mrc_1',
+      memoCode: 'MEMO-99',
+      name: 'Thermal Slip',
+      isDefault: true,
+      layout: {
+        paperSize: MemoPaperSize.THERMAL_4X6,
+        header: {
+          showLogo: false,
+          storeName: 'Merchant Store',
+        },
+      },
+    };
+
+    const fakeRepo = {
+      resolveMerchantId: async (v: string) => (v === 'mrc_1' ? 'mrc_1' : 'mrc_other'),
+      findByIdForMerchant: async (merchantId: string, id: string) =>
+        merchantId === 'mrc_1' && id === 'memo_99' ? templateRecord : null,
+      updateById: async (_merchantId: string, _id: string, data: any) => {
+        if (data.layout) templateRecord.layout = data.layout;
+        return { ...templateRecord, ...data };
+      },
+    } as any;
+
+    const service = new MemoEngineService(fakeRepo);
+
+    // Valid PNG magic bytes
+    const validPngBuffer = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    ]);
+    const uploaded = (await service.uploadTemplateLogo('mrc_1', 'memo_99', {
+      file: {
+        buffer: validPngBuffer,
+        mimetype: 'image/png',
+        originalname: 'brand.png',
+        size: validPngBuffer.length,
+      },
+    })) as any;
+    assert.ok(uploaded.logoUrl.startsWith('data:image/png;base64,'));
+    assert.equal(uploaded.layout.logoUrl, uploaded.logoUrl);
+    assert.equal(uploaded.layout.header.logoUrl, uploaded.logoUrl);
+    assert.equal(uploaded.layout.header.showLogo, true);
+
+    // Spoofed SVG bytes claiming image/png
+    const spoofedSvgBuffer = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+    await assert.rejects(
+      () =>
+        service.uploadTemplateLogo('mrc_1', 'memo_99', {
+          file: { buffer: spoofedSvgBuffer, mimetype: 'image/png', originalname: 'evil.png' },
+        }),
+      (err: unknown) => err instanceof BadRequestException,
+    );
+
+    // Oversized > 2MB buffer
+    const oversizedBuffer = Buffer.alloc(2 * 1024 * 1024 + 1, 0);
+    await assert.rejects(
+      () =>
+        service.uploadTemplateLogo('mrc_1', 'memo_99', {
+          file: { buffer: oversizedBuffer, mimetype: 'image/png', originalname: 'huge.png' },
+        }),
+      (err: unknown) => err instanceof BadRequestException,
+    );
+
+    // JSON logoUrl fallback
+    const jsonUploaded = (await service.uploadTemplateLogo('mrc_1', 'memo_99', {
+      logoUrl: 'https://cdn.example.com/json-logo.webp',
+    })) as any;
+    assert.equal(jsonUploaded.logoUrl, 'https://cdn.example.com/json-logo.webp');
+    assert.equal(jsonUploaded.layout.header.logoUrl, 'https://cdn.example.com/json-logo.webp');
+    assert.equal(jsonUploaded.layout.header.showLogo, true);
+
+    // removeTemplateLogo clears logo and turns off showLogo
+    const removed = (await service.removeTemplateLogo('mrc_1', 'memo_99')) as any;
+    assert.equal(removed.logoUrl, '');
+    assert.equal(removed.layout.logoUrl, '');
+    assert.equal(removed.layout.header.logoUrl, '');
+    assert.equal(removed.layout.header.showLogo, false);
+
+    // Non-owned template throws NotFoundException
+    await assert.rejects(
+      () =>
+        service.uploadTemplateLogo('mrc_other', 'memo_99', {
+          logoUrl: 'https://cdn.example.com/hijack.png',
+        }),
+      (err: unknown) => err instanceof NotFoundException,
+    );
+  });
+
+  it('enforces authenticated merchant scope in MemoEngineController uploadTemplateLogo and removeTemplateLogo', async () => {
+    const calls: any[] = [];
+    const fakeService = {
+      uploadTemplateLogo: async (merchantId: string, id: string, input: any) => {
+        calls.push({ op: 'upload', merchantId, id, input });
+        return { id, merchantId, logoUrl: input.logoUrl || '' };
+      },
+      removeTemplateLogo: async (merchantId: string, id: string) => {
+        calls.push({ op: 'remove', merchantId, id });
+        return { id, merchantId, logoUrl: '' };
+      },
+    } as any;
+
+    const controller = new MemoEngineController(fakeService);
+    const req = {
+      user: { role: UserRole.MERCHANT, merchantId: 'mrc_verified' },
+      merchant: { id: 'mrc_verified' },
+    };
+
+    await controller.uploadTemplateLogo(
+      req,
+      'memo_99',
+      undefined,
+      { merchantId: 'mrc_spoofed', logoUrl: 'https://cdn.example.com/ok.png' } as any,
+      'mrc_query_spoofed',
+      'MC-SPOOF',
+    );
+    await controller.removeTemplateLogo(req, 'memo_99', 'mrc_query_spoofed', 'MC-SPOOF');
+
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].op, 'upload');
+    assert.equal(calls[0].merchantId, 'mrc_verified');
+    assert.equal(calls[0].input.logoUrl, 'https://cdn.example.com/ok.png');
+    assert.equal(calls[1].op, 'remove');
+    assert.equal(calls[1].merchantId, 'mrc_verified');
   });
 });

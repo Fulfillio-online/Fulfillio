@@ -22,6 +22,7 @@ export interface ApiEndpointDoc {
   summary: string;
   auth: AuthType;
   badge?: string;
+  multipartFileField?: string;
   params?: EndpointParam[];
   requestBody?: Record<string, any>;
   responseExample: Record<string, any>;
