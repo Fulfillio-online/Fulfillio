@@ -960,6 +960,78 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
         },
       },
       {
+        id: 'update-memo',
+        category: 'memos-returns',
+        method: 'PATCH',
+        path: '/memos/:id',
+        title: 'Update Custom Memo Template',
+        summary:
+          'Edit an existing custom memo template (name, paper size, store branding, logo, footer note, or default flag). The template memoCode stays immutable so existing orders and webhook mappings remain intact.',
+        auth: 'JWT_OR_API_KEY',
+        badge: 'New',
+        params: [
+          { name: 'id', in: 'path', type: 'string', required: true, description: 'Memo Template ID to update.', example: 'memo_2' },
+          { name: 'name', in: 'body', type: 'string', required: false, description: 'Updated human-readable template name.', example: 'Eid Promo Thermal Slip (v2)' },
+          { name: 'isDefault', in: 'body', type: 'boolean', required: false, description: 'Promote this template as the store default (unsets previous default).', example: 'true' },
+          { name: 'layout', in: 'body', type: 'object', required: false, description: 'Partial JSON template layout to merge with existing config (header, fields, footer, paperSize). Pass logoUrl: "" to remove an existing logo.' },
+        ],
+        requestBody: {
+          name: 'Eid Promo Thermal Slip (v2)',
+          isDefault: true,
+          layout: {
+            resellerName: 'Example Store BD',
+            phone: '01700000000',
+            address: 'House 12, Road 5, Dhanmondi, Dhaka',
+            note: 'Thank you for shopping! Exchange within 7 days with invoice.',
+            paperSize: 'THERMAL_4X6',
+            header: {
+              showLogo: true,
+              storeName: 'Example Store BD',
+              brandColor: '#F97316',
+              phone: '01700000000',
+              address: 'House 12, Road 5, Dhanmondi, Dhaka',
+            },
+            fields: {
+              showBarcode: true,
+              showCustomerNotes: true,
+              showSKU: true,
+              showUnitPrice: true,
+              showTaxTotal: false,
+            },
+            footer: {
+              thankYouMessage: 'Thank you for shopping! Exchange within 7 days with invoice.',
+            },
+          },
+        },
+        responseExample: {
+          id: 'memo_2',
+          merchantId: 'mrc_example_001',
+          memoCode: 'MEMO-EID-PROMO',
+          name: 'Eid Promo Thermal Slip (v2)',
+          isDefault: true,
+          layout: {
+            resellerName: 'Example Store BD',
+            phone: '01700000000',
+            address: 'House 12, Road 5, Dhanmondi, Dhaka',
+            note: 'Thank you for shopping! Exchange within 7 days with invoice.',
+            paperSize: 'THERMAL_4X6',
+          },
+          createdAt: '2026-12-05T10:15:00.000Z',
+          updatedAt: '2026-12-10T03:00:00.000Z',
+        },
+        errorExample: {
+          statusCode: 404,
+          errorCode: 'NOT_FOUND',
+          message: "Memo template 'memo_2' not found.",
+          path: '/api/memos/memo_2',
+        },
+        notes: [
+          'memoCode is immutable after creation and cannot be included in the PATCH body (sending memoCode returns 400 Bad Request).',
+          'Partial updates are supported: omitted top-level fields and omitted layout keys preserve their existing values. Pass logoUrl: "" to remove an existing logo.',
+          'Strictly tenant-scoped — callers can only update memo templates belonging to their authenticated merchant store.',
+        ],
+      },
+      {
         id: 'set-default-memo',
         category: 'memos-returns',
         method: 'PATCH',
@@ -1492,8 +1564,10 @@ export function generateEndpointSnippet(
   lang: CodeLang,
   baseUrl: string = DEFAULT_API_BASE_URL,
 ): string {
+  const idExample =
+    endpoint.params?.find((p) => p.in === 'path' && p.name === 'id')?.example || 'ord_example_001';
   const resolvedPath = endpoint.path
-    .replace(':id', 'ord_example_001')
+    .replace(':id', idExample)
     .replace(':orderId', 'ord_example_001')
     .replace(':phone', '01711223344')
     .replace(':code', 'SF-98451230');
@@ -1637,8 +1711,10 @@ export function buildPostmanCollection(baseUrl: string = DEFAULT_API_BASE_URL) {
       name: category.title,
       description: category.description,
       item: category.endpoints.map((ep) => {
+        const idExample =
+          ep.params?.find((p) => p.in === 'path' && p.name === 'id')?.example || 'ord_example_001';
         const resolvedPath = ep.path
-          .replace(':id', 'ord_example_001')
+          .replace(':id', idExample)
           .replace(':orderId', 'ord_example_001')
           .replace(':phone', '01711223344')
           .replace(':code', 'SF-98451230');

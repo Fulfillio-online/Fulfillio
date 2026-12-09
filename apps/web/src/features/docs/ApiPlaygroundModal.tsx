@@ -34,8 +34,10 @@ export function ApiPlaygroundModal({
 
   useEffect(() => {
     if (!endpoint) return;
+    const idExample =
+      endpoint.params?.find((p) => p.in === 'path' && p.name === 'id')?.example || 'ord_example_001';
     const path = endpoint.path
-      .replace(':id', 'ord_example_001')
+      .replace(':id', idExample)
       .replace(':orderId', 'ord_example_001')
       .replace(':phone', '01711223344')
       .replace(':code', 'SF-98451230');

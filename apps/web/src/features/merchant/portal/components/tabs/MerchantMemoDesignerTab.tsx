@@ -12,6 +12,7 @@ import {
   Copy,
   Check,
   X,
+  Pencil,
 } from 'lucide-react';
 import { MerchantProfileData, ResellerMemo } from '../../types';
 import { sanitizeSafeMediaSrc } from '@/lib/urlSafety';
@@ -73,6 +74,7 @@ interface MerchantMemoDesignerTabProps {
   profile?: MerchantProfileData;
   memoList: ResellerMemo[];
   onSaveMemo: (memo: ResellerMemo) => Promise<boolean | void> | void;
+  onUpdateMemo?: (id: string, memo: ResellerMemo) => Promise<boolean | void> | void;
   onSetDefaultMemo: (id: string) => Promise<boolean | void> | void;
   onDeleteMemo: (id: string) => Promise<boolean | void> | void;
   onTriggerToast: (msg: string) => void;
@@ -82,6 +84,7 @@ export function MerchantMemoDesignerTab({
   profile,
   memoList,
   onSaveMemo,
+  onUpdateMemo,
   onSetDefaultMemo,
   onDeleteMemo,
   onTriggerToast,
@@ -95,7 +98,8 @@ export function MerchantMemoDesignerTab({
   const [resellerNote, setResellerNote] = useState('Thank you for shopping! Return within 7 days with invoice.');
   const [resellerLogo, setResellerLogo] = useState<string>(profile?.logoUrl || '');
   const [paperSize, setPaperSize] = useState('THERMAL_4X6');
-  const [memoSavedAlert, setMemoSavedAlert] = useState(false);
+  const [editingMemo, setEditingMemo] = useState<ResellerMemo | null>(null);
+  const [memoSavedAlert, setMemoSavedAlert] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
@@ -108,7 +112,7 @@ export function MerchantMemoDesignerTab({
   });
 
   useEffect(() => {
-    if (!profile) return;
+    if (!profile || editingMemo) return;
     if (!dirtyRef.current.storeName && profile.storeName) {
       setResellerStoreName(profile.storeName);
     }
@@ -122,10 +126,60 @@ export function MerchantMemoDesignerTab({
     if (!dirtyRef.current.logo && profile.logoUrl) {
       setResellerLogo(profile.logoUrl);
     }
-  }, [profile]);
+  }, [profile, editingMemo]);
 
   const logoInputRef = useRef<HTMLInputElement>(null);
+  const formSectionRef = useRef<HTMLDivElement>(null);
   const currentSpec = getPaperSpec(paperSize);
+
+  const resetFormToCreateMode = () => {
+    const addr = profile?.personalAddress?.trim() || profile?.location?.trim() || '';
+    setEditingMemo(null);
+    dirtyRef.current = {
+      storeName: false,
+      phone: false,
+      address: false,
+      logo: false,
+    };
+    setDesignerName('Default Branded Slip');
+    setResellerStoreName(profile?.storeName || '');
+    setResellerPhone(profile?.phone || '');
+    setResellerAddress(addr);
+    setResellerNote('Thank you for shopping! Return within 7 days with invoice.');
+    setResellerLogo(profile?.logoUrl || '');
+    setPaperSize('THERMAL_4X6');
+    if (logoInputRef.current) {
+      logoInputRef.current.value = '';
+    }
+  };
+
+  const handleStartEdit = (memo: ResellerMemo) => {
+    setEditingMemo(memo);
+    dirtyRef.current = {
+      storeName: true,
+      phone: true,
+      address: true,
+      logo: true,
+    };
+    setDesignerName(memo.name || '');
+    setResellerStoreName(memo.resellerName || '');
+    setResellerPhone(memo.phone || '');
+    setResellerAddress(memo.address || '');
+    setResellerNote(memo.note || '');
+    setResellerLogo(memo.logoUrl || '');
+    setPaperSize(memo.paperSize || 'THERMAL_4X6');
+    if (logoInputRef.current) {
+      logoInputRef.current.value = '';
+    }
+    formSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  useEffect(() => {
+    if (editingMemo && !memoList.some((m) => m.id === editingMemo.id)) {
+      resetFormToCreateMode();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [memoList, editingMemo]);
 
   const handlePrintMemo = (memoData: {
     storeName: string;
@@ -237,6 +291,7 @@ export function MerchantMemoDesignerTab({
           onTriggerToast('Invalid or unsafe logo file blocked.');
           return;
         }
+        dirtyRef.current.logo = true;
         setResellerLogo(safeSrc);
         onTriggerToast('Store logo uploaded successfully!');
       };
@@ -247,6 +302,39 @@ export function MerchantMemoDesignerTab({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSaving) return;
+
+    if (editingMemo && onUpdateMemo) {
+      const updatedMemo: ResellerMemo = {
+        ...editingMemo,
+        id: editingMemo.id,
+        code: editingMemo.code,
+        name: designerName.trim() || 'Branded Slip',
+        resellerName: resellerStoreName.trim() || 'Brand Store',
+        phone: resellerPhone,
+        address: resellerAddress,
+        note: resellerNote,
+        logoUrl: resellerLogo || undefined,
+        paperSize,
+        isDefault: editingMemo.isDefault,
+        created: editingMemo.created,
+        merchantCode: editingMemo.merchantCode,
+        merchantName: editingMemo.merchantName,
+      };
+
+      setIsSaving(true);
+      try {
+        const ok = await onUpdateMemo(editingMemo.id, updatedMemo);
+        if (ok !== false) {
+          const updatedCode = editingMemo.code;
+          resetFormToCreateMode();
+          setMemoSavedAlert(`Reseller memo template ${updatedCode} updated successfully!`);
+          setTimeout(() => setMemoSavedAlert(null), 4000);
+        }
+      } finally {
+        setIsSaving(false);
+      }
+      return;
+    }
 
     // Auto-generate unique memo code by system/backend
     const autoCode = `MEMO-${Math.floor(100000 + Math.random() * 900000)}`;
@@ -269,8 +357,8 @@ export function MerchantMemoDesignerTab({
     try {
       const ok = await onSaveMemo(newMemo);
       if (ok !== false) {
-        setMemoSavedAlert(true);
-        setTimeout(() => setMemoSavedAlert(false), 4000);
+        setMemoSavedAlert('Reseller memo template successfully saved and compiled for edge thermal printers!');
+        setTimeout(() => setMemoSavedAlert(null), 4000);
       }
     } finally {
       setIsSaving(false);
@@ -294,27 +382,49 @@ export function MerchantMemoDesignerTab({
       {memoSavedAlert && (
         <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-sm font-semibold flex items-center gap-2">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>Reseller memo template successfully saved and compiled for edge thermal printers!</span>
+          <span>{memoSavedAlert}</span>
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8">
+      <div ref={formSectionRef} className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8">
         {/* Form Editor */}
         <div className="lg:col-span-6 space-y-4">
           <form onSubmit={handleSubmit} className="p-4 sm:p-6 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200/80 dark:border-white/10 shadow-xs space-y-4 shadow-sm">
-            <h3 className="font-bold text-base text-navy-900 dark:text-white border-b border-slate-200 dark:border-white/10 pb-3 flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-indigo-400" />
-              <span>Reseller Slip Configuration</span>
-            </h3>
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-white/10 pb-3">
+              <h3 className="font-bold text-base text-navy-900 dark:text-white flex items-center gap-2">
+                {editingMemo ? (
+                  <Pencil className="h-4 w-4 text-orange-500 dark:text-indigo-400" />
+                ) : (
+                  <Sparkles className="h-4 w-4 text-indigo-400" />
+                )}
+                <span>{editingMemo ? 'Edit Reseller Memo' : 'Reseller Slip Configuration'}</span>
+                {editingMemo && (
+                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-orange-500/10 text-orange-600 dark:bg-indigo-500/15 dark:text-indigo-300 border border-orange-500/20 dark:border-indigo-500/30">
+                    Editing
+                  </span>
+                )}
+              </h3>
+              {editingMemo && (
+                <button
+                  type="button"
+                  onClick={resetFormToCreateMode}
+                  className="px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-navy-800 hover:bg-slate-200 dark:hover:bg-navy-700 border border-slate-200 dark:border-white/10 transition-colors cursor-pointer"
+                >
+                  Cancel Edit
+                </button>
+              )}
+            </div>
 
             <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-navy-950/70 border border-slate-200 dark:border-white/10 flex items-center justify-between text-xs">
               <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                 <span className="font-medium">Memo Code:</span>
-                <span className="text-slate-400 text-[11px]">(Assigned automatically upon creation)</span>
+                <span className="text-slate-400 text-[11px]">
+                  {editingMemo ? '(Immutable — cannot be changed)' : '(Assigned automatically upon creation)'}
+                </span>
               </div>
               <span className="font-mono text-xs font-bold text-orange-700 bg-orange-50 border border-orange-200 dark:text-indigo-300 dark:bg-indigo-950/60 dark:border-indigo-800/50 px-2.5 py-1 rounded">
-                AUTO-ASSIGNED
+                {editingMemo ? editingMemo.code : 'AUTO-ASSIGNED'}
               </span>
             </div>
 
@@ -433,7 +543,10 @@ export function MerchantMemoDesignerTab({
                     />
                     <button
                       type="button"
-                      onClick={() => setResellerLogo('')}
+                      onClick={() => {
+                        dirtyRef.current.logo = true;
+                        setResellerLogo('');
+                      }}
                       className="absolute top-1 right-1 p-0.5 rounded-full bg-rose-600 hover:bg-rose-500 text-white shadow"
                       title="Remove Logo"
                     >
@@ -468,7 +581,10 @@ export function MerchantMemoDesignerTab({
                     {resellerLogo && (
                       <button
                         type="button"
-                        onClick={() => setResellerLogo('')}
+                        onClick={() => {
+                          dirtyRef.current.logo = true;
+                          setResellerLogo('');
+                        }}
                         className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 text-xs font-medium border border-rose-500/20 transition-colors"
                       >
                         Remove
@@ -482,14 +598,32 @@ export function MerchantMemoDesignerTab({
               </div>
             </div>
 
-            <div className="pt-2 flex justify-end">
+            <div className="pt-2 flex flex-col sm:flex-row justify-end gap-2">
+              {editingMemo && (
+                <button
+                  type="button"
+                  onClick={resetFormToCreateMode}
+                  disabled={isSaving}
+                  className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-navy-800 hover:bg-slate-200 dark:hover:bg-navy-700 disabled:opacity-50 text-navy-900 dark:text-white font-semibold text-xs border border-slate-200 dark:border-white/10 transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+              )}
               <button
                 type="submit"
                 disabled={isSaving}
                 className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white font-bold text-xs transition-colors flex items-center justify-center gap-1.5 shadow-md shadow-orange-500/20 dark:shadow-indigo-500/20 cursor-pointer"
               >
-                <Sparkles className="h-4 w-4" />
-                <span>{isSaving ? 'Saving to Database...' : 'Save Reseller Memo'}</span>
+                {editingMemo ? <Pencil className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
+                <span>
+                  {isSaving
+                    ? editingMemo
+                      ? 'Updating...'
+                      : 'Saving to Database...'
+                    : editingMemo
+                      ? 'Update Reseller Memo'
+                      : 'Save Reseller Memo'}
+                </span>
               </button>
             </div>
           </form>
@@ -523,6 +657,7 @@ export function MerchantMemoDesignerTab({
                     note: resellerNote,
                     logoUrl: resellerLogo,
                     paperSize,
+                    code: editingMemo?.code,
                   })
                 }
                 className="px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-sm shrink-0 cursor-pointer"
@@ -593,7 +728,10 @@ export function MerchantMemoDesignerTab({
             {/* Bottom Controls matching Screenshot_35.png */}
             <div className="flex items-center justify-between pt-3 border-t border-slate-200/80 dark:border-white/10 text-xs text-slate-400">
               <span className="text-[11px]">
-                Memo Code: <span className="text-orange-600 dark:text-indigo-400 font-mono font-semibold">Auto-assigned upon save</span>
+                Memo Code:{' '}
+                <span className="text-orange-600 dark:text-indigo-400 font-mono font-semibold">
+                  {editingMemo ? editingMemo.code : 'Auto-assigned upon save'}
+                </span>
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -606,6 +744,7 @@ export function MerchantMemoDesignerTab({
                       note: resellerNote,
                       logoUrl: resellerLogo,
                       paperSize,
+                      code: editingMemo?.code,
                     })
                   }
                   className="px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer"
@@ -634,10 +773,15 @@ export function MerchantMemoDesignerTab({
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {memoList.map((memo) => {
             const memoSpec = getPaperSpec(memo.paperSize);
+            const isEditingThis = editingMemo?.id === memo.id;
             return (
             <div
               key={memo.id}
-              className="p-5 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200/80 dark:border-white/10 shadow-xs space-y-4 relative group hover:border-slate-200 dark:border-white/10 transition-colors shadow-sm flex flex-col justify-between"
+              className={`p-5 rounded-2xl bg-white dark:bg-navy-900 shadow-xs space-y-4 relative group transition-colors shadow-sm flex flex-col justify-between border ${
+                isEditingThis
+                  ? 'border-orange-500/70 dark:border-indigo-500/70 ring-2 ring-orange-500/20 dark:ring-indigo-500/20'
+                  : 'border-slate-200/80 dark:border-white/10 hover:border-slate-200 dark:hover:border-white/20'
+              }`}
             >
               {/* Card Header */}
               <div className="flex items-start justify-between gap-2">
@@ -654,6 +798,11 @@ export function MerchantMemoDesignerTab({
                         Default
                       </span>
                     )}
+                    {isEditingThis && (
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-orange-500/10 text-orange-600 dark:bg-indigo-500/15 dark:text-indigo-300 border border-orange-500/20 dark:border-indigo-500/30">
+                        Editing
+                      </span>
+                    )}
                   </div>
                   <h4 className="font-bold text-sm text-navy-900 dark:text-white mt-1.5">{memo.resellerName}</h4>
                   <span className="text-xs text-slate-400 block">{memo.name}</span>
@@ -662,6 +811,7 @@ export function MerchantMemoDesignerTab({
                 <div className="flex items-center gap-1">
                   {!memo.isDefault && (
                     <button
+                      type="button"
                       onClick={() => {
                         void onSetDefaultMemo(memo.id);
                       }}
@@ -672,6 +822,16 @@ export function MerchantMemoDesignerTab({
                     </button>
                   )}
                   <button
+                    type="button"
+                    onClick={() => handleStartEdit(memo)}
+                    className="p-1.5 rounded hover:bg-indigo-500/10 text-slate-500 hover:text-orange-600 dark:hover:text-indigo-400 transition-colors cursor-pointer"
+                    title="Edit memo"
+                    aria-label="Edit memo"
+                  >
+                    <Pencil className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => {
                       void onDeleteMemo(memo.id);
                     }}

@@ -100,6 +100,33 @@ export class MemoEngineRepository {
     });
   }
 
+  async updateById(
+    merchantId: string,
+    id: string,
+    data: {
+      name?: string;
+      isDefault?: boolean;
+      layout?: MemoTemplateLayout;
+    },
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      if (data.isDefault === true) {
+        await tx.memoTemplate.updateMany({
+          where: { merchantId, isDefault: true, NOT: { id } },
+          data: { isDefault: false },
+        });
+      }
+      return tx.memoTemplate.update({
+        where: { id },
+        data: {
+          ...(data.name !== undefined ? { name: data.name } : {}),
+          ...(data.isDefault !== undefined ? { isDefault: data.isDefault } : {}),
+          ...(data.layout !== undefined ? { layout: data.layout as any } : {}),
+        },
+      });
+    });
+  }
+
   async deleteById(id: string) {
     return this.prisma.memoTemplate.delete({
       where: { id },

@@ -9,6 +9,7 @@ export default function MerchantMemosPage() {
     profile,
     memoList,
     saveMemo,
+    updateMemo,
     setDefaultMemo,
     deleteMemo,
     showToast,
@@ -19,6 +20,7 @@ export default function MerchantMemosPage() {
       profile={profile}
       memoList={memoList}
       onSaveMemo={saveMemo}
+      onUpdateMemo={updateMemo}
       onSetDefaultMemo={setDefaultMemo}
       onDeleteMemo={deleteMemo}
       onTriggerToast={showToast}

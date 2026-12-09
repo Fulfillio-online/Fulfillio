@@ -662,6 +662,58 @@ export const merchantApi = {
     }
   },
 
+  async updateMemo(
+    id: string,
+    memo: Partial<ResellerMemo>,
+    merchantCode?: string
+  ): Promise<{ ok: boolean; data?: ResellerMemo; error?: string }> {
+    const code = resolveMerchantCode(merchantCode);
+    const payload = {
+      name: memo.name,
+      ...(typeof memo.isDefault === 'boolean' ? { isDefault: memo.isDefault } : {}),
+      layout: {
+        resellerName: memo.resellerName,
+        phone: memo.phone,
+        address: memo.address,
+        note: memo.note,
+        logoUrl: memo.logoUrl ?? '',
+        accentColor: memo.accentColor,
+        paperSize: memo.paperSize || 'THERMAL_4X6',
+        header: {
+          showLogo: Boolean(memo.logoUrl),
+          logoUrl: memo.logoUrl ?? '',
+          storeName: memo.resellerName || memo.name,
+          phone: memo.phone,
+          address: memo.address,
+        },
+        fields: {
+          showBarcode: true,
+          showCustomerNotes: true,
+          showSKU: true,
+          showUnitPrice: true,
+          showTaxTotal: false,
+        },
+        footer: {
+          thankYouMessage: memo.note || 'Thank you for your order!',
+        },
+      },
+    };
+    try {
+      const updated = await apiRequest<any>(
+        `/memos/${encodeURIComponent(id)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        },
+        code,
+        15000
+      );
+      return { ok: true, data: mapServerMemo(updated, code) };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Failed to update memo template.' };
+    }
+  },
+
   async setDefaultMemo(
     id: string,
     merchantCode?: string

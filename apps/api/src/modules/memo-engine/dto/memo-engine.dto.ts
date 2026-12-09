@@ -157,3 +157,28 @@ export class CreateMemoDto {
   @Type(() => MemoLayoutDto)
   layout: MemoLayoutDto;
 }
+
+export class UpdateMemoDto {
+  @IsOptional()
+  @IsString()
+  merchantId?: string;
+
+  @IsOptional()
+  @IsString()
+  merchantCode?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(160)
+  name?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  isDefault?: boolean;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => MemoLayoutDto)
+  layout?: MemoLayoutDto;
+}

@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { MemoEngineRepository } from './memo-engine.repository';
 import { MemoTemplateLayout, MemoPaperSize } from '@fulfillio/contracts';
 import { assertSafeWebOrMediaUrl } from '../../common/utils/url-safety.util';
@@ -7,8 +12,66 @@ import { assertSafeWebOrMediaUrl } from '../../common/utils/url-safety.util';
 export class MemoEngineService {
   constructor(private readonly memoRepo: MemoEngineRepository) {}
 
+  private sanitizeLayout(layout: MemoTemplateLayout | Record<string, any> | undefined) {
+    const layoutCopy: any = layout && typeof layout === 'object' ? { ...layout } : {};
+    if (typeof layoutCopy.logoUrl === 'string') {
+      const rawTopLogo = layoutCopy.logoUrl.trim();
+      layoutCopy.logoUrl = rawTopLogo
+        ? assertSafeWebOrMediaUrl(rawTopLogo, 'layout.logoUrl', {
+            allowDataImage: true,
+            allowDataPdf: false,
+            allowRelativeUploads: true,
+          })
+        : '';
+    }
+    if (layoutCopy.header && typeof layoutCopy.header === 'object') {
+      layoutCopy.header = { ...layoutCopy.header };
+      if (typeof layoutCopy.header.logoUrl === 'string') {
+        const rawHeaderLogo = layoutCopy.header.logoUrl.trim();
+        layoutCopy.header.logoUrl = rawHeaderLogo
+          ? assertSafeWebOrMediaUrl(rawHeaderLogo, 'layout.header.logoUrl', {
+              allowDataImage: true,
+              allowDataPdf: false,
+              allowRelativeUploads: true,
+            })
+          : '';
+      }
+    }
+    return layoutCopy;
+  }
+
+  private mergeLayouts(existingLayout: any, incomingLayout: any) {
+    const base: Record<string, any> =
+      existingLayout && typeof existingLayout === 'object' ? { ...existingLayout } : {};
+    const patch: Record<string, any> =
+      incomingLayout && typeof incomingLayout === 'object' ? incomingLayout : {};
+
+    const merged: Record<string, any> = { ...base };
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === undefined) continue;
+      if (
+        (key === 'header' || key === 'fields' || key === 'footer') &&
+        value &&
+        typeof value === 'object'
+      ) {
+        const existingSection =
+          base[key] && typeof base[key] === 'object' ? { ...base[key] } : {};
+        const nextSection: Record<string, any> = { ...existingSection };
+        for (const [subKey, subVal] of Object.entries(value)) {
+          if (subVal !== undefined) {
+            nextSection[subKey] = subVal;
+          }
+        }
+        merged[key] = nextSection;
+      } else {
+        merged[key] = value;
+      }
+    }
+    return merged as MemoTemplateLayout;
+  }
+
   /**
-   * Create or update a custom memo design with a unique Memo Code
+   * Create a custom memo design with a unique Memo Code
    */
   async createTemplate(
     merchantIdOrCode: string,
@@ -19,27 +82,7 @@ export class MemoEngineService {
       layout: MemoTemplateLayout;
     },
   ) {
-    const layoutCopy: any = data.layout && typeof data.layout === 'object' ? { ...data.layout } : {};
-    const rawTopLogo = typeof layoutCopy.logoUrl === 'string' ? layoutCopy.logoUrl.trim() : '';
-    if (rawTopLogo) {
-      layoutCopy.logoUrl = assertSafeWebOrMediaUrl(rawTopLogo, 'layout.logoUrl', {
-        allowDataImage: true,
-        allowDataPdf: false,
-        allowRelativeUploads: true,
-      });
-    }
-    if (layoutCopy.header && typeof layoutCopy.header === 'object') {
-      layoutCopy.header = { ...layoutCopy.header };
-      const rawHeaderLogo =
-        typeof layoutCopy.header.logoUrl === 'string' ? layoutCopy.header.logoUrl.trim() : '';
-      if (rawHeaderLogo) {
-        layoutCopy.header.logoUrl = assertSafeWebOrMediaUrl(rawHeaderLogo, 'layout.header.logoUrl', {
-          allowDataImage: true,
-          allowDataPdf: false,
-          allowRelativeUploads: true,
-        });
-      }
-    }
+    const layoutCopy = this.sanitizeLayout(data.layout);
 
     const merchantId =
       (await this.memoRepo.resolveMerchantId(merchantIdOrCode)) || merchantIdOrCode;
@@ -60,6 +103,46 @@ export class MemoEngineService {
       name: data.name,
       isDefault: data.isDefault ?? false,
       layout: layoutCopy,
+    });
+  }
+
+  /**
+   * Update an existing memo template owned by merchant (memoCode remains immutable)
+   */
+  async updateTemplate(
+    merchantIdOrCode: string,
+    id: string,
+    data: {
+      name?: string;
+      isDefault?: boolean;
+      layout?: MemoTemplateLayout;
+    },
+  ) {
+    const merchantId =
+      (await this.memoRepo.resolveMerchantId(merchantIdOrCode)) || merchantIdOrCode;
+    const existing = await this.memoRepo.findByIdForMerchant(merchantId, id);
+    if (!existing) {
+      throw new NotFoundException(`Memo template '${id}' not found.`);
+    }
+
+    let trimmedName: string | undefined;
+    if (data.name !== undefined) {
+      trimmedName = data.name.trim();
+      if (!trimmedName) {
+        throw new BadRequestException('Memo template name cannot be empty.');
+      }
+    }
+
+    let mergedLayout: MemoTemplateLayout | undefined;
+    if (data.layout !== undefined) {
+      const sanitizedIncoming = this.sanitizeLayout(data.layout);
+      mergedLayout = this.mergeLayouts(existing.layout, sanitizedIncoming);
+    }
+
+    return this.memoRepo.updateById(merchantId, id, {
+      name: trimmedName,
+      isDefault: data.isDefault,
+      layout: mergedLayout,
     });
   }
 

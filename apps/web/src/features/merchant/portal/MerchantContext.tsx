@@ -224,6 +224,7 @@ interface MerchantContextType {
   updateOrderStatus: (orderId: string, status: MerchantOrderItem['status']) => Promise<void>;
   createAsn: (newAsn: MerchantAsnRecord) => Promise<boolean>;
   saveMemo: (newMemo: ResellerMemo) => Promise<boolean>;
+  updateMemo: (id: string, updatedMemo: ResellerMemo) => Promise<boolean>;
   setDefaultMemo: (id: string) => Promise<boolean>;
   deleteMemo: (id: string) => Promise<boolean>;
   categories: MerchantCategoryItem[];
@@ -1247,6 +1248,19 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
     return true;
   };
 
+  const updateMemo = async (id: string, updatedMemo: ResellerMemo): Promise<boolean> => {
+    const res = await merchantApi.updateMemo(id, updatedMemo, merchantCode);
+    if (!res.ok) {
+      showToast(res.error || `Failed to update memo template ${updatedMemo.code}.`);
+      return false;
+    }
+    await queryClient.invalidateQueries({
+      queryKey: merchantQueryKeys.memos(merchantCode),
+    });
+    showToast(`Memo template ${res.data?.code || updatedMemo.code} updated!`);
+    return true;
+  };
+
   const setDefaultMemo = async (id: string): Promise<boolean> => {
     const res = await merchantApi.setDefaultMemo(id, merchantCode);
     if (!res.ok) {
@@ -1433,6 +1447,7 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
         updateOrderStatus,
         createAsn,
         saveMemo,
+        updateMemo,
         setDefaultMemo,
         deleteMemo,
         categories,

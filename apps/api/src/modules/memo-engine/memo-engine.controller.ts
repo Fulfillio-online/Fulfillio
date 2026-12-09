@@ -8,7 +8,7 @@ import {
   resolveOptionalScopedMerchant,
 } from '../../common/utils/tenant-scope.util';
 import { UserRole } from '@fulfillio/contracts';
-import { CreateMemoDto } from './dto/memo-engine.dto';
+import { CreateMemoDto, UpdateMemoDto } from './dto/memo-engine.dto';
 
 @Controller('memos')
 @UseGuards(JwtOrApiKeyGuard, RolesGuard)
@@ -57,6 +57,25 @@ export class MemoEngineController {
   ) {
     const merchantId = requireScopedMerchant(req, merchantIdQuery || merchantCodeQuery);
     return this.memoEngineService.setDefaultTemplate(merchantId, id);
+  }
+
+  /**
+   * Update an existing memo template owned by merchant (memoCode remains immutable)
+   */
+  @Patch(':id')
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.MERCHANT, UserRole.RESELLER)
+  async updateTemplate(
+    @Request() req: any,
+    @Param('id') id: string,
+    @Body() body: UpdateMemoDto,
+    @Query('merchantId') merchantIdQuery?: string,
+    @Query('merchantCode') merchantCodeQuery?: string,
+  ) {
+    const merchantId = requireScopedMerchant(
+      req,
+      body?.merchantId || body?.merchantCode || merchantIdQuery || merchantCodeQuery,
+    );
+    return this.memoEngineService.updateTemplate(merchantId, id, body as any);
   }
 
   /**

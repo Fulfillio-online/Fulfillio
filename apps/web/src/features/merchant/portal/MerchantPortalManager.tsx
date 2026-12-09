@@ -641,6 +641,26 @@ function MerchantPortalInner() {
     showToast(`Memo template ${newMemo.code} saved!`);
   };
 
+  const handleUpdateMemo = async (id: string, updatedMemo: ResellerMemo): Promise<boolean> => {
+    const memoWithMerchant: ResellerMemo = {
+      ...updatedMemo,
+      id,
+      merchantCode: updatedMemo.merchantCode || profile.merchantCode || 'MC-101',
+      merchantName: updatedMemo.merchantName || profile.storeName || "Sabbir's Store",
+    };
+    setMemoList((prev) => {
+      const next = prev.map((m) => (m.id === id ? { ...m, ...memoWithMerchant } : m));
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(STORAGE_KEY_MERCHANT_MEMOS, JSON.stringify(next));
+        syncMerchantMemoToAdmin(memoWithMerchant, profile);
+      }
+      return next;
+    });
+    merchantApi.updateMemo(id, memoWithMerchant).catch(() => {});
+    showToast(`Memo template ${updatedMemo.code} updated!`);
+    return true;
+  };
+
   const handleSetDefaultMemo = (id: string) => {
     setMemoList((prev) => {
       const next = prev.map((m) => ({ ...m, isDefault: m.id === id }));
@@ -754,6 +774,7 @@ function MerchantPortalInner() {
               profile={profile}
               memoList={memoList}
               onSaveMemo={handleSaveMemo}
+              onUpdateMemo={handleUpdateMemo}
               onSetDefaultMemo={handleSetDefaultMemo}
               onDeleteMemo={handleDeleteMemo}
               onTriggerToast={showToast}
