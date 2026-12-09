@@ -394,6 +394,16 @@ export class OrderRepository {
           },
         },
         include: {
+          merchant: {
+            select: {
+              id: true,
+              merchantCode: true,
+              businessName: true,
+              phone: true,
+              location: true,
+              logoUrl: true,
+            },
+          },
           items: {
             include: {
               variant: {
@@ -442,6 +452,16 @@ export class OrderRepository {
           },
         },
         include: {
+          merchant: {
+            select: {
+              id: true,
+              merchantCode: true,
+              businessName: true,
+              phone: true,
+              location: true,
+              logoUrl: true,
+            },
+          },
           items: true,
         },
       });
@@ -474,6 +494,16 @@ export class OrderRepository {
       where: { id },
       data,
       include: {
+        merchant: {
+          select: {
+            id: true,
+            merchantCode: true,
+            businessName: true,
+            phone: true,
+            location: true,
+            logoUrl: true,
+          },
+        },
         items: true,
         ...this.getStaffRelationsInclude(),
       },

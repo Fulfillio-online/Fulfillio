@@ -137,7 +137,7 @@ export function WarehouseInboundManager() {
                 : 'PENDING_APPROVAL';
             const firstAdj = Array.isArray(changes.adjustments) ? changes.adjustments[0] : undefined;
             const currentStock = Number(firstAdj?.previousQuantity ?? origSnap.totalStock ?? 0);
-            const mCode = r.product?.merchant?.merchantCode || 'MC-101';
+            const mCode = r.product?.merchant?.merchantCode || r.merchant?.merchantCode || r.merchantCode || 'UNKNOWN';
             const mName = r.product?.merchant?.businessName || `Merchant (${mCode})`;
 
             if (opType === 'RETURN') {

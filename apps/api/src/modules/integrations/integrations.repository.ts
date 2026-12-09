@@ -53,7 +53,12 @@ export class IntegrationsRepository {
       return this.prisma.product.update({
         where: { id: existingVariant.productId },
         data: { title: payload.title },
-        include: { variants: true },
+        include: {
+          merchant: {
+            select: { id: true, merchantCode: true, businessName: true },
+          },
+          variants: true,
+        },
       });
     }
 
@@ -88,7 +93,12 @@ export class IntegrationsRepository {
           },
         },
       },
-      include: { variants: true },
+      include: {
+        merchant: {
+          select: { id: true, merchantCode: true, businessName: true },
+        },
+        variants: true,
+      },
     });
   }
 }

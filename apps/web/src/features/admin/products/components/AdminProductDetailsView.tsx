@@ -316,7 +316,15 @@ export function AdminProductDetailsView({ productId }: AdminProductDetailsViewPr
         const isDraft = rawDbStatus === 'DRAFT';
         const isRejected = rawDbStatus === 'REJECTED';
         const isPending = !isDraft && !isRejected && rawDbStatus === 'PENDING_APPROVAL';
-        const mCode = p.merchant?.merchantCode || 'MC-101';
+        const skuPrefixMatch =
+          typeof firstVariant?.sku === 'string'
+            ? firstVariant.sku.match(/^(MC-\d+)-/i)
+            : null;
+        const mCode =
+          p.merchant?.merchantCode ||
+          p.merchantCode ||
+          skuPrefixMatch?.[1]?.toUpperCase() ||
+          'UNKNOWN';
         const mName = p.merchant?.businessName || `Merchant (${mCode})`;
         const hasValidAssignedBin =
           Boolean(firstVariant?.defaultBinCode) &&

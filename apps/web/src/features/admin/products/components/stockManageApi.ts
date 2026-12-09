@@ -56,7 +56,7 @@ export async function migrateLegacyLocalStockRequests(): Promise<void> {
       if (Array.isArray(parsed)) {
         const migratedIds = new Set<string>();
         for (const w of parsed) {
-          if (w?.status === 'PENDING_APPROVAL' && isUuid(w?.productId)) {
+          if (w?.status === 'PENDING_APPROVAL' && isUuid(w?.productId) && w?.merchantCode) {
             try {
               const res = await authorizedPortalFetch(
                 `${API_BASE}/inventory/products/${encodeURIComponent(w.productId)}/stock-manage-requests`,
@@ -65,10 +65,10 @@ export async function migrateLegacyLocalStockRequests(): Promise<void> {
                   method: 'POST',
                   headers: {
                     ...headers,
-                    ...(w.merchantCode ? { 'x-merchant-code': String(w.merchantCode) } : {}),
+                    'x-merchant-code': String(w.merchantCode),
                   },
                   body: JSON.stringify({
-                    merchantCode: w.merchantCode || 'MC-101',
+                    merchantCode: w.merchantCode,
                     operationType: 'RETURN',
                     requestedQty: Number(w.withdrawQty) || 1,
                     variantSku: w.productSku,
@@ -101,7 +101,8 @@ export async function migrateLegacyLocalStockRequests(): Promise<void> {
       }
     }
     for (const key of keysToCheck) {
-      const mCode = key.replace('fulfillio_merchant_stock_requests_', '') || 'MC-101';
+      const mCode = key.replace('fulfillio_merchant_stock_requests_', '').trim();
+      if (!mCode) continue;
       const raw = localStorage.getItem(key);
       if (!raw) continue;
       const parsed = JSON.parse(raw);

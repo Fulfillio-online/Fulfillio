@@ -245,8 +245,8 @@ export class InventoryService {
   /**
    * Update product status (e.g., 'DRAFT' or 'PUBLISHED')
    */
-  async updateProductStatus(productId: string, status: string) {
-    return this.inventoryRepo.updateProductStatus(productId, status);
+  async updateProductStatus(productId: string, status: string, merchantId?: string) {
+    return this.inventoryRepo.updateProductStatus(productId, status, merchantId);
   }
 
   /**
@@ -579,7 +579,7 @@ export class InventoryService {
     return this.inventoryRepo.markAllNotificationsRead(role, merchantId);
   }
 
-  async checkOrderEligibility(productId: string, quantity: number = 1) {
-    return this.inventoryRepo.checkOrderEligibility(productId, quantity);
+  async checkOrderEligibility(productId: string, quantity: number = 1, merchantId?: string) {
+    return this.inventoryRepo.checkOrderEligibility(productId, quantity, merchantId);
   }
 }

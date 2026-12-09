@@ -109,7 +109,7 @@ function buildRowsFromLocalOrders(
         displayOrderId: order.id,
         orderStatus: order.dbStatus || order.stage,
         orderCreatedAt: order.createdAtIso || new Date().toISOString(),
-        merchantCode: order.merchantCode || 'MC-101',
+        merchantCode: order.merchantCode || 'UNKNOWN',
         merchantName: order.merchantName || 'Merchant',
         customerName: order.customerName,
         customerPhone: order.customerPhone,

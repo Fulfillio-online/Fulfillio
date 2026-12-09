@@ -16,6 +16,18 @@ import { verifyActiveJwtSubject } from './jwt-subject-verifier.util';
 import { isTokenJtiRevoked } from '../token-revocation.util';
 import { resolveApprovedMerchantByApiKeyHash } from './api-key-lookup.util';
 
+function extractApiKeyHeader(headers: Record<string, any> | undefined): string | null {
+  for (const headerName of ['x-fulfillio-api-key', 'x-api-key'] as const) {
+    const raw = headers?.[headerName];
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (trimmed) return trimmed;
+    }
+  }
+  return null;
+}
+
 @Injectable()
 export class JwtOrApiKeyGuard implements CanActivate {
   constructor(
@@ -28,10 +40,28 @@ export class JwtOrApiKeyGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest();
     const authHeader = request.headers?.authorization;
-    const rawApiKey = request.headers?.['x-fulfillio-api-key'] || request.headers?.['x-api-key'];
-    const apiKey = Array.isArray(rawApiKey) ? rawApiKey[0] : rawApiKey;
+    const apiKey = extractApiKeyHeader(request.headers);
 
-    // 1. Try cryptographically verified JWT Bearer token
+    // 1. Explicit Merchant API Key always takes precedence over any ambient Bearer JWT
+    if (apiKey) {
+      const hashedKey = crypto.createHash('sha256').update(apiKey).digest('hex');
+      const merchant = await resolveApprovedMerchantByApiKeyHash(hashedKey, this.prisma, this.redis);
+
+      if (!merchant) {
+        throw new UnauthorizedException('Invalid or inactive X-Fulfillio-Api-Key.');
+      }
+
+      request.merchant = merchant;
+      request.user = {
+        merchantId: merchant.id,
+        merchantCode: merchant.merchantCode,
+        role: UserRole.MERCHANT,
+      };
+      request.authMethod = 'API_KEY';
+      return true;
+    }
+
+    // 2. Fall back to cryptographically verified JWT Bearer token when no API key is provided
     if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
       const token = authHeader.slice(7).trim();
       if (token) {
@@ -41,10 +71,7 @@ export class JwtOrApiKeyGuard implements CanActivate {
             secret: getJwtAccessSecret(this.configService),
           });
         } catch {
-          // If no API key was supplied alongside an invalid JWT, reject immediately
-          if (!apiKey || typeof apiKey !== 'string' || !apiKey.trim()) {
-            throw new UnauthorizedException('Bearer token is expired or invalid.');
-          }
+          throw new UnauthorizedException('Bearer token is expired or invalid.');
         }
 
         if (payload) {
@@ -68,25 +95,6 @@ export class JwtOrApiKeyGuard implements CanActivate {
           return true;
         }
       }
-    }
-
-    // 2. Try SHA-256 verified Merchant API Key
-    if (typeof apiKey === 'string' && apiKey.trim()) {
-      const hashedKey = crypto.createHash('sha256').update(apiKey.trim()).digest('hex');
-      const merchant = await resolveApprovedMerchantByApiKeyHash(hashedKey, this.prisma, this.redis);
-
-      if (!merchant) {
-        throw new UnauthorizedException('Invalid or inactive X-Fulfillio-Api-Key.');
-      }
-
-      request.merchant = merchant;
-      request.user = {
-        merchantId: merchant.id,
-        merchantCode: merchant.merchantCode,
-        role: UserRole.MERCHANT,
-      };
-      request.authMethod = 'API_KEY';
-      return true;
     }
 
     throw new UnauthorizedException(

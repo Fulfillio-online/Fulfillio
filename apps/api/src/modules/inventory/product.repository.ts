@@ -197,6 +197,9 @@ export class ProductRepository {
         },
       },
       include: {
+        merchant: {
+          select: { id: true, merchantCode: true, businessName: true },
+        },
         variants: {
           include: { inventoryItems: true },
         },
@@ -241,6 +244,9 @@ export class ProductRepository {
               },
             },
             include: {
+              merchant: {
+                select: { id: true, merchantCode: true, businessName: true },
+              },
               variants: {
                 include: { inventoryItems: true },
               },
@@ -292,6 +298,9 @@ export class ProductRepository {
               },
             },
             include: {
+              merchant: {
+                select: { id: true, merchantCode: true, businessName: true },
+              },
               variants: {
                 include: { inventoryItems: true },
               },
@@ -554,7 +563,7 @@ export class ProductRepository {
     return this.findProductById(existing.id);
   }
 
-  async updateProductStatus(productId: string, status: string) {
+  async updateProductStatus(productId: string, status: string, merchantId?: string) {
     const rawStatus = (status || '').trim().toUpperCase();
     const initialCleanStatus =
       rawStatus === 'DRAFT'
@@ -574,7 +583,10 @@ export class ProductRepository {
     ];
 
     let existing = await this.prisma.product.findFirst({
-      where: { OR: searchConditions },
+      where: {
+        ...(merchantId ? { merchantId } : {}),
+        OR: searchConditions,
+      },
       include: {
         variants: {
           include: { inventoryItems: true },
@@ -584,7 +596,10 @@ export class ProductRepository {
 
     if (!existing) {
       const variant = await this.prisma.productVariant.findFirst({
-        where: { OR: [{ id: productId }, { sku: productId }] },
+        where: {
+          ...(merchantId ? { product: { merchantId } } : {}),
+          OR: [{ id: productId }, { sku: productId }],
+        },
         include: {
           product: {
             include: {
@@ -1416,7 +1431,11 @@ export class ProductRepository {
     });
   }
 
-  async checkOrderEligibility(productId: string, quantity: number = 1): Promise<{ eligible: boolean; reason?: string }> {
+  async checkOrderEligibility(
+    productId: string,
+    quantity: number = 1,
+    merchantId?: string,
+  ): Promise<{ eligible: boolean; reason?: string }> {
     const p = await this.prisma.product.findUnique({
       where: { id: productId },
       include: {
@@ -1425,7 +1444,9 @@ export class ProductRepository {
         },
       },
     });
-    if (!p) return { eligible: false, reason: 'Product not found' };
+    if (!p || (merchantId && p.merchantId !== merchantId)) {
+      return { eligible: false, reason: 'Product not found' };
+    }
     const statusUpper = String((p as any).status || '').trim().toUpperCase();
     const isActiveProduct =
       p.lifecycleStatus === 'ACTIVE' ||

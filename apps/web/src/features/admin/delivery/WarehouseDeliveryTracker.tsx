@@ -71,7 +71,7 @@ export function WarehouseDeliveryTracker({
         mapped.push({
           id: o.id,
           dispatchedAt: o.createdAt || 'Today',
-          merchantCode: o.merchantCode || 'MC-101',
+          merchantCode: o.merchantCode || 'UNKNOWN',
           merchantName: o.merchantName || 'Merchant',
           productTitle: o.productTitle || 'Order Item',
           fullSku: o.sku || 'SKU-N/A',

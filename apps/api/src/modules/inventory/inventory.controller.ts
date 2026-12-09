@@ -161,14 +161,14 @@ export class InventoryController {
     @Param('id') id: string,
     @Body() body: UpdateProductStatusDto,
   ) {
-    await this.assertMerchantOwnsProduct(req, id);
+    const ownerMerchant = await this.assertMerchantOwnsProduct(req, id);
     if (!isStaffRole(req.user?.role)) {
       const normalized = String(body?.status || '').trim().toUpperCase();
       if (!['DRAFT', 'PENDING_APPROVAL'].includes(normalized)) {
         throw new ForbiddenException('Merchants can only set product status to DRAFT or PENDING_APPROVAL.');
       }
     }
-    return this.inventoryService.updateProductStatus(id, body.status);
+    return this.inventoryService.updateProductStatus(id, body.status, ownerMerchant);
   }
 
   @Put('products/:id/status')
@@ -178,14 +178,14 @@ export class InventoryController {
     @Param('id') id: string,
     @Body() body: UpdateProductStatusDto,
   ) {
-    await this.assertMerchantOwnsProduct(req, id);
+    const ownerMerchant = await this.assertMerchantOwnsProduct(req, id);
     if (!isStaffRole(req.user?.role)) {
       const normalized = String(body?.status || '').trim().toUpperCase();
       if (!['DRAFT', 'PENDING_APPROVAL'].includes(normalized)) {
         throw new ForbiddenException('Merchants can only set product status to DRAFT or PENDING_APPROVAL.');
       }
     }
-    return this.inventoryService.updateProductStatus(id, body.status);
+    return this.inventoryService.updateProductStatus(id, body.status, ownerMerchant);
   }
 
   /**
@@ -719,9 +719,9 @@ export class InventoryController {
     @Param('id') id: string,
     @Query('quantity') qty?: string,
   ) {
-    await this.assertMerchantOwnsProduct(req, id);
+    const ownerMerchant = await this.assertMerchantOwnsProduct(req, id);
     const parsedQty = qty ? parseInt(qty, 10) : 1;
-    return this.inventoryService.checkOrderEligibility(id, parsedQty);
+    return this.inventoryService.checkOrderEligibility(id, parsedQty, ownerMerchant);
   }
 
   // ============================================================================

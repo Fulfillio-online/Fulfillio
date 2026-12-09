@@ -65,6 +65,9 @@ export class InventoryLifecycleRepository {
       return await this.prisma.$transaction(async (tx) => {
         const product = await tx.product.findUnique({ where: { id: productId } });
         if (!product) throw new BadRequestException(`Product '${productId}' not found`);
+        if (merchantId && product.merchantId !== merchantId) {
+          throw new NotFoundException(`Product '${productId}' not found`);
+        }
 
         const updated = await tx.product.update({
           where: { id: productId },
@@ -327,6 +330,9 @@ export class InventoryLifecycleRepository {
       return await this.prisma.$transaction(async (tx) => {
         const product = await tx.product.findUnique({ where: { id: productId } });
         if (!product) throw new BadRequestException(`Product '${productId}' not found`);
+        if (merchantId && product.merchantId !== merchantId) {
+          throw new NotFoundException(`Product '${productId}' not found`);
+        }
 
         const updated = await tx.product.update({
           where: { id: productId },
@@ -740,9 +746,14 @@ export class InventoryLifecycleRepository {
       const updatedId = await this.prisma.$transaction(async (tx) => {
         let product = await tx.product.findUnique({ where: { id: productId } });
         if (!product) {
-          product = await tx.product.findFirst({ where: { baseSku: productId } });
+          product = await tx.product.findFirst({
+            where: { baseSku: productId, ...(merchantId ? { merchantId } : {}) },
+          });
         }
         if (!product) throw new BadRequestException(`Product '${productId}' not found`);
+        if (merchantId && product.merchantId !== merchantId) {
+          throw new NotFoundException(`Product '${productId}' not found`);
+        }
 
         await tx.product.update({
           where: { id: product.id },

@@ -408,9 +408,17 @@ export function ProductsManager({
                 const totalStock = variants.reduce((sum: number, v: any) => {
                   return sum + computeVariantStock(v);
                 }, 0);
-                const mCode = p.merchant?.merchantCode || p.merchantCode || 'MC-101';
-                const mName = p.merchant?.businessName || `Merchant (${mCode})`;
                 const firstVariant = variants[0];
+                const skuPrefixMatch =
+                  typeof firstVariant?.sku === 'string'
+                    ? firstVariant.sku.match(/^(MC-\d+)-/i)
+                    : null;
+                const mCode =
+                  p.merchant?.merchantCode ||
+                  p.merchantCode ||
+                  skuPrefixMatch?.[1]?.toUpperCase() ||
+                  'UNKNOWN';
+                const mName = p.merchant?.businessName || `Merchant (${mCode})`;
                 const rawDbStatus = (p.status || '').trim().toUpperCase();
                 const rawLifecycleStatus = (p.lifecycleStatus || '').trim().toUpperCase();
                 const isDraft = rawDbStatus === 'DRAFT';

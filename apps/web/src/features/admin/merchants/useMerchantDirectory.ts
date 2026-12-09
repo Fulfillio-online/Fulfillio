@@ -366,8 +366,16 @@ export function useMerchantDirectory() {
               (sum: number, v: any) => sum + computeVariantStock(v),
               0
             );
-            const mCode = p.merchant?.merchantCode || p.merchantCode || 'MC-101';
             const firstVariant = variants[0];
+            const skuPrefixMatch =
+              typeof firstVariant?.sku === 'string'
+                ? firstVariant.sku.match(/^(MC-\d+)-/i)
+                : null;
+            const mCode =
+              p.merchant?.merchantCode ||
+              p.merchantCode ||
+              skuPrefixMatch?.[1]?.toUpperCase() ||
+              'UNKNOWN';
             const rawDbStatus = (p.status || '').trim().toUpperCase();
             const isDraft = rawDbStatus === 'DRAFT';
             const isPending =

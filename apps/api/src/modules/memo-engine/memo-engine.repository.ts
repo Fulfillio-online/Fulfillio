@@ -2,6 +2,14 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MemoTemplateLayout } from '@fulfillio/contracts';
 
+const MERCHANT_SELECT = {
+  id: true,
+  merchantCode: true,
+  businessName: true,
+  phone: true,
+  location: true,
+} as const;
+
 @Injectable()
 export class MemoEngineRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -60,6 +68,11 @@ export class MemoEngineRepository {
         isDefault: data.isDefault,
         layout: data.layout as any,
       },
+      include: {
+        merchant: {
+          select: MERCHANT_SELECT,
+        },
+      },
     });
   }
 
@@ -68,13 +81,7 @@ export class MemoEngineRepository {
       where: merchantId ? { merchantId } : undefined,
       include: {
         merchant: {
-          select: {
-            id: true,
-            merchantCode: true,
-            businessName: true,
-            phone: true,
-            location: true,
-          },
+          select: MERCHANT_SELECT,
         },
       },
       orderBy: { createdAt: 'desc' },
@@ -96,6 +103,11 @@ export class MemoEngineRepository {
       return tx.memoTemplate.update({
         where: { id },
         data: { isDefault: true },
+        include: {
+          merchant: {
+            select: MERCHANT_SELECT,
+          },
+        },
       });
     });
   }
@@ -122,6 +134,11 @@ export class MemoEngineRepository {
           ...(data.name !== undefined ? { name: data.name } : {}),
           ...(data.isDefault !== undefined ? { isDefault: data.isDefault } : {}),
           ...(data.layout !== undefined ? { layout: data.layout as any } : {}),
+        },
+        include: {
+          merchant: {
+            select: MERCHANT_SELECT,
+          },
         },
       });
     });

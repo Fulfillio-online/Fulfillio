@@ -32,6 +32,8 @@ import {
   syncMerchantOrderCancelledToAdmin,
   cancelOrderInDatabase,
   getMerchantProfileKey,
+  getMerchantProductsKey,
+  getMerchantMemosKey,
   syncMerchantProfileToAdminDirectory,
 } from '@/lib/warehouseSync';
 import { MerchantSidebar } from './components/MerchantSidebar';
@@ -243,7 +245,8 @@ function MerchantPortalInner() {
         p.id === id ? { ...p, stock: Math.max(0, p.stock + delta) } : p
       );
       if (typeof window !== 'undefined') {
-        localStorage.setItem(STORAGE_KEY_MERCHANT_PRODUCTS, JSON.stringify(next));
+        const key = profile.merchantCode ? getMerchantProductsKey(profile.merchantCode) : STORAGE_KEY_MERCHANT_PRODUCTS;
+        localStorage.setItem(key, JSON.stringify(next));
       }
       return next;
     });
@@ -254,7 +257,8 @@ function MerchantPortalInner() {
     setProducts((prev) => {
       const next = prev.filter((p) => p.id !== id);
       if (typeof window !== 'undefined') {
-        localStorage.setItem(STORAGE_KEY_MERCHANT_PRODUCTS, JSON.stringify(next));
+        const key = profile.merchantCode ? getMerchantProductsKey(profile.merchantCode) : STORAGE_KEY_MERCHANT_PRODUCTS;
+        localStorage.setItem(key, JSON.stringify(next));
       }
       return next;
     });
@@ -624,16 +628,19 @@ function MerchantPortalInner() {
   };
 
   const handleSaveMemo = (newMemo: ResellerMemo) => {
+    const resolvedMerchantCode = (newMemo.merchantCode || profile.merchantCode || '').trim();
+    const resolvedMerchantName = (newMemo.merchantName || profile.storeName || '').trim();
     const memoWithMerchant: ResellerMemo = {
       ...newMemo,
-      merchantCode: newMemo.merchantCode || profile.merchantCode || 'MC-101',
-      merchantName: newMemo.merchantName || profile.storeName || "Sabbir's Store",
+      merchantCode: resolvedMerchantCode,
+      merchantName: resolvedMerchantName,
     };
     setMemoList((prev) => {
       const filtered = prev.filter((m) => m.id !== memoWithMerchant.id && m.code !== memoWithMerchant.code);
       const next = [memoWithMerchant, ...filtered];
       if (typeof window !== 'undefined') {
-        localStorage.setItem(STORAGE_KEY_MERCHANT_MEMOS, JSON.stringify(next));
+        const key = resolvedMerchantCode ? getMerchantMemosKey(resolvedMerchantCode) : STORAGE_KEY_MERCHANT_MEMOS;
+        localStorage.setItem(key, JSON.stringify(next));
         syncMerchantMemoToAdmin(memoWithMerchant, profile);
       }
       return next;
@@ -642,16 +649,19 @@ function MerchantPortalInner() {
   };
 
   const handleUpdateMemo = async (id: string, updatedMemo: ResellerMemo): Promise<boolean> => {
+    const resolvedMerchantCode = (updatedMemo.merchantCode || profile.merchantCode || '').trim();
+    const resolvedMerchantName = (updatedMemo.merchantName || profile.storeName || '').trim();
     const memoWithMerchant: ResellerMemo = {
       ...updatedMemo,
       id,
-      merchantCode: updatedMemo.merchantCode || profile.merchantCode || 'MC-101',
-      merchantName: updatedMemo.merchantName || profile.storeName || "Sabbir's Store",
+      merchantCode: resolvedMerchantCode,
+      merchantName: resolvedMerchantName,
     };
     setMemoList((prev) => {
       const next = prev.map((m) => (m.id === id ? { ...m, ...memoWithMerchant } : m));
       if (typeof window !== 'undefined') {
-        localStorage.setItem(STORAGE_KEY_MERCHANT_MEMOS, JSON.stringify(next));
+        const key = resolvedMerchantCode ? getMerchantMemosKey(resolvedMerchantCode) : STORAGE_KEY_MERCHANT_MEMOS;
+        localStorage.setItem(key, JSON.stringify(next));
         syncMerchantMemoToAdmin(memoWithMerchant, profile);
       }
       return next;
@@ -665,7 +675,8 @@ function MerchantPortalInner() {
     setMemoList((prev) => {
       const next = prev.map((m) => ({ ...m, isDefault: m.id === id }));
       if (typeof window !== 'undefined') {
-        localStorage.setItem(STORAGE_KEY_MERCHANT_MEMOS, JSON.stringify(next));
+        const key = profile.merchantCode ? getMerchantMemosKey(profile.merchantCode) : STORAGE_KEY_MERCHANT_MEMOS;
+        localStorage.setItem(key, JSON.stringify(next));
         const target = next.find((m) => m.id === id);
         if (target) {
           syncMerchantMemoToAdmin(target, profile);
@@ -681,7 +692,8 @@ function MerchantPortalInner() {
       const target = prev.find((m) => m.id === id);
       const next = prev.filter((m) => m.id !== id);
       if (typeof window !== 'undefined') {
-        localStorage.setItem(STORAGE_KEY_MERCHANT_MEMOS, JSON.stringify(next));
+        const key = profile.merchantCode ? getMerchantMemosKey(profile.merchantCode) : STORAGE_KEY_MERCHANT_MEMOS;
+        localStorage.setItem(key, JSON.stringify(next));
         if (target) {
           syncMerchantMemoDeletedToAdmin(target.id, target.code);
         }

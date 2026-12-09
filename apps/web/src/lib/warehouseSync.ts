@@ -2160,14 +2160,17 @@ export function syncAdminProductsToMerchant(
   if (typeof window === 'undefined') return;
   try {
     const directory = getStoredMerchantDirectory();
-    const merchantCodes = new Set<string>([
-      'MC-101',
-      ...directory.map((m) => m.merchantCode.toUpperCase()),
-      ...adminProducts.map((ap) => ap.merchantCode.toUpperCase()),
-      ...deletedAdminProducts.map((ap) => ap.merchantCode.toUpperCase()),
-    ]);
+    const merchantCodes = new Set<string>(
+      [
+        'MC-101',
+        ...directory.map((m) => (m.merchantCode || '').trim().toUpperCase()),
+        ...adminProducts.map((ap) => (ap.merchantCode || '').trim().toUpperCase()),
+        ...deletedAdminProducts.map((ap) => (ap.merchantCode || '').trim().toUpperCase()),
+      ].filter((code) => Boolean(code) && code !== 'UNKNOWN')
+    );
 
     for (const code of merchantCodes) {
+      if (!code || code === 'UNKNOWN') continue;
       const storageKey = getMerchantProductsKey(code);
       const rawExisting = localStorage.getItem(storageKey);
       // Only initialize/touch non-MC-101 merchants if they have stored products or matching admin products
@@ -2695,8 +2698,8 @@ function applyAdminProductsOrderStockDelta(
 
         appendStockLedgerRecord({
           type: mode,
-          merchantCode: ap.merchantCode || profile?.merchantCode || 'MC-101',
-          merchantName: ap.merchantName || profile?.storeName || "Sabbir's Store",
+          merchantCode: ap.merchantCode || profile?.merchantCode || 'UNKNOWN',
+          merchantName: ap.merchantName || profile?.storeName || 'Unknown Merchant',
           productId: ap.id,
           productTitle: `${ap.title}${
             firstEntry.color || firstEntry.size
@@ -2724,8 +2727,8 @@ function applyAdminProductsOrderStockDelta(
     } else {
       appendStockLedgerRecord({
         type: mode,
-        merchantCode: ap.merchantCode || profile?.merchantCode || 'MC-101',
-        merchantName: ap.merchantName || profile?.storeName || "Sabbir's Store",
+        merchantCode: ap.merchantCode || profile?.merchantCode || 'UNKNOWN',
+        merchantName: ap.merchantName || profile?.storeName || 'Unknown Merchant',
         productId: ap.id,
         productTitle: ap.title,
         sku: ap.fullSku,
@@ -3170,8 +3173,9 @@ export function syncMerchantMemoToAdmin(
 ) {
   if (typeof window === 'undefined') return;
   try {
-    const merchantCode = (memo.merchantCode || profile.merchantCode || 'MC-101').trim();
-    const merchantName = (memo.merchantName || profile.storeName || "Sabbir's Store").trim();
+    const merchantCode = (memo.merchantCode || profile.merchantCode || '').trim();
+    if (!merchantCode) return;
+    const merchantName = (memo.merchantName || profile.storeName || `Merchant (${merchantCode})`).trim();
 
     const adminItem: SyncedAdminMemoItem = {
       id: memo.id,
@@ -3200,8 +3204,16 @@ export function syncMerchantMemoToAdmin(
     const updatedAdmin = [adminItem, ...filteredAdmin];
     localStorage.setItem(STORAGE_KEY_ADMIN_MEMOS, JSON.stringify(updatedAdmin));
 
-    // Also update merchant memos to ensure merchantCode and merchantName are retained
-    const storedMerchant = getStoredMerchantMemos();
+    // Also update scoped merchant memos storage to ensure merchantCode and merchantName are retained
+    const merchantMemosKey = getMerchantMemosKey(merchantCode);
+    let storedMerchant: ResellerMemo[] = [];
+    try {
+      const rawMerchantMemos = localStorage.getItem(merchantMemosKey);
+      const parsed = rawMerchantMemos ? JSON.parse(rawMerchantMemos) : [];
+      if (Array.isArray(parsed)) storedMerchant = parsed;
+    } catch {
+      storedMerchant = [];
+    }
     const filteredMerchant = storedMerchant.filter(
       (m) => m.id !== memo.id && m.code !== memo.code
     );
@@ -3210,7 +3222,7 @@ export function syncMerchantMemoToAdmin(
       merchantCode,
       merchantName,
     };
-    localStorage.setItem(STORAGE_KEY_MERCHANT_MEMOS, JSON.stringify([memoToStore, ...filteredMerchant]));
+    localStorage.setItem(merchantMemosKey, JSON.stringify([memoToStore, ...filteredMerchant]));
 
     // Dispatch global sync events
     window.dispatchEvent(new CustomEvent('fulfillio-warehouse-sync'));
@@ -3262,8 +3274,8 @@ export function getSyncedAdminMemos(baseMemos: SyncedAdminMemoItem[]): SyncedAdm
         id: mm.id,
         code: mm.code,
         resellerName: mm.resellerName || mName || 'Reseller Store',
-        merchantName: mName || "Sabbir's Store",
-        merchantCode: mCode || 'MC-101',
+        merchantName: mName || 'Unknown Merchant',
+        merchantCode: mCode || 'UNKNOWN',
         phone: mm.phone || '+880 1711-000000',
         address: mm.address || 'Dhaka, Bangladesh',
         paperSize: mm.paperSize === 'POS_80MM' ? '80mm POS Slip' : '4x6 Thermal Sticker',
@@ -4561,8 +4573,10 @@ export function mapDbOrderToWarehouseOrder(o: any): WarehousePipelineOrder {
     createdAt: o.createdAt ? new Date(o.createdAt).toLocaleString() : 'Today',
     createdAtIso: o.createdAt ? new Date(o.createdAt).toISOString() : undefined,
     dbStatus: o.status || undefined,
-    merchantCode: o.merchant?.merchantCode || 'MC-101',
-    merchantName: o.merchant?.businessName || "Sabbir's Store",
+    merchantCode: o.merchant?.merchantCode || o.merchantCode || 'UNKNOWN',
+    merchantName:
+      o.merchant?.businessName ||
+      (o.merchant?.merchantCode ? `Merchant (${o.merchant.merchantCode})` : 'Unknown Merchant'),
     customerName: o.customerName || 'Customer',
     customerPhone: o.customerPhone || '',
     customerAddress: o.customerAddress || '',
@@ -4581,7 +4595,7 @@ export function mapDbOrderToWarehouseOrder(o: any): WarehousePipelineOrder {
     stockAvailable: 15,
     items: mappedItems.length > 0 ? mappedItems : undefined,
     memoCode: o.memoCode || 'MEMO-DEFAULT',
-    resellerName: o.merchant?.businessName || "Sabbir's Store",
+    resellerName: o.merchant?.businessName || 'Merchant',
     resellerPhone: o.merchant?.phone || '',
     resellerAddress: o.merchant?.location || 'Dhaka, Bangladesh',
     resellerLogo: o.merchant?.logoUrl || undefined,
@@ -4797,8 +4811,8 @@ export function restoreOrderStockAndLogLedger(
           const newVarStock = v.stock + match.qty;
           appendStockLedgerRecord({
             type: 'RESTOCK',
-            merchantCode: ap.merchantCode || 'MC-101',
-            merchantName: ap.merchantName || "Sabbir's Store",
+            merchantCode: ap.merchantCode || 'UNKNOWN',
+            merchantName: ap.merchantName || 'Unknown Merchant',
             productId: ap.id,
             productTitle: `${ap.title} (${[match.color, match.size].filter(Boolean).join(' · ')})`,
             sku: v.variantSku || match.sku,
@@ -4831,8 +4845,8 @@ export function restoreOrderStockAndLogLedger(
         if (updatedVariants.length === 0) {
           appendStockLedgerRecord({
             type: 'RESTOCK',
-            merchantCode: ap.merchantCode || 'MC-101',
-            merchantName: ap.merchantName || "Sabbir's Store",
+            merchantCode: ap.merchantCode || 'UNKNOWN',
+            merchantName: ap.merchantName || 'Unknown Merchant',
             productId: ap.id,
             productTitle: ap.title,
             sku: ap.fullSku,

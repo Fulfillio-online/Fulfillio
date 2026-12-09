@@ -315,22 +315,49 @@ export class ShippingRepository {
     consignmentId?: string | null;
     invoice?: string | null;
   }) {
-    const orClauses: any[] = [];
-    if (refs.consignmentId) orClauses.push({ consignmentId: String(refs.consignmentId) });
-    if (refs.trackingCode) orClauses.push({ trackingCode: String(refs.trackingCode) });
-    if (refs.invoice) {
-      orClauses.push({ id: String(refs.invoice) });
-      orClauses.push({ externalOrderId: String(refs.invoice) });
-    }
-    if (orClauses.length === 0) return null;
+    const providerScope = refs.provider ? { courierProvider: refs.provider as any } : {};
 
-    return this.prisma.order.findFirst({
-      where: {
-        ...(refs.provider ? { courierProvider: refs.provider as any } : {}),
-        OR: orClauses,
-      },
-      include: { items: true },
-    });
+    // 1. Prioritize globally/courier-unique identifiers before falling back to non-unique invoice/externalOrderId
+    if (refs.consignmentId) {
+      const byConsignment = await this.prisma.order.findFirst({
+        where: { ...providerScope, consignmentId: String(refs.consignmentId) },
+        include: { items: true },
+      });
+      if (byConsignment) return byConsignment;
+    }
+
+    if (refs.trackingCode) {
+      const byTracking = await this.prisma.order.findFirst({
+        where: { ...providerScope, trackingCode: String(refs.trackingCode) },
+        include: { items: true },
+      });
+      if (byTracking) return byTracking;
+    }
+
+    if (refs.invoice) {
+      const invoiceRef = String(refs.invoice);
+      const byId = await this.prisma.order.findFirst({
+        where: { ...providerScope, id: invoiceRef },
+        include: { items: true },
+      });
+      if (byId) return byId;
+
+      const matches = await this.prisma.order.findMany({
+        where: { ...providerScope, externalOrderId: invoiceRef },
+        include: { items: true },
+        take: 2,
+      });
+      if (matches.length === 1) {
+        return matches[0];
+      }
+      if (matches.length > 1) {
+        console.warn(
+          `[ShippingRepository] Ambiguous courier webhook invoice '${invoiceRef}' matched multiple orders without unique consignmentId/trackingCode; ignoring to prevent cross-merchant misattribution.`,
+        );
+      }
+    }
+
+    return null;
   }
 
   async updateOrderFromCourierEvent(
