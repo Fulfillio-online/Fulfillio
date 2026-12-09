@@ -5,13 +5,12 @@ import { useMerchant } from '@/features/merchant/portal/MerchantContext';
 import { MerchantApiKeysTab } from '@/features/merchant/portal/components/tabs/MerchantApiKeysTab';
 
 export default function MerchantApiKeysPage() {
-  const { profile, updateProfile, showToast } = useMerchant();
+  const { profile, showToast } = useMerchant();
 
   return (
     <MerchantApiKeysTab
-      apiKey={profile.apiKey}
+      merchantCode={profile.merchantCode}
       webhookUrl={profile.webhookUrl}
-      onSaveWebhook={(url: string) => updateProfile({ webhookUrl: url })}
       onTriggerToast={showToast}
     />
   );

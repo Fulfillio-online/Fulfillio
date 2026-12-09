@@ -127,4 +127,93 @@ export class AuthRepository {
       data: { apiKeyHash },
     });
   }
+
+  async resolveMerchantByIdOrCode(idOrCode: string) {
+    const clean = (idOrCode || '').trim();
+    if (!clean) return null;
+    return this.prisma.merchant.findFirst({
+      where: {
+        OR: [
+          { id: clean },
+          { merchantCode: { equals: clean, mode: 'insensitive' } },
+        ],
+      },
+      select: {
+        id: true,
+        merchantCode: true,
+        status: true,
+        apiKeyHash: true,
+      },
+    });
+  }
+
+  async listMerchantApiKeys(merchantId: string) {
+    return this.prisma.merchantApiKey.findMany({
+      where: { merchantId },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async countActiveMerchantApiKeys(merchantId: string) {
+    return this.prisma.merchantApiKey.count({
+      where: {
+        merchantId,
+        isActive: true,
+        revokedAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+      },
+    });
+  }
+
+  async createMerchantApiKey(data: {
+    merchantId: string;
+    name: string;
+    keyPrefix: string;
+    keyLast4: string;
+    keyHash: string;
+    encryptedKey: string;
+    expiresAt: Date | null;
+  }) {
+    return this.prisma.merchantApiKey.create({
+      data,
+    });
+  }
+
+  async findMerchantApiKeyById(merchantId: string, keyId: string) {
+    return this.prisma.merchantApiKey.findFirst({
+      where: { id: keyId, merchantId },
+    });
+  }
+
+  async rotateMerchantApiKey(
+    merchantId: string,
+    keyId: string,
+    data: {
+      keyPrefix: string;
+      keyLast4: string;
+      keyHash: string;
+      encryptedKey: string;
+    },
+  ) {
+    return this.prisma.merchantApiKey.update({
+      where: { id: keyId, merchantId },
+      data,
+    });
+  }
+
+  async revokeMerchantApiKey(merchantId: string, keyId: string) {
+    return this.prisma.merchantApiKey.update({
+      where: { id: keyId, merchantId },
+      data: {
+        isActive: false,
+        revokedAt: new Date(),
+      },
+    });
+  }
+
+  async deleteMerchantApiKey(merchantId: string, keyId: string) {
+    return this.prisma.merchantApiKey.delete({
+      where: { id: keyId, merchantId },
+    });
+  }
 }

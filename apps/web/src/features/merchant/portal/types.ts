@@ -1,4 +1,21 @@
 import type { ProductPendingEditInfo } from '@/lib/productRevision';
+import type {
+  MerchantApiKeyStatus,
+  MerchantApiKeyDto,
+  MerchantApiKeyListResponseDto,
+  MerchantApiKeySecretResponseDto,
+  MerchantWebhookConfigDto,
+  MerchantWebhookDeliveryLogDto,
+} from '@fulfillio/contracts';
+
+export type {
+  MerchantApiKeyStatus,
+  MerchantApiKeyDto,
+  MerchantApiKeyListResponseDto,
+  MerchantApiKeySecretResponseDto,
+  MerchantWebhookConfigDto,
+  MerchantWebhookDeliveryLogDto,
+};
 
 export type MerchantTab =
   | 'overview'
@@ -309,4 +326,48 @@ export interface MerchantWebhookLog {
   httpCode: number;
   payloadSummary: string;
   timestamp: string;
+}
+
+export type CreateMerchantApiKeyResponseDto = MerchantApiKeyDto & {
+  apiKey: string;
+  prefix: string;
+  note?: string;
+};
+
+export type RotateMerchantApiKeyResponseDto = MerchantApiKeyDto & {
+  apiKey: string;
+  prefix: string;
+};
+
+export interface DeleteMerchantApiKeyResponseDto {
+  deleted: boolean;
+  id: string;
+}
+
+export interface MerchantWebhookSecretResponseDto {
+  webhookSecret: string;
+  webhookSecretMasked: string;
+}
+
+export interface SaveMerchantWebhookResponseDto {
+  success: boolean;
+  webhookUrl: string | null;
+  webhookSecret?: string | null;
+  webhookSecretMasked?: string | null;
+  hasWebhookSecret: boolean;
+  secretRotated?: boolean;
+  note?: string;
+}
+
+export interface RotateMerchantWebhookSecretResponseDto {
+  success: boolean;
+  webhookUrl: string | null;
+  webhookSecret: string;
+  webhookSecretMasked: string;
+  hasWebhookSecret: boolean;
+}
+
+export interface TestWebhookPingResponseDto {
+  success: boolean;
+  deliveryLog: MerchantWebhookDeliveryLogDto;
 }

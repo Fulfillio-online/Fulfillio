@@ -1,5 +1,8 @@
+import { Type } from 'class-transformer';
 import {
   IsEmail,
+  IsIn,
+  IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -65,6 +68,17 @@ export class GenerateApiKeyDto {
   @IsOptional()
   @IsString()
   merchantCode?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  name?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @IsIn([30, 90, 365])
+  expiresInDays?: number | null;
 }
 
 export class RefreshTokenDto {

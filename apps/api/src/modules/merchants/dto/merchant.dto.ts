@@ -197,4 +197,8 @@ export class ConfigureWebhookDto {
   @IsNotEmpty()
   @IsUrl({ require_protocol: true }, { message: 'webhookUrl must be a valid URL with protocol (http/https)' })
   webhookUrl: string;
+
+  @IsOptional()
+  @IsBoolean()
+  rotateSecret?: boolean;
 }

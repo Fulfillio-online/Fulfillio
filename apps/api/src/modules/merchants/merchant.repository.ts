@@ -168,4 +168,46 @@ export class MerchantRepository {
       memoTemplates,
     };
   }
+
+  async findWebhookDeliveryLogs(merchantId: string, limit = 25) {
+    return this.prisma.webhookDeliveryLog.findMany({
+      where: { merchantId },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+    });
+  }
+
+  async createWebhookDeliveryLog(data: {
+    merchantId: string;
+    event: string;
+    payload: any;
+    endpointUrl: string;
+    attempts: number;
+    statusCode: number | null;
+    responseBody: string | null;
+    isSuccess: boolean;
+    failedReason: string | null;
+    nextRetryAt?: Date | null;
+  }) {
+    return this.prisma.webhookDeliveryLog.create({
+      data,
+    });
+  }
+
+  async findActiveApiKeyHashes(merchantId: string): Promise<string[]> {
+    const model = (this.prisma as any).merchantApiKey;
+    if (!model?.findMany) {
+      return [];
+    }
+    const rows = await model.findMany({
+      where: { merchantId, isActive: true },
+      select: { keyHash: true },
+    });
+    if (!Array.isArray(rows)) {
+      return [];
+    }
+    return rows
+      .map((row: any) => row?.keyHash)
+      .filter((hash: unknown): hash is string => typeof hash === 'string' && hash.length > 0);
+  }
 }

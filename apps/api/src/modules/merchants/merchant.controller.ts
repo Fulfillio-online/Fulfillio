@@ -14,6 +14,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { JwtOrApiKeyGuard } from '../auth/guards/jwt-or-api-key.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { RateLimit } from '../../common/decorators/rate-limit.decorator';
 import { requireScopedMerchant } from '../../common/utils/tenant-scope.util';
 import { UserRole, MerchantStatus } from '@fulfillio/contracts';
 import {
@@ -196,6 +197,35 @@ export class MerchantController {
   }
 
   /**
+   * Get masked webhook configuration (JWT session only)
+   */
+  @Get('webhooks')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
+  async getWebhookConfig(
+    @Request() req: any,
+    @Query('merchantCode') merchantCode?: string,
+  ) {
+    const scopedMerchant = requireScopedMerchant(req, merchantCode);
+    return this.merchantService.getWebhookConfig(scopedMerchant);
+  }
+
+  /**
+   * Reveal webhook signing secret (JWT session only, rate-limited)
+   */
+  @Get('webhooks/secret')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
+  @RateLimit({ limit: 30, windowMs: 60_000, scope: 'merchants:webhook-secret' })
+  async revealWebhookSecret(
+    @Request() req: any,
+    @Query('merchantCode') merchantCode?: string,
+  ) {
+    const scopedMerchant = requireScopedMerchant(req, merchantCode);
+    return this.merchantService.revealWebhookSecret(scopedMerchant);
+  }
+
+  /**
    * Configure outbound webhook URL (JWT session only — protected against SSRF)
    */
   @Post('webhooks')
@@ -203,7 +233,67 @@ export class MerchantController {
   @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
   async configureWebhook(@Request() req: any, @Body() body: ConfigureWebhookDto) {
     const scopedMerchant = requireScopedMerchant(req, body?.merchantId || body?.merchantCode);
-    return this.merchantService.configureWebhook(scopedMerchant, body.webhookUrl);
+    return this.merchantService.configureWebhook(
+      scopedMerchant,
+      body.webhookUrl,
+      Boolean(body.rotateSecret),
+    );
+  }
+
+  /**
+   * Rotate webhook signing secret (JWT session only, rate-limited)
+   */
+  @Post('webhooks/rotate-secret')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
+  @RateLimit({ limit: 10, windowMs: 60_000, scope: 'merchants:webhook-rotate' })
+  async rotateWebhookSecret(
+    @Request() req: any,
+    @Body() body?: { merchantId?: string; merchantCode?: string },
+    @Query('merchantCode') merchantCode?: string,
+  ) {
+    const scopedMerchant = requireScopedMerchant(
+      req,
+      body?.merchantId || body?.merchantCode || merchantCode,
+    );
+    return this.merchantService.rotateWebhookSecret(scopedMerchant);
+  }
+
+  /**
+   * List recent webhook delivery logs (JWT session only)
+   */
+  @Get('webhooks/logs')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
+  async listWebhookLogs(
+    @Request() req: any,
+    @Query('merchantCode') merchantCode?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const scopedMerchant = requireScopedMerchant(req, merchantCode);
+    return this.merchantService.listWebhookLogs(
+      scopedMerchant,
+      limit ? parseInt(limit, 10) : 25,
+    );
+  }
+
+  /**
+   * Send a signed test ping to the configured webhook endpoint (JWT session only, rate-limited)
+   */
+  @Post('webhooks/test')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
+  @RateLimit({ limit: 10, windowMs: 60_000, scope: 'merchants:webhook-test' })
+  async sendTestWebhookPing(
+    @Request() req: any,
+    @Body() body?: { merchantId?: string; merchantCode?: string },
+    @Query('merchantCode') merchantCode?: string,
+  ) {
+    const scopedMerchant = requireScopedMerchant(
+      req,
+      body?.merchantId || body?.merchantCode || merchantCode,
+    );
+    return this.merchantService.sendTestWebhookPing(scopedMerchant);
   }
 
   @Get('dashboard')

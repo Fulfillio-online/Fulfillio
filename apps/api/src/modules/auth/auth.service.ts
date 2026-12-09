@@ -4,6 +4,7 @@ import {
   ConflictException,
   ForbiddenException,
   BadRequestException,
+  NotFoundException,
   Optional,
   Logger,
 } from '@nestjs/common';
@@ -12,10 +13,17 @@ import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
 import { AuthRepository } from './auth.repository';
-import { UserRole } from '@fulfillio/contracts';
+import {
+  MerchantApiKeyDto,
+  MerchantApiKeyListResponseDto,
+  MerchantApiKeySecretResponseDto,
+  MerchantApiKeyStatus,
+  UserRole,
+} from '@fulfillio/contracts';
 import { getJwtAccessSecret, getJwtRefreshSecret } from './jwt-secret.util';
 import { RedisService } from '../../redis/redis.service';
 import { getApiKeyCacheKey } from './guards/api-key-lookup.util';
+import { encryptString, decryptString } from '../../common/utils/credential-cipher.util';
 import {
   computeRemainingTokenTtlMs,
   isTokenJtiRevoked,
@@ -24,6 +32,7 @@ import {
 } from './token-revocation.util';
 
 const VALID_EXPIRY_REGEX = /^\d+\s*(ms|s|m|h|d|w|y)?$/i;
+const MAX_ACTIVE_API_KEYS = 10;
 
 @Injectable()
 export class AuthService {
@@ -365,32 +374,222 @@ export class AuthService {
     };
   }
 
-  /**
-   * Generate a scoped API key for a merchant store integration
-   */
-  async generateApiKey(merchantId?: string) {
-    if (!merchantId) {
-      throw new BadRequestException('A valid merchant account is required to generate an API key.');
+  private async resolveScopedMerchantOrThrow(merchantIdOrCode?: string) {
+    const clean = typeof merchantIdOrCode === 'string' ? merchantIdOrCode.trim() : '';
+    if (!clean) {
+      throw new BadRequestException('A valid merchant account is required for API key management.');
     }
-    const previousHash =
-      typeof this.authRepo.getMerchantApiKeyHash === 'function'
-        ? await this.authRepo.getMerchantApiKeyHash(merchantId).catch(() => null)
-        : null;
+    const merchant = await this.authRepo.resolveMerchantByIdOrCode(clean);
+    if (!merchant) {
+      throw new NotFoundException('Merchant account not found.');
+    }
+    return merchant;
+  }
 
-    const rawKey = `ful_live_${crypto.randomBytes(24).toString('hex')}`;
-    const apiKeyHash = crypto.createHash('sha256').update(rawKey).digest('hex');
-
-    await this.authRepo.updateMerchantApiKey(merchantId, apiKeyHash);
-
-    if (previousHash) {
-      await this.redis?.del(getApiKeyCacheKey(previousHash));
+  private toApiKeyDto(record: any): MerchantApiKeyDto {
+    let status: MerchantApiKeyStatus;
+    if (!record.isActive || record.revokedAt) {
+      status = 'REVOKED';
+    } else if (record.expiresAt && new Date(record.expiresAt).getTime() <= Date.now()) {
+      status = 'EXPIRED';
+    } else {
+      status = 'ACTIVE';
     }
 
     return {
+      id: record.id,
+      name: record.name,
+      keyPrefix: record.keyPrefix,
+      keyLast4: record.keyLast4,
+      maskedKey: `${record.keyPrefix}••••••••${record.keyLast4}`,
+      status,
+      isActive: Boolean(record.isActive),
+      expiresAt: record.expiresAt ? new Date(record.expiresAt).toISOString() : null,
+      lastUsedAt: record.lastUsedAt ? new Date(record.lastUsedAt).toISOString() : null,
+      revokedAt: record.revokedAt ? new Date(record.revokedAt).toISOString() : null,
+      createdAt: record.createdAt ? new Date(record.createdAt).toISOString() : new Date().toISOString(),
+      updatedAt: record.updatedAt ? new Date(record.updatedAt).toISOString() : new Date().toISOString(),
+    };
+  }
+
+  async listApiKeys(merchantIdOrCode?: string): Promise<MerchantApiKeyListResponseDto> {
+    const merchant = await this.resolveScopedMerchantOrThrow(merchantIdOrCode);
+    const [records, activeCount] = await Promise.all([
+      this.authRepo.listMerchantApiKeys(merchant.id),
+      this.authRepo.countActiveMerchantApiKeys(merchant.id),
+    ]);
+
+    return {
+      items: records.map((record: any) => this.toApiKeyDto(record)),
+      activeCount,
+      maxActiveKeys: MAX_ACTIVE_API_KEYS,
+      legacyKeyActive: Boolean(merchant.apiKeyHash),
+    };
+  }
+
+  /**
+   * Generate a scoped API key for a merchant store integration
+   */
+  async generateApiKey(
+    merchantIdOrCode?: string,
+    dto?: { name?: string; expiresInDays?: number | null },
+  ): Promise<MerchantApiKeyDto & { apiKey: string; prefix: string; note: string }> {
+    if (
+      typeof this.authRepo.resolveMerchantByIdOrCode !== 'function' ||
+      typeof this.authRepo.createMerchantApiKey !== 'function'
+    ) {
+      const cleanId = typeof merchantIdOrCode === 'string' ? merchantIdOrCode.trim() : '';
+      if (!cleanId) {
+        throw new BadRequestException('A valid merchant account is required to generate an API key.');
+      }
+      const previousHash =
+        typeof this.authRepo.getMerchantApiKeyHash === 'function'
+          ? await this.authRepo.getMerchantApiKeyHash(cleanId).catch(() => null)
+          : null;
+      const rawKey = `ful_live_${crypto.randomBytes(24).toString('hex')}`;
+      const apiKeyHash = crypto.createHash('sha256').update(rawKey).digest('hex');
+      await this.authRepo.updateMerchantApiKey(cleanId, apiKeyHash);
+      if (previousHash) {
+        await this.redis?.del(getApiKeyCacheKey(previousHash));
+      }
+      return {
+        apiKey: rawKey,
+        prefix: rawKey.slice(0, 13),
+        createdAt: new Date().toISOString(),
+        note: 'Store this key safely; it will not be displayed again.',
+      } as any;
+    }
+
+    const merchant = await this.resolveScopedMerchantOrThrow(merchantIdOrCode);
+    const [activeCount, existingList] = await Promise.all([
+      this.authRepo.countActiveMerchantApiKeys(merchant.id),
+      this.authRepo.listMerchantApiKeys(merchant.id),
+    ]);
+
+    if (activeCount >= MAX_ACTIVE_API_KEYS) {
+      throw new BadRequestException('Maximum of 10 active API keys allowed per merchant.');
+    }
+
+    const name = dto?.name?.trim()
+      ? dto.name.trim()
+      : `Production Key #${existingList.length + 1}`;
+    const expiresAt = dto?.expiresInDays
+      ? new Date(Date.now() + dto.expiresInDays * 86_400_000)
+      : null;
+
+    const rawKey = `ful_live_${crypto.randomBytes(24).toString('hex')}`;
+    const keyPrefix = rawKey.slice(0, 13);
+    const keyLast4 = rawKey.slice(-4);
+    const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex');
+    const encryptedKey = encryptString(rawKey)!;
+
+    const created = await this.authRepo.createMerchantApiKey({
+      merchantId: merchant.id,
+      name,
+      keyPrefix,
+      keyLast4,
+      keyHash,
+      encryptedKey,
+      expiresAt,
+    });
+
+    return {
+      ...this.toApiKeyDto(created),
       apiKey: rawKey,
-      prefix: rawKey.slice(0, 13),
-      createdAt: new Date().toISOString(),
-      note: 'Store this key safely; it will not be displayed again.',
+      prefix: keyPrefix,
+      note: 'Key saved securely (AES-256-GCM encrypted). You can reveal or rotate it anytime from the Merchant Portal.',
+    };
+  }
+
+  async revealApiKey(
+    merchantIdOrCode: string | undefined,
+    keyId: string,
+  ): Promise<MerchantApiKeySecretResponseDto> {
+    const merchant = await this.resolveScopedMerchantOrThrow(merchantIdOrCode);
+    const record = await this.authRepo.findMerchantApiKeyById(merchant.id, keyId);
+    if (!record) {
+      throw new NotFoundException('API key not found.');
+    }
+    if (!record.isActive || record.revokedAt) {
+      throw new BadRequestException('Revoked API keys cannot be revealed.');
+    }
+
+    const plainKey = decryptString(record.encryptedKey);
+    if (!plainKey) {
+      throw new NotFoundException('API key secret could not be decrypted.');
+    }
+
+    const dto = this.toApiKeyDto(record);
+    return {
+      id: dto.id,
+      name: dto.name,
+      apiKey: plainKey,
+      maskedKey: dto.maskedKey,
+      status: dto.status,
+    };
+  }
+
+  async rotateApiKey(merchantIdOrCode: string | undefined, keyId: string) {
+    const merchant = await this.resolveScopedMerchantOrThrow(merchantIdOrCode);
+    const record = await this.authRepo.findMerchantApiKeyById(merchant.id, keyId);
+    if (!record) {
+      throw new NotFoundException('API key not found.');
+    }
+    if (!record.isActive || record.revokedAt) {
+      throw new BadRequestException('Revoked API keys cannot be rotated.');
+    }
+
+    const rawKey = `ful_live_${crypto.randomBytes(24).toString('hex')}`;
+    const keyPrefix = rawKey.slice(0, 13);
+    const keyLast4 = rawKey.slice(-4);
+    const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex');
+    const encryptedKey = encryptString(rawKey)!;
+
+    const updated = await this.authRepo.rotateMerchantApiKey(merchant.id, keyId, {
+      keyPrefix,
+      keyLast4,
+      keyHash,
+      encryptedKey,
+    });
+
+    await this.redis?.del(getApiKeyCacheKey(record.keyHash)).catch(() => {});
+
+    return {
+      ...this.toApiKeyDto(updated),
+      apiKey: rawKey,
+      prefix: keyPrefix,
+    };
+  }
+
+  async revokeApiKey(merchantIdOrCode: string | undefined, keyId: string): Promise<MerchantApiKeyDto> {
+    const merchant = await this.resolveScopedMerchantOrThrow(merchantIdOrCode);
+    const record = await this.authRepo.findMerchantApiKeyById(merchant.id, keyId);
+    if (!record) {
+      throw new NotFoundException('API key not found.');
+    }
+
+    let updated = record;
+    if (record.isActive) {
+      updated = await this.authRepo.revokeMerchantApiKey(merchant.id, keyId);
+      await this.redis?.del(getApiKeyCacheKey(record.keyHash)).catch(() => {});
+    }
+
+    return this.toApiKeyDto(updated);
+  }
+
+  async deleteApiKey(merchantIdOrCode: string | undefined, keyId: string) {
+    const merchant = await this.resolveScopedMerchantOrThrow(merchantIdOrCode);
+    const record = await this.authRepo.findMerchantApiKeyById(merchant.id, keyId);
+    if (!record) {
+      throw new NotFoundException('API key not found.');
+    }
+
+    await this.authRepo.deleteMerchantApiKey(merchant.id, keyId);
+    await this.redis?.del(getApiKeyCacheKey(record.keyHash)).catch(() => {});
+
+    return {
+      deleted: true,
+      id: keyId,
     };
   }
 }

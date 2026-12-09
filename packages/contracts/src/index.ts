@@ -947,4 +947,60 @@ export interface AssignOrderStaffDto {
   notes?: string;
 }
 
+// ============================================================================
+// MERCHANT API KEYS & WEBHOOK CONFIGURATION
+// ============================================================================
+
+export type MerchantApiKeyStatus = 'ACTIVE' | 'REVOKED' | 'EXPIRED';
+
+export interface MerchantApiKeyDto {
+  id: string;
+  name: string;
+  keyPrefix: string;
+  keyLast4: string;
+  maskedKey: string;
+  status: MerchantApiKeyStatus;
+  isActive: boolean;
+  expiresAt?: string | null;
+  lastUsedAt?: string | null;
+  revokedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MerchantApiKeyListResponseDto {
+  items: MerchantApiKeyDto[];
+  activeCount: number;
+  maxActiveKeys: number;
+  legacyKeyActive: boolean;
+}
+
+export interface MerchantApiKeySecretResponseDto {
+  id: string;
+  name: string;
+  apiKey: string;
+  maskedKey: string;
+  status: MerchantApiKeyStatus;
+}
+
+export interface MerchantWebhookConfigDto {
+  webhookUrl: string | null;
+  hasWebhookSecret: boolean;
+  webhookSecretMasked: string | null;
+}
+
+export interface MerchantWebhookDeliveryLogDto {
+  id: string;
+  event: string;
+  endpointUrl: string;
+  attempts: number;
+  statusCode?: number | null;
+  responseBody?: string | null;
+  isSuccess: boolean;
+  failedReason?: string | null;
+  nextRetryAt?: string | null;
+  createdAt: string;
+}
+
+
 

@@ -195,10 +195,34 @@ model Merchant {
   auditLogs        InventoryAuditLog[]
   webhookDeliveryLogs WebhookDeliveryLog[]
   financeEntries   CompanyFinanceEntry[]
+  apiKeys          MerchantApiKey[]
 
   @@index([status])
   @@index([apiKeyHash])
   @@map("merchants")
+}
+
+model MerchantApiKey {
+  id           String    @id @default(uuid())
+  merchantId   String
+  name         String
+  keyPrefix    String
+  keyLast4     String
+  keyHash      String    @unique
+  encryptedKey String    @db.Text
+  isActive     Boolean   @default(true)
+  expiresAt    DateTime?
+  lastUsedAt   DateTime?
+  revokedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, isActive])
+  @@index([merchantId, createdAt])
+  @@index([keyHash])
+  @@map("merchant_api_keys")
 }
 
 model User {

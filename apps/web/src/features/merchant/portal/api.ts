@@ -9,8 +9,19 @@ import {
   OrderLineItem,
   MerchantProductItem,
   MerchantProfileData,
-  MerchantWebhookLog,
   ResellerMemo,
+  MerchantApiKeyDto,
+  MerchantApiKeyListResponseDto,
+  MerchantApiKeySecretResponseDto,
+  MerchantWebhookConfigDto,
+  MerchantWebhookDeliveryLogDto,
+  CreateMerchantApiKeyResponseDto,
+  RotateMerchantApiKeyResponseDto,
+  DeleteMerchantApiKeyResponseDto,
+  MerchantWebhookSecretResponseDto,
+  SaveMerchantWebhookResponseDto,
+  RotateMerchantWebhookSecretResponseDto,
+  TestWebhookPingResponseDto,
 } from './types';
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
@@ -845,20 +856,163 @@ export const merchantApi = {
     }
   },
 
-  async getWebhookLogs(): Promise<MerchantWebhookLog[]> {
-    return [];
+  async getApiKeys(merchantCode?: string): Promise<MerchantApiKeyListResponseDto> {
+    const code = resolveMerchantCode(merchantCode);
+    return apiRequest<MerchantApiKeyListResponseDto>(
+      `/auth/api-keys?merchantCode=${encodeURIComponent(code)}`,
+      {},
+      code
+    );
+  },
+
+  async createApiKey(
+    payload: { name?: string; expiresInDays?: number | null },
+    merchantCode?: string
+  ): Promise<CreateMerchantApiKeyResponseDto> {
+    const code = resolveMerchantCode(merchantCode);
+    return apiRequest<CreateMerchantApiKeyResponseDto>(
+      '/auth/api-keys',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          ...(payload.name?.trim() ? { name: payload.name.trim() } : {}),
+          expiresInDays: payload.expiresInDays ?? null,
+          merchantCode: code,
+        }),
+      },
+      code
+    );
+  },
+
+  async revealApiKey(
+    keyId: string,
+    merchantCode?: string
+  ): Promise<MerchantApiKeySecretResponseDto> {
+    const code = resolveMerchantCode(merchantCode);
+    return apiRequest<MerchantApiKeySecretResponseDto>(
+      `/auth/api-keys/${encodeURIComponent(keyId)}/reveal?merchantCode=${encodeURIComponent(code)}`,
+      {},
+      code
+    );
+  },
+
+  async rotateApiKey(
+    keyId: string,
+    merchantCode?: string
+  ): Promise<RotateMerchantApiKeyResponseDto> {
+    const code = resolveMerchantCode(merchantCode);
+    return apiRequest<RotateMerchantApiKeyResponseDto>(
+      `/auth/api-keys/${encodeURIComponent(keyId)}/rotate?merchantCode=${encodeURIComponent(code)}`,
+      { method: 'POST' },
+      code
+    );
+  },
+
+  async revokeApiKey(
+    keyId: string,
+    merchantCode?: string
+  ): Promise<MerchantApiKeyDto> {
+    const code = resolveMerchantCode(merchantCode);
+    return apiRequest<MerchantApiKeyDto>(
+      `/auth/api-keys/${encodeURIComponent(keyId)}/revoke?merchantCode=${encodeURIComponent(code)}`,
+      { method: 'PATCH' },
+      code
+    );
+  },
+
+  async deleteApiKey(
+    keyId: string,
+    merchantCode?: string
+  ): Promise<DeleteMerchantApiKeyResponseDto> {
+    const code = resolveMerchantCode(merchantCode);
+    return apiRequest<DeleteMerchantApiKeyResponseDto>(
+      `/auth/api-keys/${encodeURIComponent(keyId)}?merchantCode=${encodeURIComponent(code)}`,
+      { method: 'DELETE' },
+      code
+    );
+  },
+
+  async getWebhookConfig(merchantCode?: string): Promise<MerchantWebhookConfigDto> {
+    const code = resolveMerchantCode(merchantCode);
+    return apiRequest<MerchantWebhookConfigDto>(
+      `/merchants/webhooks?merchantCode=${encodeURIComponent(code)}`,
+      {},
+      code
+    );
+  },
+
+  async revealWebhookSecret(merchantCode?: string): Promise<MerchantWebhookSecretResponseDto> {
+    const code = resolveMerchantCode(merchantCode);
+    return apiRequest<MerchantWebhookSecretResponseDto>(
+      `/merchants/webhooks/secret?merchantCode=${encodeURIComponent(code)}`,
+      {},
+      code
+    );
+  },
+
+  async saveWebhookConfig(
+    webhookUrl: string,
+    rotateSecret = false,
+    merchantCode?: string
+  ): Promise<SaveMerchantWebhookResponseDto> {
+    const code = resolveMerchantCode(merchantCode);
+    return apiRequest<SaveMerchantWebhookResponseDto>(
+      '/merchants/webhooks',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          webhookUrl,
+          rotateSecret,
+          merchantCode: code,
+        }),
+      },
+      code
+    );
+  },
+
+  async rotateWebhookSecret(
+    merchantCode?: string
+  ): Promise<RotateMerchantWebhookSecretResponseDto> {
+    const code = resolveMerchantCode(merchantCode);
+    return apiRequest<RotateMerchantWebhookSecretResponseDto>(
+      '/merchants/webhooks/rotate-secret',
+      {
+        method: 'POST',
+        body: JSON.stringify({ merchantCode: code }),
+      },
+      code
+    );
+  },
+
+  async getWebhookLogs(
+    merchantCode?: string,
+    limit = 25
+  ): Promise<MerchantWebhookDeliveryLogDto[]> {
+    const code = resolveMerchantCode(merchantCode);
+    const remote = await apiRequest<MerchantWebhookDeliveryLogDto[]>(
+      `/merchants/webhooks/logs?merchantCode=${encodeURIComponent(code)}&limit=${encodeURIComponent(String(limit))}`,
+      {},
+      code
+    );
+    return Array.isArray(remote) ? remote : [];
+  },
+
+  async sendTestWebhookPing(merchantCode?: string): Promise<TestWebhookPingResponseDto> {
+    const code = resolveMerchantCode(merchantCode);
+    return apiRequest<TestWebhookPingResponseDto>(
+      '/merchants/webhooks/test',
+      {
+        method: 'POST',
+        body: JSON.stringify({ merchantCode: code }),
+      },
+      code,
+      15000
+    );
   },
 
   async saveWebhookUrl(webhookUrl: string, merchantCode?: string): Promise<boolean> {
     try {
-      await apiRequest<any>(
-        '/merchants/webhooks',
-        {
-          method: 'POST',
-          body: JSON.stringify({ webhookUrl }),
-        },
-        merchantCode
-      );
+      await this.saveWebhookConfig(webhookUrl, false, merchantCode);
       return true;
     } catch {
       return false;

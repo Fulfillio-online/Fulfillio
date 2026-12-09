@@ -1,9 +1,18 @@
 import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { MerchantRepository } from './merchant.repository';
-import { MerchantStatus } from '@fulfillio/contracts';
+import {
+  MerchantStatus,
+  MerchantWebhookConfigDto,
+  MerchantWebhookDeliveryLogDto,
+} from '@fulfillio/contracts';
 import { validateOutboundWebhookUrl } from '../../common/utils/webhook-url.util';
 import { assertSafeWebOrMediaUrl } from '../../common/utils/url-safety.util';
+import {
+  encryptString,
+  maskSecret,
+  resolveEncryptedOrPlaintextSecret,
+} from '../../common/utils/credential-cipher.util';
 import { RedisService } from '../../redis/redis.service';
 import { getApiKeyCacheKey } from '../auth/guards/api-key-lookup.util';
 
@@ -465,6 +474,47 @@ export class MerchantService {
     return this.sanitizeMerchant(updated);
   }
 
+  private async clearMerchantApiKeyCaches(
+    merchantId: string,
+    legacyApiKeyHash?: string | null,
+  ): Promise<void> {
+    if (!this.redis) return;
+    const hashes = new Set<string>();
+    if (legacyApiKeyHash) {
+      hashes.add(legacyApiKeyHash);
+    }
+    const activeHashes =
+      typeof this.merchantRepository.findActiveApiKeyHashes === 'function'
+        ? await this.merchantRepository.findActiveApiKeyHashes(merchantId)
+        : [];
+    for (const hash of activeHashes) {
+      if (hash) hashes.add(hash);
+    }
+    await Promise.all(
+      Array.from(hashes).map((hash) => this.redis!.del(getApiKeyCacheKey(hash))),
+    );
+  }
+
+  private serializeWebhookDeliveryLog(log: any): MerchantWebhookDeliveryLogDto {
+    return {
+      id: log.id,
+      event: log.event,
+      endpointUrl: log.endpointUrl,
+      attempts: log.attempts,
+      statusCode: log.statusCode ?? null,
+      responseBody: log.responseBody ?? null,
+      isSuccess: Boolean(log.isSuccess),
+      failedReason: log.failedReason ?? null,
+      nextRetryAt: log.nextRetryAt
+        ? log.nextRetryAt instanceof Date
+          ? log.nextRetryAt.toISOString()
+          : String(log.nextRetryAt)
+        : null,
+      createdAt:
+        log.createdAt instanceof Date ? log.createdAt.toISOString() : String(log.createdAt),
+    };
+  }
+
   /**
    * Super Admin: Approve/Suspend merchant & set custom 3PL fee rates
    */
@@ -485,33 +535,216 @@ export class MerchantService {
     });
     if (payload.status) {
       await this.redis?.del(`auth:merchant:status:${updated.id}`);
-    }
-    if (updated?.apiKeyHash) {
+      await this.clearMerchantApiKeyCaches(updated.id, updated.apiKeyHash);
+    } else if (updated?.apiKeyHash) {
       await this.redis?.del(getApiKeyCacheKey(updated.apiKeyHash));
     }
     return this.sanitizeMerchant(updated);
   }
 
   /**
-   * Configure webhook subscription URL and generate HMAC signing secret
+   * Configure webhook subscription URL and encrypted HMAC signing secret
    */
-  async configureWebhook(merchantId: string, webhookUrl: string) {
-    const safeWebhookUrl = await validateOutboundWebhookUrl(webhookUrl);
-    const webhookSecret = `whsec_${crypto.randomBytes(20).toString('hex')}`;
-
-    const merchant = await this.merchantRepository.update(merchantId, {
-      webhookUrl: safeWebhookUrl,
-      webhookSecret,
-    });
-    if (merchant?.apiKeyHash) {
-      await this.redis?.del(getApiKeyCacheKey(merchant.apiKeyHash));
+  async configureWebhook(
+    merchantIdOrCode: string,
+    webhookUrl: string,
+    rotateSecret = false,
+  ) {
+    const hasLookup = typeof this.merchantRepository.findByIdOrCode === 'function';
+    const existing = hasLookup
+      ? await this.merchantRepository.findByIdOrCode(merchantIdOrCode)
+      : null;
+    if (hasLookup && !existing) {
+      throw new NotFoundException(`Merchant '${merchantIdOrCode}' not found`);
     }
+
+    const safeWebhookUrl = await validateOutboundWebhookUrl(webhookUrl);
+    const existingSecret = resolveEncryptedOrPlaintextSecret(existing?.webhookSecret);
+    const shouldRotate = !existingSecret || Boolean(rotateSecret);
+    const plainSecret = shouldRotate
+      ? `whsec_${crypto.randomBytes(20).toString('hex')}`
+      : existingSecret!;
+    const encryptedSecret = encryptString(plainSecret);
+
+    const merchant = await this.merchantRepository.update(existing?.id || merchantIdOrCode, {
+      webhookUrl: safeWebhookUrl,
+      webhookSecret: encryptedSecret,
+    });
+    await this.clearMerchantApiKeyCaches(merchant.id, merchant.apiKeyHash);
 
     return {
       success: true,
       webhookUrl: merchant.webhookUrl,
-      webhookSecret,
+      webhookSecret: plainSecret,
+      webhookSecretMasked: maskSecret(plainSecret),
+      hasWebhookSecret: true,
+      secretRotated: shouldRotate,
       note: 'Save this secret to verify X-Fulfillio-Signature headers on incoming webhook notifications.',
+    };
+  }
+
+  /**
+   * Get masked webhook configuration for a merchant (never exposes plaintext secret)
+   */
+  async getWebhookConfig(merchantIdOrCode: string): Promise<MerchantWebhookConfigDto> {
+    const merchant = await this.merchantRepository.findByIdOrCode(merchantIdOrCode);
+    if (!merchant) {
+      throw new NotFoundException(`Merchant '${merchantIdOrCode}' not found`);
+    }
+    const plainSecret = resolveEncryptedOrPlaintextSecret(merchant.webhookSecret);
+    return {
+      webhookUrl: merchant.webhookUrl || null,
+      hasWebhookSecret: Boolean(plainSecret),
+      webhookSecretMasked: plainSecret ? maskSecret(plainSecret) : null,
+    };
+  }
+
+  /**
+   * Reveal plaintext webhook signing secret for a merchant
+   */
+  async revealWebhookSecret(merchantIdOrCode: string) {
+    const merchant = await this.merchantRepository.findByIdOrCode(merchantIdOrCode);
+    if (!merchant) {
+      throw new NotFoundException(`Merchant '${merchantIdOrCode}' not found`);
+    }
+    const plainSecret = resolveEncryptedOrPlaintextSecret(merchant.webhookSecret);
+    if (!plainSecret) {
+      throw new NotFoundException('No webhook signing secret is configured yet.');
+    }
+    return {
+      webhookSecret: plainSecret,
+      webhookSecretMasked: maskSecret(plainSecret),
+    };
+  }
+
+  /**
+   * Rotate webhook signing secret for a merchant
+   */
+  async rotateWebhookSecret(merchantIdOrCode: string) {
+    const merchant = await this.merchantRepository.findByIdOrCode(merchantIdOrCode);
+    if (!merchant) {
+      throw new NotFoundException(`Merchant '${merchantIdOrCode}' not found`);
+    }
+    if (!merchant.webhookUrl) {
+      throw new BadRequestException('Configure a webhook URL before rotating the signing secret.');
+    }
+
+    const newSecret = `whsec_${crypto.randomBytes(20).toString('hex')}`;
+    const updated = await this.merchantRepository.update(merchant.id, {
+      webhookSecret: encryptString(newSecret),
+    });
+    await this.clearMerchantApiKeyCaches(updated.id, updated.apiKeyHash);
+
+    return {
+      success: true,
+      webhookUrl: updated.webhookUrl,
+      webhookSecret: newSecret,
+      webhookSecretMasked: maskSecret(newSecret),
+      hasWebhookSecret: true,
+    };
+  }
+
+  /**
+   * List recent webhook delivery logs for a merchant
+   */
+  async listWebhookLogs(
+    merchantIdOrCode: string,
+    limit = 25,
+  ): Promise<MerchantWebhookDeliveryLogDto[]> {
+    const merchant = await this.merchantRepository.findByIdOrCode(merchantIdOrCode);
+    if (!merchant) {
+      throw new NotFoundException(`Merchant '${merchantIdOrCode}' not found`);
+    }
+    const numericLimit = Number(limit);
+    const clampedLimit = Math.min(
+      100,
+      Math.max(1, Number.isFinite(numericLimit) ? Math.floor(numericLimit) : 25),
+    );
+    const logs = await this.merchantRepository.findWebhookDeliveryLogs(merchant.id, clampedLimit);
+    return logs.map((log) => this.serializeWebhookDeliveryLog(log));
+  }
+
+  /**
+   * Dispatch a signed test ping event to the configured merchant webhook URL and log delivery
+   */
+  async sendTestWebhookPing(merchantIdOrCode: string) {
+    const merchant = await this.merchantRepository.findByIdOrCode(merchantIdOrCode);
+    if (!merchant) {
+      throw new NotFoundException(`Merchant '${merchantIdOrCode}' not found`);
+    }
+    if (!merchant.webhookUrl) {
+      throw new BadRequestException('Configure a webhook URL before sending a test ping.');
+    }
+
+    const plainSecret = resolveEncryptedOrPlaintextSecret(merchant.webhookSecret);
+    if (!plainSecret) {
+      throw new BadRequestException('No webhook signing secret is configured.');
+    }
+
+    const safeUrl = await validateOutboundWebhookUrl(merchant.webhookUrl);
+    const dispatchTimestamp = Date.now();
+    const payloadData = {
+      merchantCode: merchant.merchantCode,
+      test: true,
+      message: 'Fulfillio webhook handshake test',
+    };
+    const bodyString = JSON.stringify({
+      event: 'ping.test_event',
+      payload: payloadData,
+      timestamp: dispatchTimestamp,
+    });
+    const signature = crypto
+      .createHmac('sha256', plainSecret)
+      .update(bodyString)
+      .digest('hex');
+
+    let statusCode: number | null = null;
+    let responseBody: string | null = null;
+    let isSuccess = false;
+    let failedReason: string | null = null;
+
+    try {
+      const response = await fetch(safeUrl, {
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Fulfillio-Event': 'ping.test_event',
+          'X-Fulfillio-Signature': signature,
+          'X-Fulfillio-Timestamp': String(dispatchTimestamp),
+          'User-Agent': 'Fulfillio-Webhook-Test/1.0',
+        },
+        body: bodyString,
+        signal: AbortSignal.timeout(8000),
+      });
+
+      statusCode = response.status;
+      responseBody = (await response.text()).slice(0, 1000);
+      isSuccess = response.ok;
+      if (!response.ok) {
+        failedReason = `Endpoint returned HTTP status ${statusCode}${responseBody ? `: ${responseBody}` : ''}`;
+      }
+    } catch (err: any) {
+      isSuccess = false;
+      failedReason = err?.message || 'Webhook test request failed';
+    }
+
+    const createdLog = await this.merchantRepository.createWebhookDeliveryLog({
+      merchantId: merchant.id,
+      event: 'ping.test_event',
+      payload: payloadData,
+      endpointUrl: safeUrl,
+      attempts: 1,
+      statusCode,
+      responseBody,
+      isSuccess,
+      failedReason,
+      nextRetryAt: null,
+    });
+
+    return {
+      success: isSuccess,
+      deliveryLog: this.serializeWebhookDeliveryLog(createdLog),
     };
   }
 

@@ -44,6 +44,12 @@ export const merchantQueryKeys = {
     ['merchant', normalizeMerchantCode(merchantCode), 'asns'] as const,
   stockManageRequests: (merchantCode: string) =>
     ['merchant', normalizeMerchantCode(merchantCode), 'stock-manage-requests'] as const,
+  apiKeys: (merchantCode: string) =>
+    ['merchant', normalizeMerchantCode(merchantCode), 'api-keys'] as const,
+  webhookConfig: (merchantCode: string) =>
+    ['merchant', normalizeMerchantCode(merchantCode), 'webhook-config'] as const,
+  webhookLogs: (merchantCode: string) =>
+    ['merchant', normalizeMerchantCode(merchantCode), 'webhook-logs'] as const,
 };
 
 /**

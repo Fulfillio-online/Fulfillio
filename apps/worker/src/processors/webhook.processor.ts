@@ -2,6 +2,7 @@ import { Job, UnrecoverableError } from 'bullmq';
 import * as crypto from 'crypto';
 import { getPrismaClient } from '../db/prisma.client';
 import { assertSafeOutboundEndpointUrl } from '../utils/url-safety';
+import { decryptString } from '../crypto/credential-cipher';
 
 async function assertSafeOutboundUrl(rawUrl: string): Promise<string> {
   return assertSafeOutboundEndpointUrl(rawUrl, {
@@ -41,9 +42,13 @@ export async function processWebhookJob(job: Job<WebhookJobData>) {
     return { skipped: true, reason: 'No webhook URL configured' };
   }
 
-  if (!merchant.webhookSecret) {
-    console.warn(`[Worker - Webhook] Merchant ${merchantId} has no webhookSecret configured. Skipping insecure delivery.`);
-    return { skipped: true, reason: 'Missing webhook signing secret' };
+  const signingSecret = merchant.webhookSecret?.startsWith('v1:')
+    ? decryptString(merchant.webhookSecret)
+    : merchant.webhookSecret;
+
+  if (!signingSecret) {
+    console.warn(`[Worker - Webhook] Merchant ${merchantId} has missing or undecryptable webhookSecret. Skipping insecure delivery.`);
+    return { skipped: true, reason: 'Missing or undecryptable webhook signing secret' };
   }
 
   // 2. Validate destination URL against SSRF before dispatching (log and halt retries if blocked)
@@ -80,7 +85,7 @@ export async function processWebhookJob(job: Job<WebhookJobData>) {
   });
 
   const signature = crypto
-    .createHmac('sha256', merchant.webhookSecret)
+    .createHmac('sha256', signingSecret)
     .update(bodyString)
     .digest('hex');
 

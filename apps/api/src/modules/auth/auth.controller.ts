@@ -1,4 +1,15 @@
-import { Controller, Post, Body, UseGuards, Request, Get } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Body,
+  UseGuards,
+  Request,
+  Get,
+  Patch,
+  Delete,
+  Param,
+  Query,
+} from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -57,13 +68,71 @@ export class AuthController {
     });
   }
 
+  @Get('api-keys')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
+  async listApiKeys(@Request() req: any, @Query('merchantCode') merchantCode?: string) {
+    const scopedMerchant = requireScopedMerchant(req, merchantCode);
+    return this.authService.listApiKeys(scopedMerchant);
+  }
+
   @Post('api-keys')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
   @RateLimit({ limit: 10, windowMs: 60_000, scope: 'auth:api-keys' })
   async generateApiKey(@Request() req: any, @Body() body?: GenerateApiKeyDto) {
     const scopedMerchant = requireScopedMerchant(req, body?.merchantId || body?.merchantCode);
-    return this.authService.generateApiKey(scopedMerchant);
+    return this.authService.generateApiKey(scopedMerchant, body);
+  }
+
+  @Get('api-keys/:id/reveal')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
+  @RateLimit({ limit: 30, windowMs: 60_000, scope: 'auth:api-keys-reveal' })
+  async revealApiKey(
+    @Request() req: any,
+    @Param('id') id: string,
+    @Query('merchantCode') merchantCode?: string,
+  ) {
+    const scopedMerchant = requireScopedMerchant(req, merchantCode);
+    return this.authService.revealApiKey(scopedMerchant, id);
+  }
+
+  @Post('api-keys/:id/rotate')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
+  @RateLimit({ limit: 10, windowMs: 60_000, scope: 'auth:api-keys-rotate' })
+  async rotateApiKey(
+    @Request() req: any,
+    @Param('id') id: string,
+    @Query('merchantCode') merchantCode?: string,
+  ) {
+    const scopedMerchant = requireScopedMerchant(req, merchantCode);
+    return this.authService.rotateApiKey(scopedMerchant, id);
+  }
+
+  @Patch('api-keys/:id/revoke')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
+  async revokeApiKey(
+    @Request() req: any,
+    @Param('id') id: string,
+    @Query('merchantCode') merchantCode?: string,
+  ) {
+    const scopedMerchant = requireScopedMerchant(req, merchantCode);
+    return this.authService.revokeApiKey(scopedMerchant, id);
+  }
+
+  @Delete('api-keys/:id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN)
+  async deleteApiKey(
+    @Request() req: any,
+    @Param('id') id: string,
+    @Query('merchantCode') merchantCode?: string,
+  ) {
+    const scopedMerchant = requireScopedMerchant(req, merchantCode);
+    return this.authService.deleteApiKey(scopedMerchant, id);
   }
 
   @Get('me')

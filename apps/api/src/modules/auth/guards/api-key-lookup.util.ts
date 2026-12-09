@@ -31,11 +31,61 @@ export async function resolveApprovedMerchantByApiKeyHash(
     if (cachedRaw) {
       const parsed = JSON.parse(cachedRaw);
       if (parsed && typeof parsed === 'object' && parsed.id && parsed.status === 'APPROVED') {
+        if (parsed.apiKeyExpiresAt && new Date(parsed.apiKeyExpiresAt).getTime() <= Date.now()) {
+          await redis?.del?.(cacheKey).catch(() => {});
+          return null;
+        }
         return parsed;
       }
     }
   } catch {
     // Ignore cache deserialization / Redis read errors and fall back to PostgreSQL
+  }
+
+  const keyRow = await prisma.merchantApiKey?.findFirst?.({
+    where: {
+      keyHash: hashedKey,
+      isActive: true,
+      revokedAt: null,
+      OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+      merchant: { status: 'APPROVED' },
+    },
+    select: {
+      id: true,
+      expiresAt: true,
+      merchant: { select: SAFE_API_KEY_MERCHANT_SELECT },
+    },
+  });
+
+  if (keyRow?.merchant) {
+    prisma.merchantApiKey
+      ?.update?.({
+        where: { id: keyRow.id },
+        data: { lastUsedAt: new Date() },
+      })
+      ?.catch?.(() => {});
+
+    let ttlMs = API_KEY_CACHE_TTL_MS;
+    if (keyRow.expiresAt) {
+      const remainingMs = new Date(keyRow.expiresAt).getTime() - Date.now();
+      if (remainingMs <= 0) {
+        return null;
+      }
+      ttlMs = Math.min(API_KEY_CACHE_TTL_MS, remainingMs);
+    }
+
+    const cachePayload = {
+      ...keyRow.merchant,
+      ...(keyRow.expiresAt ? { apiKeyExpiresAt: new Date(keyRow.expiresAt).toISOString() } : {}),
+    };
+
+    try {
+      await redis?.set(cacheKey, JSON.stringify(cachePayload), ttlMs);
+    } catch {
+      // Never fail API key authentication if Redis write throws
+    }
+
+    return keyRow.merchant;
   }
 
   const merchant = await prisma.merchant.findFirst({
