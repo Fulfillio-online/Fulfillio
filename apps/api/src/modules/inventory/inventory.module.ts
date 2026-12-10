@@ -6,8 +6,10 @@ import { ProductRepository } from './product.repository';
 import { StockReservationRepository } from './stock-reservation.repository';
 import { InventoryLifecycleRepository } from './inventory-lifecycle.repository';
 import { StockRequestRepository } from './stock-request.repository';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
+  imports: [NotificationsModule],
   controllers: [InventoryController],
   providers: [
     InventoryService,

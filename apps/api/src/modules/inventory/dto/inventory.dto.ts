@@ -804,3 +804,49 @@ export class ReviewStockManageRequestDto {
   @MaxLength(1000)
   rejectionReason?: string;
 }
+
+export class VariantImageInputDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  sku?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  variantCode?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  color?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  size?: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(2000000)
+  imageUrl: string;
+}
+
+export class UpdateProductImagesDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000000)
+  imageUrl?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  @MaxLength(2000000, { each: true })
+  images?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => VariantImageInputDto)
+  variantImages?: VariantImageInputDto[];
+}

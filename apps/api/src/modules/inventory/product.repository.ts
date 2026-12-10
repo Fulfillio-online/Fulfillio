@@ -563,6 +563,105 @@ export class ProductRepository {
     return this.findProductById(existing.id);
   }
 
+  /**
+   * Safe media-only image backfill/update endpoint.
+   * Allowed regardless of product approval/stock status (does not touch SKU, price, or stock).
+   */
+  async updateProductImages(
+    productId: string,
+    data: {
+      merchantId?: string;
+      imageUrl?: string;
+      images?: string[];
+      variantImages?: Array<{
+        sku?: string;
+        variantCode?: string;
+        color?: string;
+        size?: string;
+        imageUrl: string;
+      }>;
+    },
+  ) {
+    const cleanId = String(productId || '').trim();
+    const searchConditions: any[] = [{ id: cleanId }, { baseSku: cleanId }];
+    const scopedWhere: any = data.merchantId
+      ? { AND: [{ merchantId: data.merchantId }, { OR: searchConditions }] }
+      : { OR: searchConditions };
+
+    const existing = await this.prisma.product.findFirst({
+      where: scopedWhere,
+      include: { variants: true },
+    });
+    if (!existing) {
+      throw new NotFoundException(`Product with ID '${productId}' not found.`);
+    }
+
+    const existingImages = Array.isArray((existing as any).images)
+      ? ((existing as any).images as string[]).filter((u) => typeof u === 'string' && u.trim())
+      : [];
+    const primaryImage = (data.imageUrl || '').trim() || existing.imageUrl || (data.images || []).find(Boolean) || existingImages[0] || null;
+    const mergedImages = Array.from(
+      new Set(
+        [
+          primaryImage,
+          ...(Array.isArray(data.images) ? data.images : []),
+          ...(Array.isArray(data.variantImages) ? data.variantImages.map((v) => v.imageUrl) : []),
+          ...existingImages,
+        ]
+          .map((u) => (typeof u === 'string' ? u.trim() : ''))
+          .filter(Boolean),
+      ),
+    );
+
+    await (this.prisma.product as any).update({
+      where: { id: existing.id },
+      data: {
+        ...(primaryImage ? { imageUrl: primaryImage } : {}),
+        ...(mergedImages.length > 0 ? { images: mergedImages } : {}),
+      },
+    });
+
+    const variantInputs = Array.isArray(data.variantImages) ? data.variantImages : [];
+    for (const v of existing.variants || []) {
+      const vSkuUpper = String(v.sku || '').trim().toUpperCase();
+      const vAttrs = (v.attributes as Record<string, any>) || {};
+      const vColor = String(vAttrs.color || v.title?.split('/')[0] || '').trim().toLowerCase();
+      const vSize = String(vAttrs.size || v.title?.split('/')[1] || '').trim().toLowerCase();
+
+      const matched = variantInputs.find((vi) => {
+        const viSku = String(vi.sku || '').trim().toUpperCase();
+        const viCode = String(vi.variantCode || '').trim().toUpperCase();
+        if (viSku && (vSkuUpper === viSku || vSkuUpper.endsWith(`-${viSku}`))) return true;
+        if (viCode && (vSkuUpper.endsWith(`-${viCode}`) || vSkuUpper === viCode)) return true;
+        const viColor = String(vi.color || '').trim().toLowerCase();
+        const viSize = String(vi.size || '').trim().toLowerCase();
+        if (viColor && vColor === viColor && (!viSize || !vSize || vSize === viSize)) return true;
+        return false;
+      });
+
+      const nextVariantImage = (matched?.imageUrl || '').trim() || (!v.imageUrl && primaryImage ? primaryImage : '');
+      if (nextVariantImage && nextVariantImage !== v.imageUrl) {
+        await this.prisma.productVariant.update({
+          where: { id: v.id },
+          data: { imageUrl: nextVariantImage },
+        });
+      }
+    }
+
+    return this.findProductById(existing.id);
+  }
+
+  async findProductByVariantId(variantId: string) {
+    const cleanId = String(variantId || '').trim();
+    if (!cleanId) return null;
+    const variant = await this.prisma.productVariant.findUnique({
+      where: { id: cleanId },
+      select: { productId: true },
+    });
+    if (!variant?.productId) return null;
+    return this.findProductById(variant.productId);
+  }
+
   async updateProductStatus(productId: string, status: string, merchantId?: string) {
     const rawStatus = (status || '').trim().toUpperCase();
     const initialCleanStatus =

@@ -139,6 +139,7 @@ export function AdminProductDetailsView({ productId }: AdminProductDetailsViewPr
     rejectMode: boolean;
   }>({ open: false, rejectMode: false });
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [activeImageIndex, setActiveImageIndex] = useState(0);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -309,6 +310,7 @@ export function AdminProductDetailsView({ productId }: AdminProductDetailsViewPr
             color: v.attributes?.color || v.title?.split('/')[0]?.trim() || '',
             size: v.attributes?.size || v.title?.split('/')[1]?.trim() || '',
             stock: phys > 0 ? phys : decl,
+            imageUrl: v.imageUrl || p.imageUrl || '',
           };
         });
         const totalStock = mappedVariants.reduce((sum: number, v: any) => sum + (v.stock || 0), 0);
@@ -369,7 +371,12 @@ export function AdminProductDetailsView({ productId }: AdminProductDetailsViewPr
                 month: 'short',
                 year: 'numeric',
               }),
-            imageUrl: p.imageUrl || prev?.imageUrl || '',
+            imageUrl:
+              p.imageUrl ||
+              (Array.isArray(p.images) ? p.images.find(Boolean) : '') ||
+              variantsList.find((v: any) => v.imageUrl)?.imageUrl ||
+              prev?.imageUrl ||
+              '',
             images: p.images || prev?.images || [],
             barcode: firstVariant?.barcode || prev?.barcode || '',
             description: p.description ?? prev?.description,
@@ -869,6 +876,29 @@ export function AdminProductDetailsView({ productId }: AdminProductDetailsViewPr
     };
   }, [productOrders, product]);
 
+  const galleryImages = useMemo(() => {
+    if (!product) return [] as string[];
+    const candidates = [
+      product.imageUrl,
+      ...(Array.isArray(product.images) ? product.images : []),
+      ...(Array.isArray(product.colors) ? product.colors.map((c: any) => c?.imageUrl) : []),
+      ...(Array.isArray(product.variantsList) ? product.variantsList.map((v: any) => v?.imageUrl) : []),
+    ];
+    return Array.from(
+      new Set(
+        candidates
+          .map((u) => (typeof u === 'string' ? u.trim() : ''))
+          .filter(Boolean),
+      ),
+    );
+  }, [product]);
+
+  useEffect(() => {
+    setActiveImageIndex(0);
+  }, [product?.id]);
+
+  const activeImage = galleryImages[activeImageIndex] || galleryImages[0] || '';
+
   // Real Customer Orders for this specific product
   const recentOrders = useMemo<ProductOrderRecord[]>(() => {
     if (!product || productOrders.length === 0) return [];
@@ -1192,35 +1222,66 @@ export function AdminProductDetailsView({ productId }: AdminProductDetailsViewPr
         <div className="lg:col-span-4 space-y-6">
           <div className="rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 p-5 shadow-lg space-y-5">
             {/* Image Preview & SKU Badges */}
-            <div className="flex items-start gap-4">
-              <img
-                src={product.imageUrl}
-                alt={product.title}
-                className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border border-slate-200 dark:border-white/10 shrink-0 shadow-sm"
-              />
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <h3 className="font-extrabold text-base text-navy-900 dark:text-white leading-snug line-clamp-2">
-                  {product.title}
-                </h3>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-xs font-mono font-bold text-orange-600 dark:text-orange-400">
-                    {product.fullSku}
-                  </span>
-                  <StatusBadge
-                    status={
-                      product.status === 'PENDING_APPROVAL'
-                        ? 'Pending Product'
-                        : product.status === 'APPROVED' || product.status === 'STOCK_STORED'
-                        ? (product.stock || 0) === 0
-                          ? 'Out of Stock'
-                          : 'Published'
-                        : product.status === 'REJECTED'
-                        ? 'Rejected'
-                        : 'Draft'
-                    }
+            <div className="space-y-3">
+              <div className="flex items-start gap-4">
+                {activeImage ? (
+                  <img
+                    src={activeImage}
+                    alt={product.title}
+                    className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border border-slate-200 dark:border-white/10 shrink-0 shadow-sm"
                   />
+                ) : (
+                  <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-slate-100 dark:bg-navy-950 border border-slate-200 dark:border-white/10 shrink-0 flex items-center justify-center">
+                    <Package className="w-7 h-7 text-slate-400 dark:text-slate-600" />
+                  </div>
+                )}
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <h3 className="font-extrabold text-base text-navy-900 dark:text-white leading-snug line-clamp-2">
+                    {product.title}
+                  </h3>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-mono font-bold text-orange-600 dark:text-orange-400">
+                      {product.fullSku}
+                    </span>
+                    <StatusBadge
+                      status={
+                        product.status === 'PENDING_APPROVAL'
+                          ? 'Pending Product'
+                          : product.status === 'APPROVED' || product.status === 'STOCK_STORED'
+                          ? (product.stock || 0) === 0
+                            ? 'Out of Stock'
+                            : 'Published'
+                          : product.status === 'REJECTED'
+                          ? 'Rejected'
+                          : 'Draft'
+                      }
+                    />
+                  </div>
                 </div>
               </div>
+              {galleryImages.length > 1 && (
+                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                  {galleryImages.map((imgSrc, idx) => (
+                    <button
+                      key={`${imgSrc.slice(0, 32)}-${idx}`}
+                      type="button"
+                      onClick={() => setActiveImageIndex(idx)}
+                      className={`w-11 h-11 rounded-lg overflow-hidden border shrink-0 transition-all cursor-pointer ${
+                        idx === activeImageIndex
+                          ? 'border-orange-500 ring-2 ring-orange-500/30'
+                          : 'border-slate-200 dark:border-white/10 opacity-75 hover:opacity-100'
+                      }`}
+                      title={`View image ${idx + 1}`}
+                    >
+                      <img
+                        src={imgSrc}
+                        alt={`${product.title} ${idx + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Specifications Grid */}
@@ -1566,11 +1627,17 @@ export function AdminProductDetailsView({ productId }: AdminProductDetailsViewPr
           {/* Product Summary Header */}
           <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <img
-                src={product.imageUrl}
-                alt={product.title}
-                className="w-12 h-12 rounded-xl object-cover border border-slate-200 dark:border-white/10 shrink-0"
-              />
+              {activeImage ? (
+                <img
+                  src={activeImage}
+                  alt={product.title}
+                  className="w-12 h-12 rounded-xl object-cover border border-slate-200 dark:border-white/10 shrink-0"
+                />
+              ) : (
+                <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-navy-900 border border-slate-200 dark:border-white/10 shrink-0 flex items-center justify-center">
+                  <Package className="w-5 h-5 text-slate-400 dark:text-slate-600" />
+                </div>
+              )}
               <div className="text-xs space-y-0.5 min-w-0">
                 <div className="font-bold text-navy-900 dark:text-white truncate">{product.title}</div>
                 <div className="tabular-nums font-mono font-bold text-orange-600 dark:text-orange-400">

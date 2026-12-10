@@ -1,10 +1,14 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InventoryRepository } from './inventory.repository';
 import { assertSafeWebOrMediaUrl, sanitizePlainText } from '../../common/utils/url-safety.util';
+import { NotificationsService, type WebhookEvent } from '../notifications/notifications.service';
 
 @Injectable()
 export class InventoryService {
-  constructor(private readonly inventoryRepo: InventoryRepository) {}
+  constructor(
+    private readonly inventoryRepo: InventoryRepository,
+    @Optional() private readonly notifications?: NotificationsService,
+  ) {}
 
   private sanitizeOptionalMediaUrl(raw: unknown, fieldName: string): string | undefined {
     const cleaned = sanitizePlainText(raw);
@@ -242,11 +246,125 @@ export class InventoryService {
     });
   }
 
+  private computeProductVariantSnapshot(product: any) {
+    const variants = Array.isArray(product?.variants) ? product.variants : [];
+    const mappedVariants = variants.map((v: any) => {
+      const attrs = (v?.attributes as Record<string, any>) || {};
+      const availableStock = Array.isArray(v?.inventoryItems)
+        ? v.inventoryItems.reduce(
+            (sum: number, it: any) => sum + Math.max(0, Number(it?.quantityAvailable ?? 0)),
+            0,
+          )
+        : Math.max(0, Number(v?.stock ?? 0));
+      return {
+        id: v.id,
+        sku: v.sku,
+        title: v.title,
+        color: attrs.color || undefined,
+        size: attrs.size || undefined,
+        stock: availableStock,
+        quantityAvailable: availableStock,
+      };
+    });
+    const totalStock = mappedVariants.reduce((sum: number, v: any) => sum + v.stock, 0);
+    return { variants: mappedVariants, totalStock };
+  }
+
+  private async emitProductLifecycleWebhook(
+    product: any,
+    event: WebhookEvent,
+    extra?: Record<string, unknown>,
+  ) {
+    if (!this.notifications || !product?.merchantId) return;
+    try {
+      const { variants, totalStock } = this.computeProductVariantSnapshot(product);
+      await this.notifications.dispatch({
+        merchantId: product.merchantId,
+        event,
+        data: {
+          fulfillioProductId: product.id,
+          productId: product.id,
+          baseSku: product.baseSku,
+          sku: product.baseSku,
+          status: product.status,
+          lifecycleStatus: product.lifecycleStatus,
+          totalStock,
+          variants,
+          ...extra,
+        },
+      });
+    } catch {
+      // Never let webhook dispatch failures break inventory mutations
+    }
+  }
+
+  private resolveProductWebhookEvent(product: any): WebhookEvent | null {
+    const status = String(product?.status || '').trim().toUpperCase();
+    const lifecycle = String(product?.lifecycleStatus || '').trim().toUpperCase();
+    if (status === 'REJECTED' || lifecycle === 'REJECTED') return 'product.rejected';
+    if (status === 'STOCK_STORED' || status === 'PUBLISHED' || lifecycle === 'ACTIVE') {
+      return 'product.published';
+    }
+    if (status === 'APPROVED' || lifecycle === 'APPROVED') {
+      return 'product.approved';
+    }
+    return null;
+  }
+
+  async updateProductImages(
+    productId: string,
+    merchantId: string | undefined,
+    payload: {
+      imageUrl?: string;
+      images?: string[];
+      variantImages?: Array<{
+        sku?: string;
+        variantCode?: string;
+        color?: string;
+        size?: string;
+        imageUrl: string;
+      }>;
+    },
+  ) {
+    const sanitizedImageUrl = this.sanitizeOptionalMediaUrl(payload?.imageUrl, 'imageUrl');
+    const sanitizedImages = (payload?.images || [])
+      .map((u, idx) => this.sanitizeOptionalMediaUrl(u, `images[${idx}]`))
+      .filter((u): u is string => Boolean(u));
+    const sanitizedVariantImages = (payload?.variantImages || [])
+      .map((vi, idx) => {
+        const cleanUrl = this.sanitizeOptionalMediaUrl(
+          vi?.imageUrl,
+          `variantImages[${idx}].imageUrl`,
+        );
+        if (!cleanUrl) return null;
+        return {
+          ...(vi.sku ? { sku: sanitizePlainText(vi.sku) } : {}),
+          ...(vi.variantCode ? { variantCode: sanitizePlainText(vi.variantCode) } : {}),
+          ...(vi.color ? { color: sanitizePlainText(vi.color) } : {}),
+          ...(vi.size ? { size: sanitizePlainText(vi.size) } : {}),
+          imageUrl: cleanUrl,
+        };
+      })
+      .filter((v): v is NonNullable<typeof v> => Boolean(v));
+
+    return this.inventoryRepo.updateProductImages(productId, {
+      merchantId,
+      imageUrl: sanitizedImageUrl || sanitizedImages[0],
+      images: sanitizedImages,
+      variantImages: sanitizedVariantImages,
+    });
+  }
+
   /**
    * Update product status (e.g., 'DRAFT' or 'PUBLISHED')
    */
   async updateProductStatus(productId: string, status: string, merchantId?: string) {
-    return this.inventoryRepo.updateProductStatus(productId, status, merchantId);
+    const updated = await this.inventoryRepo.updateProductStatus(productId, status, merchantId);
+    const event = this.resolveProductWebhookEvent(updated);
+    if (event) {
+      await this.emitProductLifecycleWebhook(updated, event);
+    }
+    return updated;
   }
 
   /**
@@ -264,7 +382,20 @@ export class InventoryService {
       declaredQty?: number;
     },
   ) {
-    return this.inventoryRepo.approveProduct(productId, data);
+    const updated = await this.inventoryRepo.approveProduct(productId, data);
+    const { totalStock } = this.computeProductVariantSnapshot(updated);
+    const statusUpper = String((updated as any)?.status || '').trim().toUpperCase();
+    const lifecycleUpper = String((updated as any)?.lifecycleStatus || '').trim().toUpperCase();
+    const isPublished =
+      statusUpper === 'STOCK_STORED' ||
+      statusUpper === 'PUBLISHED' ||
+      lifecycleUpper === 'ACTIVE' ||
+      totalStock > 0;
+    await this.emitProductLifecycleWebhook(
+      updated,
+      isPublished ? 'product.published' : 'product.approved',
+    );
+    return updated;
   }
 
   /**
@@ -291,7 +422,9 @@ export class InventoryService {
       note?: string;
     },
   ) {
-    return this.inventoryRepo.acceptStock(productId, data);
+    const updated = await this.inventoryRepo.acceptStock(productId, data);
+    await this.emitProductLifecycleWebhook(updated, 'product.published');
+    return updated;
   }
 
   /**
@@ -359,7 +492,21 @@ export class InventoryService {
     merchantId?: string;
     performedByUserId?: string;
   }) {
-    return this.inventoryRepo.adjustStock(data);
+    const res = await this.inventoryRepo.adjustStock(data);
+    if (this.notifications && data?.variantId && typeof (this.inventoryRepo as any).findProductByVariantId === 'function') {
+      try {
+        const prod = await this.inventoryRepo.findProductByVariantId(data.variantId);
+        if (prod) {
+          const { variants } = this.computeProductVariantSnapshot(prod);
+          await this.emitProductLifecycleWebhook(prod, 'inventory.updated', {
+            items: variants.map((v: any) => ({ sku: v.sku, stock: v.stock })),
+          });
+        }
+      } catch {
+        // ignore webhook lookup failures
+      }
+    }
+    return res;
   }
 
   async manageProductStock(
@@ -389,7 +536,14 @@ export class InventoryService {
       }>;
     },
   ) {
-    return this.inventoryRepo.manageProductStock(productId, merchantId, payload);
+    const updated = await this.inventoryRepo.manageProductStock(productId, merchantId, payload);
+    if (updated) {
+      const { variants } = this.computeProductVariantSnapshot(updated);
+      await this.emitProductLifecycleWebhook(updated, 'inventory.updated', {
+        items: variants.map((v: any) => ({ sku: v.sku, stock: v.stock })),
+      });
+    }
+    return updated;
   }
 
   async submitStockManageRequest(
@@ -480,15 +634,32 @@ export class InventoryService {
   }
 
   async approveSubmission(productId: string, adminId?: string, binCode?: string) {
-    return this.inventoryRepo.approveSubmission(productId, adminId, binCode);
+    const updated = await this.inventoryRepo.approveSubmission(productId, adminId, binCode);
+    const refreshed =
+      typeof (this.inventoryRepo as any).findProductById === 'function'
+        ? await this.inventoryRepo.findProductById(productId).catch(() => updated)
+        : updated;
+    await this.emitProductLifecycleWebhook(refreshed || updated, 'product.approved');
+    return updated;
   }
 
   async rejectSubmission(productId: string, adminId?: string, reason?: string) {
-    return this.inventoryRepo.rejectSubmission(productId, adminId, reason);
+    const updated = await this.inventoryRepo.rejectSubmission(productId, adminId, reason);
+    await this.emitProductLifecycleWebhook(updated, 'product.rejected', {
+      reason: reason || 'Rejected by warehouse',
+    });
+    return updated;
   }
 
   async receiveInitialStock(productId: string, data: any) {
-    return this.inventoryRepo.receiveInitialStock(productId, data);
+    const res = await this.inventoryRepo.receiveInitialStock(productId, data);
+    if (Number(data?.acceptedQuantity || 0) > 0 && typeof (this.inventoryRepo as any).findProductById === 'function') {
+      const refreshed = await this.inventoryRepo.findProductById(productId).catch(() => null);
+      if (refreshed) {
+        await this.emitProductLifecycleWebhook(refreshed, 'product.published');
+      }
+    }
+    return res;
   }
 
   async requestEditAccess(productId: string, merchantId?: string, reason?: string) {
@@ -520,7 +691,17 @@ export class InventoryService {
   }
 
   async receiveRestockStock(requestId: string, adminId: string, data: any) {
-    return this.inventoryRepo.receiveRestockStock(requestId, adminId, data);
+    const res = await this.inventoryRepo.receiveRestockStock(requestId, adminId, data);
+    if (res?.product?.id && typeof (this.inventoryRepo as any).findProductById === 'function') {
+      const refreshed = await this.inventoryRepo.findProductById(res.product.id).catch(() => null);
+      if (refreshed) {
+        const { variants } = this.computeProductVariantSnapshot(refreshed);
+        await this.emitProductLifecycleWebhook(refreshed, 'inventory.updated', {
+          items: variants.map((v: any) => ({ sku: v.sku, stock: v.stock })),
+        });
+      }
+    }
+    return res;
   }
 
   async createReturnRequest(productId: string, merchantId: string, data: any) {

@@ -64,6 +64,14 @@ export class InventoryRepository {
     return (this.productRepo.updateProductWithVariants as any)(...args);
   }
 
+  updateProductImages(...args: Parameters<ProductRepository['updateProductImages']>): ReturnType<ProductRepository['updateProductImages']> {
+    return (this.productRepo.updateProductImages as any)(...args);
+  }
+
+  findProductByVariantId(...args: Parameters<ProductRepository['findProductByVariantId']>): ReturnType<ProductRepository['findProductByVariantId']> {
+    return (this.productRepo.findProductByVariantId as any)(...args);
+  }
+
   updateProductStatus(...args: Parameters<ProductRepository['updateProductStatus']>): ReturnType<ProductRepository['updateProductStatus']> {
     return (this.productRepo.updateProductStatus as any)(...args);
   }

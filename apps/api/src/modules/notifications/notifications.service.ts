@@ -10,7 +10,12 @@ export type WebhookEvent =
   | 'shipment.dispatched'
   | 'shipment.delivered'
   | 'return.initiated'
-  | 'return.received';
+  | 'return.received'
+  | 'product.approved'
+  | 'product.stocked'
+  | 'product.published'
+  | 'product.rejected'
+  | 'inventory.updated';
 
 export interface NotificationPayload {
   merchantId: string;

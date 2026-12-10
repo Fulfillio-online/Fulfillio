@@ -531,7 +531,11 @@ export function ProductsManager({
                     month: 'short',
                     year: 'numeric',
                   }),
-                  imageUrl: p.imageUrl || '',
+                  imageUrl:
+                    p.imageUrl ||
+                    (Array.isArray(p.images) ? p.images.find(Boolean) : '') ||
+                    variants.find((v: any) => v.imageUrl)?.imageUrl ||
+                    '',
                   images: p.images || [],
                   barcode: firstVariant?.barcode || '',
                   description: p.description,

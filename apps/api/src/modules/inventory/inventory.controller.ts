@@ -50,6 +50,7 @@ import {
   SuspendProductDto,
   TransferProductBinDto,
   UpdateProductDto,
+  UpdateProductImagesDto,
   UpdateProductStatusDto,
 } from './dto/inventory.dto';
 
@@ -149,6 +150,20 @@ export class InventoryController {
       sanitizedBody.status = requestedStatus || undefined;
     }
     return this.inventoryService.updateProductWithVariants(id, effectiveMerchant, sanitizedBody);
+  }
+
+  /**
+   * Media-only image update/backfill (allowed even after product is approved/stocked)
+   */
+  @Patch('products/:id/images')
+  @Roles(UserRole.MERCHANT, UserRole.RESELLER, UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
+  async updateProductImages(
+    @Request() req: any,
+    @Param('id') id: string,
+    @Body() body: UpdateProductImagesDto,
+  ) {
+    const ownerMerchant = await this.assertMerchantOwnsProduct(req, id);
+    return this.inventoryService.updateProductImages(id, ownerMerchant, body);
   }
 
   /**

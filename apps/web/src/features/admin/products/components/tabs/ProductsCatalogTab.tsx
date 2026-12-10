@@ -872,17 +872,23 @@ export function ProductsCatalogTab({
                             href={`/admin/products/${p.id}`}
                             className="shrink-0 group"
                           >
-                            {p.imageUrl ? (
-                              <img
-                                src={p.imageUrl}
-                                alt={p.title}
-                                className="w-11 h-11 rounded-xl object-cover border border-slate-200 dark:border-white/10 group-hover:border-orange-500 transition-colors"
-                              />
-                            ) : (
-                              <div className="w-11 h-11 rounded-xl bg-slate-100 dark:bg-navy-950 border border-slate-200 dark:border-white/10 group-hover:border-orange-500 transition-colors flex items-center justify-center">
-                                <Package className="w-5 h-5 text-slate-400 dark:text-slate-600" />
-                              </div>
-                            )}
+                            {(() => {
+                              const thumbUrl =
+                                p.imageUrl ||
+                                (Array.isArray(p.images) ? p.images.find(Boolean) : "") ||
+                                "";
+                              return thumbUrl ? (
+                                <img
+                                  src={thumbUrl}
+                                  alt={p.title}
+                                  className="w-11 h-11 rounded-xl object-cover border border-slate-200 dark:border-white/10 group-hover:border-orange-500 transition-colors"
+                                />
+                              ) : (
+                                <div className="w-11 h-11 rounded-xl bg-slate-100 dark:bg-navy-950 border border-slate-200 dark:border-white/10 group-hover:border-orange-500 transition-colors flex items-center justify-center">
+                                  <Package className="w-5 h-5 text-slate-400 dark:text-slate-600" />
+                                </div>
+                              );
+                            })()}
                           </Link>
                           <div className="min-w-0 max-w-xs lg:max-w-md">
                             <Link
@@ -1380,17 +1386,23 @@ export function ProductsCatalogTab({
                       className="mt-1 w-4 h-4 rounded bg-slate-50 dark:bg-navy-950 border-slate-300 dark:border-white/15 text-orange-600 focus:ring-orange-500 cursor-pointer accent-orange-500"
                     />
 
-                    {p.imageUrl ? (
-                      <img
-                        src={p.imageUrl}
-                        alt={p.title}
-                        className="w-12 h-12 rounded-xl object-cover border border-slate-200 dark:border-white/10 shrink-0"
-                      />
-                    ) : (
-                      <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-navy-950 border border-slate-200 dark:border-white/10 shrink-0 flex items-center justify-center">
-                        <Package className="w-5 h-5 text-slate-400 dark:text-slate-600" />
-                      </div>
-                    )}
+                    {(() => {
+                      const thumbUrl =
+                        p.imageUrl ||
+                        (Array.isArray(p.images) ? p.images.find(Boolean) : "") ||
+                        "";
+                      return thumbUrl ? (
+                        <img
+                          src={thumbUrl}
+                          alt={p.title}
+                          className="w-12 h-12 rounded-xl object-cover border border-slate-200 dark:border-white/10 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-navy-950 border border-slate-200 dark:border-white/10 shrink-0 flex items-center justify-center">
+                          <Package className="w-5 h-5 text-slate-400 dark:text-slate-600" />
+                        </div>
+                      );
+                    })()}
 
                     <div className="min-w-0 flex-1">
                       <Link
