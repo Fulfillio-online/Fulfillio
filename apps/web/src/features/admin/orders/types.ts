@@ -16,6 +16,7 @@ export type AllOrdersStatusFilter =
   | 'DISPATCH'
   | 'COURIER_BOOKED'
   | 'HANDED_OVER'
+  | 'DELIVERED'
   | 'RETURNED'
   | 'CANCELLED';
 
@@ -121,6 +122,7 @@ export interface WarehousePipelineOrder {
   dispatchedByStaffId?: string | null;
   dispatchedByStaffName?: string | null;
   dispatchedAt?: string | null;
+  deliveredAt?: string | null;
   staffActivities?: OrderStaffActivityEntry[];
 }
 
@@ -256,11 +258,13 @@ export function getOrderHistoryStatus(
 ): Exclude<AllOrdersStatusFilter, 'ALL'> {
   const dbUpper = (order.dbStatus || '').toUpperCase();
   if (dbUpper === 'RETURNED') return 'RETURNED';
-  if (
-    order.stage === 'HANDED_OVER' ||
-    dbUpper === 'DELIVERED' ||
-    dbUpper === 'PARTIAL_DELIVERED'
-  ) {
+  if (dbUpper === 'DELIVERED' || dbUpper === 'PARTIAL_DELIVERED') {
+    return 'DELIVERED';
+  }
+  if (dbUpper === 'CANCELLED' || order.stage === 'CANCELLED') {
+    return 'CANCELLED';
+  }
+  if (dbUpper === 'DISPATCHED' || order.stage === 'HANDED_OVER') {
     return 'HANDED_OVER';
   }
   if (order.stage === 'DISPATCH' && order.isCourierBooked) {

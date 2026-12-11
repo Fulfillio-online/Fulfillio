@@ -89,7 +89,7 @@ interface ProductOrderRecord {
   qty: number;
   codAmount: number;
   courier: string;
-  stage: 'DELIVERED' | 'DISPATCH' | 'PACK' | 'PICK' | 'CANCELLED';
+  stage: 'DELIVERED' | 'SHIPPED' | 'DISPATCH' | 'PACK' | 'PICK' | 'RETURNED' | 'CANCELLED';
   createdAt: string;
 }
 
@@ -851,21 +851,24 @@ export function AdminProductDetailsView({ productId }: AdminProductDetailsViewPr
 
   // Real Performance & Order Stats computed from actual orders for this product
   const stats = useMemo(() => {
-    const validOrders = productOrders.filter((o) => o.stage !== 'CANCELLED');
+    const validOrders = productOrders.filter((o) => {
+      const dbUpper = (o.dbStatus || '').toUpperCase();
+      return o.stage !== 'CANCELLED' && dbUpper !== 'RETURNED';
+    });
     const totalOrders = validOrders.length;
     const totalSold = validOrders.reduce((sum, o) => sum + (o.qty || 1), 0);
     const totalRevenue = validOrders.reduce(
       (sum, o) => sum + (o.codAmount ?? (o.qty || 1) * (product?.price || 0)),
       0
     );
-    const delivered = validOrders.filter((o) => o.stage === 'HANDED_OVER').length;
-    const pendingDelivery = validOrders.filter(
-      (o) =>
-        o.stage === 'PICK' ||
-        o.stage === 'WAITING' ||
-        o.stage === 'PACK' ||
-        o.stage === 'DISPATCH'
-    ).length;
+    const delivered = validOrders.filter((o) => {
+      const dbUpper = (o.dbStatus || '').toUpperCase();
+      return dbUpper === 'DELIVERED' || dbUpper === 'PARTIAL_DELIVERED';
+    }).length;
+    const pendingDelivery = validOrders.filter((o) => {
+      const dbUpper = (o.dbStatus || '').toUpperCase();
+      return dbUpper !== 'DELIVERED' && dbUpper !== 'PARTIAL_DELIVERED';
+    }).length;
 
     return {
       totalSold,
@@ -904,14 +907,19 @@ export function AdminProductDetailsView({ productId }: AdminProductDetailsViewPr
     if (!product || productOrders.length === 0) return [];
 
     return productOrders.slice(0, 10).map((o) => {
+      const dbUpper = (o.dbStatus || '').toUpperCase();
       const mappedStage: ProductOrderRecord['stage'] =
-        o.stage === 'HANDED_OVER'
+        dbUpper === 'RETURNED'
+          ? 'RETURNED'
+          : dbUpper === 'DELIVERED' || dbUpper === 'PARTIAL_DELIVERED'
           ? 'DELIVERED'
+          : dbUpper === 'DISPATCHED' || o.stage === 'HANDED_OVER'
+          ? 'SHIPPED'
           : o.stage === 'DISPATCH'
           ? 'DISPATCH'
           : o.stage === 'PACK'
           ? 'PACK'
-          : o.stage === 'CANCELLED'
+          : o.stage === 'CANCELLED' || dbUpper === 'CANCELLED'
           ? 'CANCELLED'
           : 'PICK';
 
@@ -1531,21 +1539,31 @@ export function AdminProductDetailsView({ productId }: AdminProductDetailsViewPr
             <div className="divide-y divide-slate-200/80 dark:divide-white/10 overflow-x-auto">
               {recentOrders.map((order) => {
                 const isDelivered = order.stage === 'DELIVERED';
+                const isShipped = order.stage === 'SHIPPED';
                 const isDispatched = order.stage === 'DISPATCH';
                 const isPacked = order.stage === 'PACK';
+                const isReturned = order.stage === 'RETURNED';
                 const isCancelled = order.stage === 'CANCELLED';
 
                 const stageBadge = isDelivered ? (
                   <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
                     Delivered
                   </span>
-                ) : isDispatched ? (
+                ) : isShipped ? (
                   <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30">
-                    In Transit
+                    Shipped
+                  </span>
+                ) : isDispatched ? (
+                  <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30">
+                    Ready Dispatch
                   </span>
                 ) : isPacked ? (
                   <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
                     Packed
+                  </span>
+                ) : isReturned ? (
+                  <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                    Returned
                   </span>
                 ) : isCancelled ? (
                   <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30">

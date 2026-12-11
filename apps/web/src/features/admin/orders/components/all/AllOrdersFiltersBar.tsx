@@ -200,7 +200,8 @@ export function AllOrdersFiltersBar({
           <option value="PACK">To Pack</option>
           <option value="DISPATCH">Ready Dispatch</option>
           <option value="COURIER_BOOKED">Courier Booked</option>
-          <option value="HANDED_OVER">Handed Over / Delivered</option>
+          <option value="HANDED_OVER">Shipped</option>
+          <option value="DELIVERED">Delivered</option>
           <option value="RETURNED">Returned</option>
           <option value="CANCELLED">Cancelled</option>
         </select>

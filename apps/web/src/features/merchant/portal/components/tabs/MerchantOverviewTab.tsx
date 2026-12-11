@@ -345,7 +345,7 @@ export function MerchantOverviewTab({ memoCount, onSelectTab }: MerchantOverview
       case 'DISPATCHED':
         return (
           <span className="inline-flex items-center justify-center text-[10px] uppercase font-bold tracking-wider px-2.5 py-0.5 rounded-full border select-none bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30">
-            In Transit
+            Shipped
           </span>
         );
       case 'PICKED':

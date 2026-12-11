@@ -77,9 +77,9 @@ export function DeliveryFiltersBar({
           className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 rounded-xl text-sm text-navy-800 dark:text-slate-100 focus:outline-none focus:border-orange-500"
         >
           <option value="ALL">All Statuses</option>
-          <option value="IN_TRANSIT">IN_TRANSIT</option>
-          <option value="DELIVERED">DELIVERED</option>
-          <option value="RETURNED">RETURNED</option>
+          <option value="IN_TRANSIT">Shipped</option>
+          <option value="DELIVERED">Delivered</option>
+          <option value="RETURNED">Returned</option>
         </select>
       </div>
     </div>

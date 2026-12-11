@@ -194,7 +194,7 @@ export function MerchantOrdersTab({
             <option value="ALLOCATED">Allocated</option>
             <option value="PICKING">Picking</option>
             <option value="PACKED">Packed</option>
-            <option value="DISPATCHED">In Delivery</option>
+            <option value="DISPATCHED">Shipped</option>
             <option value="DELIVERED">Delivered</option>
             <option value="CANCELLED">Cancelled</option>
           </select>
@@ -312,7 +312,16 @@ export function MerchantOrdersTab({
                     </td>
                     <td className="p-4 font-bold text-slate-700 dark:text-slate-200">{ord.courier}</td>
                     <td className="p-4">
-                      <StatusBadge status={ord.status} />
+                      <StatusBadge
+                        status={(() => {
+                          const upper = String(ord.status || '').toUpperCase();
+                          if (upper === 'DISPATCHED') return 'Shipped';
+                          if (upper === 'DELIVERED') return 'Delivered';
+                          if (upper === 'RETURNED') return 'Returned';
+                          if (upper === 'CANCELLED') return 'Cancelled';
+                          return ord.status;
+                        })()}
+                      />
                     </td>
                     <td className="p-4 text-right tabular-nums font-bold text-navy-800 dark:text-white">
                       ৳{ord.amount.toLocaleString()}

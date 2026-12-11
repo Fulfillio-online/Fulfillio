@@ -15,6 +15,7 @@ const VALID_STATUS_FILTERS: AllOrdersStatusFilter[] = [
   'DISPATCH',
   'COURIER_BOOKED',
   'HANDED_OVER',
+  'DELIVERED',
   'RETURNED',
   'CANCELLED',
 ];
@@ -28,7 +29,10 @@ function AllOrdersContent() {
     searchParams.get('sku') ||
     '';
 
-  const rawStatus = (searchParams.get('status') || '').toUpperCase() as AllOrdersStatusFilter;
+  const rawStatusParam = (searchParams.get('status') || '').toUpperCase();
+  const rawStatus = (
+    rawStatusParam === 'SHIPPED' ? 'HANDED_OVER' : rawStatusParam
+  ) as AllOrdersStatusFilter;
   const initialStatus: AllOrdersStatusFilter = VALID_STATUS_FILTERS.includes(rawStatus)
     ? rawStatus
     : 'ALL';

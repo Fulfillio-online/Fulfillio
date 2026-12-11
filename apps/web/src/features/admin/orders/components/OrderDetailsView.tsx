@@ -49,6 +49,7 @@ import {
   PendingConfirmationAction,
   WarehousePipelineOrder,
   OrderItem,
+  getOrderHistoryStatus,
 } from '../types';
 import { INITIAL_PIPELINE_ORDERS, STORAGE_KEY_ORDERS } from '../mockData';
 import { ActionConfirmModal } from './modals/ActionConfirmModal';
@@ -700,13 +701,36 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
   const trackingCode = order.trackingCode || `TRK-${order.courier.slice(0, 3).toUpperCase()}-${order.id.slice(-4)}`;
 
   // Stage Badge style
-  const getStageBadge = (stage: OrderStage) => {
-    switch (stage) {
+  const getStageBadge = (targetOrder: WarehousePipelineOrder) => {
+    const historyStatus = getOrderHistoryStatus(targetOrder);
+    const dbUpper = String(targetOrder.dbStatus || '').toUpperCase();
+    switch (historyStatus) {
+      case 'DELIVERED':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            {dbUpper === 'PARTIAL_DELIVERED' ? 'Partial Delivered' : 'Delivered'}
+          </span>
+        );
       case 'HANDED_OVER':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/30">
+            <span className="h-1.5 w-1.5 rounded-full bg-sky-500 animate-pulse" />
+            Shipped
+          </span>
+        );
+      case 'COURIER_BOOKED':
         return (
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            Handed Over
+            Courier Booked
+          </span>
+        );
+      case 'RETURNED':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30">
+            <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+            Returned
           </span>
         );
       case 'DISPATCH':
@@ -816,6 +840,9 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
   const isCourierBookedDone =
     Boolean(order.trackingCode || bookActivity) || order.stage === 'HANDED_OVER';
   const isHandoverDone = order.stage === 'HANDED_OVER';
+  const dbStatusUpper = String(order.dbStatus || '').toUpperCase();
+  const isDeliveredDone =
+    dbStatusUpper === 'DELIVERED' || dbStatusUpper === 'PARTIAL_DELIVERED';
 
   // Timeline events (real stage staff attribution + real timestamps)
   const timelineEvents: Array<{
@@ -887,6 +914,18 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
       staffRoleLabel: 'Handover by',
       badgeTone: 'emerald',
     },
+    {
+      title: 'Delivered to Customer',
+      description:
+        dbStatusUpper === 'PARTIAL_DELIVERED'
+          ? 'Parcel partially delivered by courier.'
+          : 'Parcel delivered to customer and confirmed by courier.',
+      timestamp: isDeliveredDone
+        ? formatTimelineDate(order.deliveredAt, 'Delivered')
+        : 'Awaiting courier delivery',
+      isCompleted: isDeliveredDone,
+      badgeTone: 'emerald',
+    },
   ];
 
   return (
@@ -940,7 +979,7 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
               <span>Order</span>
               <span className="font-mono text-emerald-600 dark:text-emerald-400">{order.id}</span>
             </h1>
-            {getStageBadge(order.stage)}
+            {getStageBadge(order)}
           </div>
 
           <div className="flex items-center gap-2.5 sm:gap-3 text-xs text-slate-500 dark:text-slate-400 mt-2 pl-9 flex-wrap">

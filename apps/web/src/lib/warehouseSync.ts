@@ -2862,8 +2862,31 @@ export function syncAdminOrdersToMerchant(adminOrders: WarehousePipelineOrder[])
       WAITING: 'PENDING',
       PACK: 'PACKED',
       DISPATCH: 'DISPATCHED',
-      HANDED_OVER: 'DELIVERED',
+      HANDED_OVER: 'DISPATCHED',
       CANCELLED: 'CANCELLED',
+    };
+
+    const VALID_MERCHANT_STATUSES = new Set<MerchantOrderItem['status']>([
+      'PENDING',
+      'ALLOCATED',
+      'PICKING',
+      'PICKED',
+      'PACKED',
+      'DISPATCHED',
+      'DELIVERED',
+      'PARTIAL_DELIVERED',
+      'RETURNED',
+      'ON_HOLD_STOCK',
+      'ON_HOLD_FRAUD',
+      'CANCELLED',
+    ]);
+    const resolveMerchantOrderStatus = (
+      ao: WarehousePipelineOrder,
+      fallback: MerchantOrderItem['status'],
+    ): MerchantOrderItem['status'] => {
+      const dbUpper = String(ao.dbStatus || '').toUpperCase() as MerchantOrderItem['status'];
+      if (VALID_MERCHANT_STATUSES.has(dbUpper)) return dbUpper;
+      return stageToStatus[ao.stage] || fallback;
     };
 
     for (const code of merchantCodes) {
@@ -2885,7 +2908,7 @@ export function syncAdminOrdersToMerchant(adminOrders: WarehousePipelineOrder[])
         if (!matchedAdmin) return mo;
         return {
           ...mo,
-          status: stageToStatus[matchedAdmin.stage] || mo.status,
+          status: resolveMerchantOrderStatus(matchedAdmin, mo.status),
           courier: matchedAdmin.courier,
           trackingId: matchedAdmin.trackingCode || mo.trackingId,
         };
@@ -2919,7 +2942,7 @@ export function syncAdminOrdersToMerchant(adminOrders: WarehousePipelineOrder[])
           amount: ao.codAmount,
           codAmount: ao.codAmount,
           memoCode: ao.memoCode,
-          status: stageToStatus[ao.stage] || 'PENDING',
+          status: resolveMerchantOrderStatus(ao, 'PENDING'),
           courier: ao.courier,
           trackingId: ao.trackingCode,
           paymentMethod: 'Cash on Delivery',
@@ -3072,16 +3095,31 @@ export function getSyncedMerchantDirectoryLists(
       }),
     ];
 
-    const stageMap: Record<
-      OrderStage,
-      import('@/features/admin/merchants/types').MerchantOrderItem['status']
-    > = {
+    type AdminMerchantOrderStatus =
+      import('@/features/admin/merchants/types').MerchantOrderItem['status'];
+    const stageMap: Record<OrderStage, AdminMerchantOrderStatus> = {
       PICK: 'ALLOCATED',
       WAITING: 'PICKING',
       PACK: 'PACKED',
       DISPATCH: 'DISPATCHED',
-      HANDED_OVER: 'DELIVERED',
+      HANDED_OVER: 'DISPATCHED',
       CANCELLED: 'CANCELLED',
+    };
+    const VALID_ADMIN_MERCHANT_STATUSES = new Set<AdminMerchantOrderStatus>([
+      'ALLOCATED',
+      'PICKING',
+      'PACKED',
+      'DISPATCHED',
+      'DELIVERED',
+      'CANCELLED',
+    ]);
+    const resolveAdminMerchantStatus = (
+      ao: WarehousePipelineOrder,
+      fallback: AdminMerchantOrderStatus,
+    ): AdminMerchantOrderStatus => {
+      const dbUpper = String(ao.dbStatus || '').toUpperCase() as AdminMerchantOrderStatus;
+      if (VALID_ADMIN_MERCHANT_STATUSES.has(dbUpper)) return dbUpper;
+      return stageMap[ao.stage] || fallback;
     };
 
     const extraOrders: import('@/features/admin/merchants/types').MerchantOrderItem[] = adminOrders
@@ -3105,7 +3143,7 @@ export function getSyncedMerchantDirectoryLists(
         qty: ao.qty,
         memoCode: ao.memoCode,
         courier: ao.courier,
-        status: stageMap[ao.stage] || 'ALLOCATED',
+        status: resolveAdminMerchantStatus(ao, 'ALLOCATED'),
         amount: ao.codAmount,
         fraudRatio: 96,
       }));
@@ -3115,7 +3153,7 @@ export function getSyncedMerchantDirectoryLists(
       ...baseOrders.map((bo) => {
         const match = adminOrders.find((ao) => ao.id === bo.id);
         return match
-          ? { ...bo, status: stageMap[match.stage] || bo.status, courier: match.courier }
+          ? { ...bo, status: resolveAdminMerchantStatus(match, bo.status), courier: match.courier }
           : bo;
       }),
     ];
@@ -4648,6 +4686,7 @@ export function mapDbOrderToWarehouseOrder(o: any): WarehousePipelineOrder {
     dispatchedByStaffId: o.dispatchedByStaffId || null,
     dispatchedByStaffName: o.dispatchedByStaffName || null,
     dispatchedAt: o.dispatchedAt ? new Date(o.dispatchedAt).toISOString() : null,
+    deliveredAt: o.deliveredAt ? new Date(o.deliveredAt).toISOString() : null,
     staffActivities: Array.isArray(o.staffActivities)
       ? o.staffActivities.map((act: any) => ({
           id: act.id,

@@ -93,6 +93,12 @@ function getStatusBadgeMeta(status: Exclude<AllOrdersStatusFilter, 'ALL'>): {
       };
     case 'HANDED_OVER':
       return {
+        label: 'SHIPPED',
+        classes:
+          'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30',
+      };
+    case 'DELIVERED':
+      return {
         label: 'DELIVERED',
         classes:
           'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',

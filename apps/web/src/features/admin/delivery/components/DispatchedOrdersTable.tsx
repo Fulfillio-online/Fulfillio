@@ -120,7 +120,7 @@ export function DispatchedOrdersTable({ orders }: DispatchedOrdersTableProps) {
                       {order.status === 'IN_TRANSIT' && (
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30">
                           <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" />
-                          IN TRANSIT
+                          SHIPPED
                         </span>
                       )}
                       {order.status === 'DELIVERED' && (

@@ -20,6 +20,7 @@ export interface ProductSummaryRow {
   ordersCount: number;
   totalQty: number;
   pipelineQty: number;
+  shippedQty: number;
   deliveredQty: number;
   cancelledReturnedQty: number;
   grossValue: number;
@@ -53,6 +54,7 @@ export function buildProductSummaryRows(
       orderIds: Set<string>;
       totalQty: number;
       pipelineQty: number;
+      shippedQty: number;
       deliveredQty: number;
       cancelledReturnedQty: number;
       grossValue: number;
@@ -72,7 +74,8 @@ export function buildProductSummaryRows(
       status === 'PACK' ||
       status === 'DISPATCH' ||
       status === 'COURIER_BOOKED';
-    const isDelivered = status === 'HANDED_OVER';
+    const isShipped = status === 'HANDED_OVER';
+    const isDelivered = status === 'DELIVERED';
     const isCancelledReturned = status === 'CANCELLED' || status === 'RETURNED';
     const parsedDate = parseOrderDate(order);
 
@@ -121,6 +124,7 @@ export function buildProductSummaryRows(
           orderIds: new Set([order.id]),
           totalQty: itemQty,
           pipelineQty: isPipeline ? itemQty : 0,
+          shippedQty: isShipped ? itemQty : 0,
           deliveredQty: isDelivered ? itemQty : 0,
           cancelledReturnedQty: isCancelledReturned ? itemQty : 0,
           grossValue: itemValue,
@@ -134,6 +138,7 @@ export function buildProductSummaryRows(
         existing.orderIds.add(order.id);
         existing.totalQty += itemQty;
         if (isPipeline) existing.pipelineQty += itemQty;
+        if (isShipped) existing.shippedQty += itemQty;
         if (isDelivered) existing.deliveredQty += itemQty;
         if (isCancelledReturned) existing.cancelledReturnedQty += itemQty;
         existing.grossValue += itemValue;
@@ -165,6 +170,7 @@ export function buildProductSummaryRows(
     ordersCount: entry.orderIds.size,
     totalQty: entry.totalQty,
     pipelineQty: entry.pipelineQty,
+    shippedQty: entry.shippedQty,
     deliveredQty: entry.deliveredQty,
     cancelledReturnedQty: entry.cancelledReturnedQty,
     grossValue: entry.grossValue,
@@ -402,6 +408,11 @@ export function AllOrdersProductsSummary({
                       <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-600/10 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30 tabular-nums">
                         Pipeline: {item.pipelineQty}
                       </span>
+                      {item.shippedQty > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30 tabular-nums">
+                          Shipped: {item.shippedQty}
+                        </span>
+                      )}
                       <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 tabular-nums">
                         Delivered: {item.deliveredQty}
                       </span>

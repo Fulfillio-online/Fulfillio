@@ -226,7 +226,7 @@ export function MerchantOrdersTab({
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
-            Handover
+            Delivered
           </span>
         );
       case 'PARTIAL_DELIVERED':
@@ -240,7 +240,7 @@ export function MerchantOrdersTab({
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-500/10 text-blue-500 dark:text-blue-400 border border-blue-500/30">
             <span className="h-1.5 w-1.5 rounded-full bg-blue-400"></span>
-            Courier Booked
+            Shipped
           </span>
         );
       case 'PACKED':
@@ -385,10 +385,10 @@ export function MerchantOrdersTab({
           </div>
         </div>
 
-        {/* Card 3: Courier Booked */}
+        {/* Card 3: Shipped */}
         <div className="bg-white dark:bg-navy-900 border border-slate-200/80 dark:border-white/10 rounded-xl shadow-xs p-3 sm:p-4 flex flex-col justify-between shadow-sm">
           <div className="flex justify-between items-start">
-            <span className="text-[11px] sm:text-xs font-medium text-slate-400">Courier Booked</span>
+            <span className="text-[11px] sm:text-xs font-medium text-slate-400">Shipped</span>
             <div className="p-1.5 bg-blue-500/10 border border-blue-500/30 rounded-lg text-blue-400">
               <Truck className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             </div>
@@ -399,17 +399,17 @@ export function MerchantOrdersTab({
           </div>
         </div>
 
-        {/* Card 4: Handover */}
+        {/* Card 4: Delivered */}
         <div className="bg-white dark:bg-navy-900 border border-slate-200/80 dark:border-white/10 rounded-xl shadow-xs p-3 sm:p-4 flex flex-col justify-between shadow-sm">
           <div className="flex justify-between items-start">
-            <span className="text-[11px] sm:text-xs font-medium text-slate-400">Handover</span>
+            <span className="text-[11px] sm:text-xs font-medium text-slate-400">Delivered</span>
             <div className="p-1.5 bg-emerald-500/10 border border-emerald-500/30 rounded-lg text-emerald-400">
               <CheckCircle2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             </div>
           </div>
           <div className="mt-2.5 sm:mt-3">
             <div className="text-xl sm:text-2xl font-extrabold text-navy-900 dark:text-white">{stats.handover}</div>
-            <div className="text-[10px] sm:text-[11px] text-slate-400 font-normal mt-1 truncate">{stats.handover > 0 ? '+12.4% completed' : 'No dispatches yet'}</div>
+            <div className="text-[10px] sm:text-[11px] text-slate-400 font-normal mt-1 truncate">{stats.handover > 0 ? '+12.4% completed' : 'No deliveries yet'}</div>
           </div>
         </div>
       </div>
@@ -503,7 +503,7 @@ export function MerchantOrdersTab({
                 : 'text-slate-500 dark:text-slate-400 hover:text-navy-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-navy-800/60'
             }`}
           >
-            Courier Booked ({stats.courierBooked})
+            Shipped ({stats.courierBooked})
           </button>
           <button
             onClick={() => {
@@ -516,7 +516,7 @@ export function MerchantOrdersTab({
                 : 'text-slate-500 dark:text-slate-400 hover:text-navy-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-navy-800/60'
             }`}
           >
-            Handover ({stats.handover})
+            Delivered ({stats.handover})
           </button>
           <button
             onClick={() => {

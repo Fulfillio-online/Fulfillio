@@ -485,6 +485,7 @@ export function AllOrdersManager({
     let totalUnits = 0;
     let totalValue = 0;
     let inPipeline = 0;
+    let shipped = 0;
     let delivered = 0;
     let cancelledReturned = 0;
 
@@ -492,7 +493,8 @@ export function AllOrdersManager({
       totalUnits += Math.max(1, o.qty || 1);
       totalValue += Number(o.codAmount) || 0;
       const st = getOrderHistoryStatus(o);
-      if (st === 'HANDED_OVER') delivered += 1;
+      if (st === 'DELIVERED') delivered += 1;
+      else if (st === 'HANDED_OVER') shipped += 1;
       else if (st === 'CANCELLED' || st === 'RETURNED') cancelledReturned += 1;
       else inPipeline += 1;
     }
@@ -502,6 +504,7 @@ export function AllOrdersManager({
       totalUnits,
       totalValue,
       inPipeline,
+      shipped,
       delivered,
       cancelledReturned,
     };
@@ -526,6 +529,7 @@ export function AllOrdersManager({
         'Orders Count',
         'Total Units',
         'In Pipeline Units',
+        'Shipped Units',
         'Delivered Units',
         'Cancelled/Returned Units',
         'Gross Value (BDT)',
@@ -539,6 +543,7 @@ export function AllOrdersManager({
         p.ordersCount,
         p.totalQty,
         p.pipelineQty,
+        p.shippedQty,
         p.deliveredQty,
         p.cancelledReturnedQty,
         p.grossValue,
@@ -578,6 +583,9 @@ export function AllOrdersManager({
           o.items && o.items.length > 0
             ? o.items.map((it) => it.title).join('; ')
             : o.productTitle;
+        const historyStatus = getOrderHistoryStatus(o);
+        const exportStatus =
+          historyStatus === 'HANDED_OVER' ? 'SHIPPED' : historyStatus;
         return [
           o.id,
           formatFullOrderDate(o).full,
@@ -593,7 +601,7 @@ export function AllOrdersManager({
           o.trackingCode || '',
           o.codAmount,
           o.paymentStatus || 'Unpaid',
-          getOrderHistoryStatus(o),
+          exportStatus,
           o.pickedByStaffName || '',
           o.packedByStaffName || '',
           o.dispatchedByStaffName || '',
@@ -663,9 +671,9 @@ export function AllOrdersManager({
       subClass: 'text-indigo-600 dark:text-indigo-400',
     },
     {
-      label: 'Handed Over / Delivered',
+      label: 'Delivered',
       value: kpis.delivered,
-      subtitle: 'Completed courier handovers',
+      subtitle: `${kpis.shipped} shipped (in transit)`,
       icon: Truck,
       container:
         'border-emerald-500/25 bg-gradient-to-br from-emerald-500/10 via-white dark:via-navy-900 to-transparent',

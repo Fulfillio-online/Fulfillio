@@ -134,16 +134,21 @@ export function MerchantOrderDetailsTab({
             isCompleted: order.status !== 'PENDING' && order.status !== 'ALLOCATED',
           },
           {
-            title: 'Courier Booked',
-            description: 'Order booked with courier and parcel packed for dispatch.',
+            title: 'Shipped (Handed Over to Courier)',
+            description: 'Order booked with courier and parcel handed over for delivery.',
             timestamp: `${order.date}, 06:00 PM`,
-            isCompleted: order.status === 'DISPATCHED' || order.status === 'DELIVERED',
+            isCompleted:
+              order.status === 'DISPATCHED' ||
+              order.status === 'DELIVERED' ||
+              order.status === 'PARTIAL_DELIVERED',
           },
           {
-            title: 'Handover Completed',
-            description: 'Package successfully handed over to courier / customer delivery.',
+            title: 'Delivered to Customer',
+            description: 'Package successfully delivered to the customer.',
             timestamp: `${order.date}, 08:15 PM`,
-            isCompleted: order.status === 'DELIVERED',
+            isCompleted:
+              order.status === 'DELIVERED' ||
+              order.status === 'PARTIAL_DELIVERED',
           },
         ];
 
@@ -153,7 +158,7 @@ export function MerchantOrderDetailsTab({
         return (
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-            Handover
+            Delivered
           </span>
         );
       case 'PARTIAL_DELIVERED':
@@ -167,7 +172,7 @@ export function MerchantOrderDetailsTab({
         return (
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-blue-500/10 text-blue-500 dark:text-blue-400 border border-blue-500/30">
             <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />
-            Courier Booked
+            Shipped
           </span>
         );
       case 'PACKED':
