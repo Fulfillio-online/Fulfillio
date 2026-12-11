@@ -1,11 +1,8 @@
 'use client';
 
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
-import { Truck, RotateCcw, CheckCircle2, RefreshCw } from 'lucide-react';
-import {
-  fetchOrdersFromDatabase,
-  updateOrderStatusInDatabase,
-} from '@/lib/warehouseSync';
+import { Truck } from 'lucide-react';
+import { fetchOrdersFromDatabase } from '@/lib/warehouseSync';
 import {
   CourierPartner,
   DeliveryTrackingStatus,
@@ -16,7 +13,6 @@ import { DeliveryKpiCards } from './components/DeliveryKpiCards';
 import { MerchantDeliverySummaryTable } from './components/MerchantDeliverySummaryTable';
 import { DeliveryFiltersBar } from './components/DeliveryFiltersBar';
 import { DispatchedOrdersTable } from './components/DispatchedOrdersTable';
-import { ConfirmDeliveryStatusModal } from './components/modals/ConfirmDeliveryStatusModal';
 
 function mapDbStatusToDeliveryStatus(dbStatus?: string): DeliveryTrackingStatus | null {
   const upper = (dbStatus || '').toUpperCase();
@@ -32,34 +28,15 @@ function normalizeCourier(raw?: string): CourierPartner {
   return 'Steadfast';
 }
 
-export function WarehouseDeliveryTracker({
-  onOpenReturns,
-}: {
-  onOpenReturns?: () => void;
-}) {
+export function WarehouseDeliveryTracker() {
   const [orders, setOrders] = useState<DispatchedOrderRecord[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [merchantFilter, setMerchantFilter] = useState<string>('ALL');
   const [courierFilter, setCourierFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
 
-  const [confirmModal, setConfirmModal] = useState<{
-    order: DispatchedOrderRecord;
-    nextStatus: DeliveryTrackingStatus;
-  } | null>(null);
-
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 4000);
-  };
-
   const loadDeliveryOrders = useCallback(async () => {
-    setIsLoading(true);
     try {
       const dbOrders = await fetchOrdersFromDatabase({ limit: 500 });
       const mapped: DispatchedOrderRecord[] = [];
@@ -83,13 +60,12 @@ export function WarehouseDeliveryTracker({
           trackingCode: o.trackingCode || o.consignmentId || '—',
           codAmount: Number(o.codAmount) || 0,
           status: deliveryStatus,
+          returnStatus: o.returnStatus,
         });
       }
       setOrders(mapped);
     } catch (err) {
       console.warn('[WarehouseDeliveryTracker] Failed to load orders from DB:', err);
-    } finally {
-      setIsLoading(false);
     }
   }, []);
 
@@ -160,31 +136,6 @@ export function WarehouseDeliveryTracker({
     });
   }, [orders, searchQuery, merchantFilter, courierFilter, statusFilter]);
 
-  const handleConfirmStatusUpdate = async () => {
-    if (!confirmModal) return;
-    const { order, nextStatus } = confirmModal;
-
-    const ok = await updateOrderStatusInDatabase(order.id, nextStatus);
-    if (!ok) {
-      showToast(`Failed to update Order ${order.id} in PostgreSQL. Please retry.`);
-      setConfirmModal(null);
-      return;
-    }
-
-    setOrders((prev) =>
-      prev.map((item) => (item.id === order.id ? { ...item, status: nextStatus } : item)),
-    );
-
-    showToast(
-      `Order ${order.id} marked as ${
-        nextStatus === 'DELIVERED'
-          ? 'DELIVERED — merchant earning added to Pending return-window hold'
-          : 'RETURNED / RTO — merchant earning reversed to Refunded'
-      }.`,
-    );
-    setConfirmModal(null);
-  };
-
   return (
     <div className="space-y-6 text-navy-800 dark:text-white">
       <div className="bg-white/90 dark:bg-navy-900/90 border border-slate-200 dark:border-white/10 rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 shadow-xl">
@@ -197,50 +148,11 @@ export function WarehouseDeliveryTracker({
               Courier Dispatch &amp; Post-Handover Delivery Tracker
             </h2>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
-              Live database tracker — marking parcels DELIVERED credits merchant Pending Earnings; RETURNED reverses them automatically.
+              Read-only live delivery tracker — courier webhooks update delivery and return disposition (Restocked / Unsellable) automatically.
             </p>
           </div>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <button
-            type="button"
-            onClick={loadDeliveryOrders}
-            disabled={isLoading}
-            className="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1.5 cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 text-orange-500 ${isLoading ? 'animate-spin' : ''}`} />
-            <span>Sync Orders</span>
-          </button>
-
-          {onOpenReturns && (
-            <button
-              type="button"
-              onClick={onOpenReturns}
-              className="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-700 dark:text-rose-300 font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
-              <span>Returns &amp; RTO Restock ({kpiStats.returnedCount})</span>
-            </button>
-          )}
-        </div>
       </div>
-
-      {toastMessage && (
-        <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-sm animate-in fade-in">
-          <div className="flex items-center gap-2.5">
-            <CheckCircle2 className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" />
-            <span>{toastMessage}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setToastMessage(null)}
-            className="text-xs text-orange-600 dark:text-orange-400 hover:underline cursor-pointer"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
 
       <DeliveryKpiCards kpiStats={kpiStats} />
 
@@ -265,20 +177,8 @@ export function WarehouseDeliveryTracker({
           merchants={dynamicMerchantsList}
         />
 
-        <DispatchedOrdersTable
-          orders={filteredOrders}
-          onRequestStatusChange={(order, nextStatus) =>
-            setConfirmModal({ order, nextStatus })
-          }
-          onOpenReturns={onOpenReturns}
-        />
+        <DispatchedOrdersTable orders={filteredOrders} />
       </div>
-
-      <ConfirmDeliveryStatusModal
-        modalState={confirmModal}
-        onClose={() => setConfirmModal(null)}
-        onConfirm={handleConfirmStatusUpdate}
-      />
     </div>
   );
 }

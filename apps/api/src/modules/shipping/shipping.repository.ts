@@ -316,35 +316,58 @@ export class ShippingRepository {
     invoice?: string | null;
   }) {
     const providerScope = refs.provider ? { courierProvider: refs.provider as any } : {};
+    const includeSpec = { items: true, orderReturn: true };
 
     // 1. Prioritize globally/courier-unique identifiers before falling back to non-unique invoice/externalOrderId
     if (refs.consignmentId) {
       const byConsignment = await this.prisma.order.findFirst({
         where: { ...providerScope, consignmentId: String(refs.consignmentId) },
-        include: { items: true },
+        include: includeSpec,
       });
       if (byConsignment) return byConsignment;
+
+      const byReturnConsignment = await this.prisma.order.findFirst({
+        where: {
+          orderReturn: {
+            ...(refs.provider ? { returnCourier: refs.provider as any } : {}),
+            returnConsignmentId: String(refs.consignmentId),
+          },
+        },
+        include: includeSpec,
+      });
+      if (byReturnConsignment) return byReturnConsignment;
     }
 
     if (refs.trackingCode) {
       const byTracking = await this.prisma.order.findFirst({
         where: { ...providerScope, trackingCode: String(refs.trackingCode) },
-        include: { items: true },
+        include: includeSpec,
       });
       if (byTracking) return byTracking;
+
+      const byReturnTracking = await this.prisma.order.findFirst({
+        where: {
+          orderReturn: {
+            ...(refs.provider ? { returnCourier: refs.provider as any } : {}),
+            returnTrackingCode: String(refs.trackingCode),
+          },
+        },
+        include: includeSpec,
+      });
+      if (byReturnTracking) return byReturnTracking;
     }
 
     if (refs.invoice) {
       const invoiceRef = String(refs.invoice);
       const byId = await this.prisma.order.findFirst({
         where: { ...providerScope, id: invoiceRef },
-        include: { items: true },
+        include: includeSpec,
       });
       if (byId) return byId;
 
       const matches = await this.prisma.order.findMany({
         where: { ...providerScope, externalOrderId: invoiceRef },
-        include: { items: true },
+        include: includeSpec,
         take: 2,
       });
       if (matches.length === 1) {
@@ -478,6 +501,65 @@ export class ShippingRepository {
       where: provider ? { provider: provider as any } : undefined,
       orderBy: { createdAt: 'desc' },
       take: Math.min(100, Math.max(1, limit)),
+    });
+  }
+
+  async syncOrderReturnFromCourierEvent(
+    order: any,
+    data: {
+      status: string;
+      returnCourier?: CourierProvider;
+      returnTrackingCode?: string | null;
+      returnConsignmentId?: string | null;
+      courierStatus?: string | null;
+      source?: string;
+      returnReason?: string | null;
+      courierAssignedAt?: Date;
+      arrivedAt?: Date;
+      transitEntry?: Record<string, any>;
+    },
+  ) {
+    const orderReturnClient = (this.prisma as any)?.orderReturn;
+    if (!orderReturnClient || typeof orderReturnClient.upsert !== 'function') {
+      return null;
+    }
+
+    const existing =
+      typeof orderReturnClient.findUnique === 'function'
+        ? await orderReturnClient.findUnique({ where: { orderId: order.id } })
+        : null;
+
+    const history = Array.isArray(existing?.transitHistory) ? [...existing.transitHistory] : [];
+    if (data.transitEntry) {
+      history.push(data.transitEntry);
+    }
+
+    return orderReturnClient.upsert({
+      where: { orderId: order.id },
+      create: {
+        orderId: order.id,
+        merchantId: order.merchantId,
+        status: data.status as any,
+        source: data.source || 'COURIER_WEBHOOK',
+        returnReason: data.returnReason || 'Courier RTO Return',
+        returnCourier: (data.returnCourier as any) || order.courierProvider || null,
+        returnTrackingCode: data.returnTrackingCode ?? order.trackingCode ?? null,
+        returnConsignmentId: data.returnConsignmentId ?? order.consignmentId ?? null,
+        courierStatus: data.courierStatus || null,
+        courierAssignedAt: data.courierAssignedAt ?? null,
+        arrivedAt: data.arrivedAt ?? null,
+        transitHistory: history,
+      },
+      update: {
+        status: data.status as any,
+        ...(data.returnCourier ? { returnCourier: data.returnCourier as any } : {}),
+        ...(data.returnTrackingCode !== undefined ? { returnTrackingCode: data.returnTrackingCode } : {}),
+        ...(data.returnConsignmentId !== undefined ? { returnConsignmentId: data.returnConsignmentId } : {}),
+        ...(data.courierStatus !== undefined ? { courierStatus: data.courierStatus } : {}),
+        ...(data.courierAssignedAt ? { courierAssignedAt: data.courierAssignedAt } : {}),
+        ...(data.arrivedAt ? { arrivedAt: data.arrivedAt } : {}),
+        transitHistory: history,
+      },
     });
   }
 }

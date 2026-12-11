@@ -30,6 +30,7 @@ import {
 } from '../../types';
 import { authorizedPortalFetch } from '@/lib/warehouseSync';
 import {
+  ReturnStatus,
   WarehouseReturnRecord,
   CancelledOrderItemRecord,
   RecoveryLedgerEntry,
@@ -54,7 +55,7 @@ export function MerchantReturnsTab({
 }: MerchantReturnsTabProps) {
   const [activeTab, setActiveTab] = useState<MerchantTabMode>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'RESTOCKED' | 'PENDING_INSPECTION' | 'DAMAGED'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | ReturnStatus>('ALL');
   const [receiptRecord, setReceiptRecord] = useState<RecoveryLedgerEntry | null>(null);
 
   // Raw states
@@ -92,19 +93,28 @@ export function MerchantReturnsTab({
                   id: `RTO-${r.id}`,
                   orderId: r.id?.startsWith('#') ? r.id : `#${r.id}`,
                   externalOrderId: r.externalOrderId || undefined,
-                  trackingCode: r.trackingCode || `TRK-${r.id}`,
-                  courier: r.courier || 'Steadfast',
+                  trackingCode: r.returnTrackingCode || r.trackingCode || `TRK-${r.id}`,
+                  courier: r.returnCourier || r.courier || 'Steadfast',
+                  originalCourier: r.originalCourier || r.courier || null,
+                  returnCourier: r.returnCourier || null,
+                  returnTrackingCode: r.returnTrackingCode || null,
+                  courierStatus: r.courierStatus || null,
+                  source: r.source || 'COURIER_RTO',
                   merchantCode: r.merchantCode || merchantCode,
                   merchantName: r.merchantName || profile.storeName,
                   productTitle: firstItem.title || 'Returned Product',
                   fullSku: firstItem.sku || 'SKU-N/A',
                   qty: (r.items || []).reduce((s: number, it: any) => s + (it.qty || 1), 0) || 1,
-                  targetBin: 'A-01-01',
+                  targetBin: r.restockedBin || 'A-01-01',
+                  restockedBin: r.restockedBin || null,
+                  restockedQty: Number(r.restockedQty || 0),
+                  unsellableQty: Number(r.unsellableQty || 0),
                   currentStockSnapshot: 0,
-                  returnReason: 'Courier RTO Return',
-                  status: 'PENDING_INSPECTION',
-                  receivedAt: r.returnedAt
-                    ? new Date(r.returnedAt).toLocaleString('en-GB', {
+                  returnReason: r.returnReason || 'Courier RTO Return',
+                  status: (r.returnStatus || 'ARRIVED_AT_WAREHOUSE') as ReturnStatus,
+                  inspectorNote: r.inspectorNote || undefined,
+                  receivedAt: (r.requestedAt || r.returnedAt)
+                    ? new Date(r.requestedAt || r.returnedAt).toLocaleString('en-GB', {
                         day: '2-digit',
                         month: 'short',
                         hour: '2-digit',
@@ -156,11 +166,21 @@ export function MerchantReturnsTab({
   const stats = useMemo(() => {
     const totalCancelledUnits = cancelledOrders.reduce((s, c) => s + (c.qty || 1), 0);
     const totalRtoParcels = returnsList.length;
-    const restockedRto = returnsList.filter((r) => r.status === 'RESTOCKED');
-    const damagedRto = returnsList.filter((r) => r.status === 'DAMAGED');
+    const restockedRto = returnsList.filter(
+      (r) => r.status === 'RESTOCKED' || r.status === 'PARTIAL_RESTOCKED'
+    );
+    const damagedRto = returnsList.filter(
+      (r) => r.status === 'UNSELLABLE' || r.status === 'PARTIAL_RESTOCKED'
+    );
 
-    const restockedRtoUnits = restockedRto.reduce((s, r) => s + (r.qty || 1), 0);
-    const damagedUnits = damagedRto.reduce((s, r) => s + (r.qty || 1), 0);
+    const restockedRtoUnits = restockedRto.reduce(
+      (s, r) => s + (r.restockedQty && r.restockedQty > 0 ? r.restockedQty : r.qty || 1),
+      0
+    );
+    const damagedUnits = damagedRto.reduce(
+      (s, r) => s + (r.unsellableQty && r.unsellableQty > 0 ? r.unsellableQty : r.qty || 1),
+      0
+    );
 
     const totalRecoveredUnits = totalCancelledUnits + restockedRtoUnits;
     const totalRecoveredValue =
@@ -585,10 +605,15 @@ export function MerchantReturnsTab({
               onChange={(e) => setStatusFilter(e.target.value as any)}
               className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-xs text-navy-900 dark:text-white focus:outline-none focus:border-orange-500 cursor-pointer"
             >
-              <option value="ALL">All Inspection States</option>
-              <option value="RESTOCKED">Restocked to Bin</option>
-              <option value="PENDING_INSPECTION">Pending QC Inspection</option>
-              <option value="DAMAGED">Damaged / Quarantined</option>
+              <option value="ALL">All Return States</option>
+              <option value="RETURN_REQUESTED">Return Requested</option>
+              <option value="COURIER_ASSIGNED">Courier Assigned</option>
+              <option value="PICKUP_SCHEDULED">Pickup Scheduled</option>
+              <option value="IN_RETURN_TRANSIT">In Return Transit</option>
+              <option value="ARRIVED_AT_WAREHOUSE">Arrived at Warehouse</option>
+              <option value="RESTOCKED">Restocked</option>
+              <option value="UNSELLABLE">Unsellable (Damaged)</option>
+              <option value="PARTIAL_RESTOCKED">Restocked / Unsellable</option>
             </select>
           </div>
         )}
@@ -699,16 +724,20 @@ export function MerchantReturnsTab({
                           className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ${
                             r.status === 'RESTOCKED'
                               ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30'
-                              : r.status === 'DAMAGED'
+                              : r.status === 'UNSELLABLE'
                               ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/30'
+                              : r.status === 'PARTIAL_RESTOCKED'
+                              ? 'bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/30'
                               : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30'
                           }`}
                         >
                           {r.status === 'RESTOCKED'
                             ? 'Restocked'
-                            : r.status === 'DAMAGED'
-                            ? 'Damaged'
-                            : 'Pending QC'}
+                            : r.status === 'UNSELLABLE'
+                            ? 'Unsellable'
+                            : r.status === 'PARTIAL_RESTOCKED'
+                            ? 'Restocked / Unsellable'
+                            : r.status.replace(/_/g, ' ')}
                         </span>
                       </div>
                       <div>
@@ -903,28 +932,41 @@ export function MerchantReturnsTab({
                           className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
                             r.status === 'RESTOCKED'
                               ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
-                              : r.status === 'DAMAGED'
+                              : r.status === 'UNSELLABLE'
                               ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20'
+                              : r.status === 'PARTIAL_RESTOCKED'
+                              ? 'bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20'
                               : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
                           }`}
                         >
                           {r.status === 'RESTOCKED' && <CheckCircle2 className="w-3.5 h-3.5" />}
-                          {r.status === 'DAMAGED' && <AlertTriangle className="w-3.5 h-3.5" />}
-                          {r.status === 'PENDING_INSPECTION' && <Clock className="w-3.5 h-3.5" />}
+                          {r.status === 'UNSELLABLE' && <AlertTriangle className="w-3.5 h-3.5" />}
+                          {!['RESTOCKED', 'UNSELLABLE'].includes(r.status) && <Clock className="w-3.5 h-3.5" />}
                           <span>
                             {r.status === 'RESTOCKED'
-                              ? 'QC Pass & Restocked'
-                              : r.status === 'DAMAGED'
-                              ? 'Damaged (Claim)'
-                              : 'Pending QC'}
+                              ? 'Restocked'
+                              : r.status === 'UNSELLABLE'
+                              ? 'Unsellable'
+                              : r.status === 'PARTIAL_RESTOCKED'
+                              ? `Restocked (${r.restockedQty || 0}) / Unsellable (${r.unsellableQty || 0})`
+                              : r.status.replace(/_/g, ' ')}
                           </span>
                         </span>
+                        {r.courierStatus && (
+                          <span className="text-[11px] text-slate-400 block mt-0.5">
+                            {r.courierStatus}
+                          </span>
+                        )}
                       </td>
 
                         <td className="py-3.5 px-4">
                           <div className="flex items-center gap-1 font-mono text-xs font-bold text-navy-900 dark:text-white">
                             <MapPin className="w-3.5 h-3.5 text-orange-500" />
-                            <span>{r.status === 'DAMAGED' ? 'QUARANTINE-01' : r.targetBin}</span>
+                            <span>
+                              {r.status === 'UNSELLABLE'
+                                ? 'NOT RESTOCKED'
+                                : r.restockedBin || (r.status === 'RESTOCKED' ? r.targetBin : 'Pending Arrival')}
+                            </span>
                           </div>
                         </td>
                       </tr>

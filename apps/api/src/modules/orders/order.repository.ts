@@ -205,6 +205,7 @@ export class OrderRepository {
           },
         },
         fulfillments: true,
+        orderReturn: true,
       },
       orderBy: { createdAt: 'desc' },
       take: limit,

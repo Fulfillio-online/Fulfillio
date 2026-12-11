@@ -15,23 +15,31 @@ export function ReturnsStatsCards({
   cancelledList = [],
   totalLedgerMovements = 0,
 }: ReturnsStatsCardsProps) {
-  const pendingRtoCount = returnsList.filter((r) => r.status === 'PENDING_INSPECTION').length;
-  const restockedRtoCount = returnsList.filter((r) => r.status === 'RESTOCKED').length;
-  const damagedCount = returnsList.filter((r) => r.status === 'DAMAGED').length;
+  const pendingActionCount = returnsList.filter((r) =>
+    [
+      'RETURN_REQUESTED',
+      'COURIER_ASSIGNED',
+      'PICKUP_SCHEDULED',
+      'IN_RETURN_TRANSIT',
+      'ARRIVED_AT_WAREHOUSE',
+    ].includes(r.status)
+  ).length;
+  const unsellableCount = returnsList.filter(
+    (r) => r.status === 'UNSELLABLE' || r.status === 'PARTIAL_RESTOCKED'
+  ).length;
 
   const totalCancelledUnits = cancelledList.reduce((sum, c) => sum + (c.qty || 1), 0);
-  const totalRtoUnits = returnsList.reduce((sum, r) => sum + (r.qty || 1), 0);
   const totalRestockedUnits =
     totalCancelledUnits +
     returnsList
-      .filter((r) => r.status === 'RESTOCKED')
-      .reduce((sum, r) => sum + (r.qty || 1), 0);
+      .filter((r) => r.status === 'RESTOCKED' || r.status === 'PARTIAL_RESTOCKED')
+      .reduce((sum, r) => sum + (r.restockedQty && r.restockedQty > 0 ? r.restockedQty : r.qty || 1), 0);
 
   const totalRestockedValue =
     cancelledList.reduce((sum, c) => sum + (c.codAmount || c.qty * c.unitPrice || 0), 0) +
     returnsList
-      .filter((r) => r.status === 'RESTOCKED')
-      .reduce((sum, r) => sum + r.qty * 850, 0);
+      .filter((r) => r.status === 'RESTOCKED' || r.status === 'PARTIAL_RESTOCKED')
+      .reduce((sum, r) => sum + (r.restockedQty && r.restockedQty > 0 ? r.restockedQty : r.qty) * 850, 0);
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -65,7 +73,7 @@ export function ReturnsStatsCards({
           <span className="text-2xl font-extrabold text-amber-600 dark:text-amber-400 tabular-nums mt-1 block">
             {returnsList.length}{' '}
             <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
-              ({pendingRtoCount} pending QC)
+              ({pendingActionCount} active)
             </span>
           </span>
           <span className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -95,17 +103,17 @@ export function ReturnsStatsCards({
         </div>
       </div>
 
-      {/* 4. Quarantined / Damaged */}
+      {/* 4. Unsellable / Damaged */}
       <div className="p-4 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 flex items-center justify-between shadow-sm">
         <div>
           <span className="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400 block tracking-wider">
-            Damaged / Quarantine
+            Unsellable / Damaged
           </span>
           <span className="text-2xl font-extrabold text-rose-600 dark:text-rose-400 tabular-nums mt-1 block">
-            {damagedCount} Parcels
+            {unsellableCount} Parcels
           </span>
           <span className="text-[11px] text-slate-500 dark:text-slate-400">
-            Held for courier/merchant claims
+            Not restocked due to damage
           </span>
         </div>
         <div className="w-10 h-10 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-center text-rose-600 dark:text-rose-400 shrink-0">

@@ -13,7 +13,9 @@ import {
   Truck,
   HelpCircle,
   Trash2,
+  RotateCcw,
 } from 'lucide-react';
+import { authorizedPortalFetch } from '@/lib/warehouseSync';
 import { MerchantOrderItem, isOrderCancellable } from '../../types';
 import { OrderItemsCard } from './order-details/OrderItemsCard';
 import { OrderCustomerShippingCard } from './order-details/OrderCustomerShippingCard';
@@ -41,6 +43,47 @@ export function MerchantOrderDetailsTab({
   const [copied, setCopied] = useState(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [isCancelConfirmOpen, setIsCancelConfirmOpen] = useState(false);
+  const [isReturnModalOpen, setIsReturnModalOpen] = useState(false);
+  const [returnReason, setReturnReason] = useState('Customer requested return');
+  const [isSubmittingReturn, setIsSubmittingReturn] = useState(false);
+
+  const canRequestReturn = ['DELIVERED', 'PARTIAL_DELIVERED', 'DISPATCHED'].includes(
+    String(order.status || '').toUpperCase(),
+  );
+
+  const handleSubmitReturnRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
+    const targetOrderId = (order.id || order.orderNumber || '').replace(/^#/, '').trim();
+    if (!targetOrderId) return;
+    setIsSubmittingReturn(true);
+    try {
+      const res = await authorizedPortalFetch(`${apiBase}/returns/requests`, {
+        portal: 'merchant',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId: targetOrderId,
+          reason: returnReason.trim() || 'Merchant requested return',
+          source: 'MERCHANT_PORTAL',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onTriggerToast(data?.message || 'Failed to submit return request.');
+        return;
+      }
+      onTriggerToast(`Return request submitted for ${order.orderNumber || `#${targetOrderId}`}. Warehouse will assign a courier.`);
+      setIsReturnModalOpen(false);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('fulfillio-warehouse-sync'));
+      }
+    } catch {
+      onTriggerToast('Could not connect to API server to submit return request.');
+    } finally {
+      setIsSubmittingReturn(false);
+    }
+  };
 
   const handleCopyId = () => {
     if (typeof navigator !== 'undefined') {
@@ -252,6 +295,17 @@ export function MerchantOrderDetailsTab({
             </button>
           )}
 
+          {canRequestReturn && (
+            <button
+              type="button"
+              onClick={() => setIsReturnModalOpen(true)}
+              className="px-3.5 py-2 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/60 border border-amber-200 dark:border-amber-700/40 text-amber-700 dark:text-amber-300 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer min-h-[38px]"
+            >
+              <RotateCcw className="h-4 w-4" />
+              <span>Request Return</span>
+            </button>
+          )}
+
           {/* 3-Dots More Options Menu */}
           <div className="relative">
             <button
@@ -389,6 +443,56 @@ export function MerchantOrderDetailsTab({
             setIsCancelConfirmOpen(false);
           }}
         />
+      )}
+
+      {/* Request Return Modal */}
+      {isReturnModalOpen && (
+        <div className="fixed inset-0 z-50 bg-navy-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center gap-2.5 border-b border-slate-200 dark:border-white/10 pb-3">
+              <RotateCcw className="w-5 h-5 text-amber-500" />
+              <div>
+                <h3 className="text-base font-bold text-navy-900 dark:text-white">
+                  Request Order Return
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Order {order.orderNumber || `#${order.id}`} · Warehouse will assign a return courier
+                </p>
+              </div>
+            </div>
+            <form onSubmit={handleSubmitReturnRequest} className="space-y-4 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  Return Reason *
+                </label>
+                <textarea
+                  required
+                  rows={3}
+                  value={returnReason}
+                  onChange={(e) => setReturnReason(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-navy-900 dark:text-white focus:outline-none focus:border-orange-500"
+                  placeholder="Describe why this order is being returned..."
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setIsReturnModalOpen(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-navy-800 text-slate-700 dark:text-slate-200 font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingReturn}
+                  className="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white font-bold cursor-pointer"
+                >
+                  {isSubmittingReturn ? 'Submitting...' : 'Submit Return Request'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -71,9 +71,14 @@ export function ReturnsFiltersBar({
           className="px-3.5 py-2.5 bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 rounded-xl text-xs font-semibold text-navy-800 dark:text-slate-100 focus:outline-none focus:border-orange-500"
         >
           <option value="ALL">All Statuses</option>
-          <option value="PENDING_INSPECTION">PENDING INSPECTION</option>
+          <option value="RETURN_REQUESTED">RETURN REQUESTED</option>
+          <option value="COURIER_ASSIGNED">COURIER ASSIGNED</option>
+          <option value="PICKUP_SCHEDULED">PICKUP SCHEDULED</option>
+          <option value="IN_RETURN_TRANSIT">IN RETURN TRANSIT</option>
+          <option value="ARRIVED_AT_WAREHOUSE">ARRIVED AT WAREHOUSE</option>
           <option value="RESTOCKED">RESTOCKED</option>
-          <option value="DAMAGED">DAMAGED / QUARANTINE</option>
+          <option value="UNSELLABLE">UNSELLABLE</option>
+          <option value="PARTIAL_RESTOCKED">PARTIAL RESTOCKED</option>
         </select>
       </div>
     </div>

@@ -29,7 +29,7 @@ import { ReturnsFiltersBar } from './components/ReturnsFiltersBar';
 import { ReturnsTable } from './components/ReturnsTable';
 import { CancelledOrdersTable } from './components/CancelledOrdersTable';
 import { ReturnsStockLedgerTab } from './components/ReturnsStockLedgerTab';
-import { QcInspectionModal } from './components/modals/QcInspectionModal';
+import { QcInspectionModal, QcItemDecisionPayload } from './components/modals/QcInspectionModal';
 import { LogNewReturnModal } from './components/modals/LogNewReturnModal';
 import { authorizedPortalFetch } from '@/lib/warehouseSync';
 
@@ -52,9 +52,10 @@ export function WarehouseReturnsManager({
   const [merchantFilter, setMerchantFilter] = useState<string>('ALL');
   const [rowBinSelections, setRowBinSelections] = useState<Record<string, string>>({});
   const [restockingId, setRestockingId] = useState<string | null>(null);
+  const [busyReturnOrderId, setBusyReturnOrderId] = useState<string | null>(null);
 
   const [qcModal, setQcModal] = useState<{
-    mode: 'RESTOCK' | 'DAMAGED';
+    mode: 'RESTOCK' | 'UNSELLABLE';
     item: WarehouseReturnRecord;
     selectedBin: string;
     note: string;
@@ -93,23 +94,38 @@ export function WarehouseReturnsManager({
         if (Array.isArray(data)) {
           const mappedReturns: WarehouseReturnRecord[] = data.map((r: any) => {
             const firstItem = r.items?.[0] || {};
+            const returnStatus = (r.returnStatus || 'ARRIVED_AT_WAREHOUSE') as ReturnStatus;
             return {
               id: `RTO-${r.id}`,
               orderId: r.id?.startsWith('#') ? r.id : `#${r.id}`,
               externalOrderId: r.externalOrderId || undefined,
-              trackingCode: r.trackingCode || `TRK-${r.id}`,
-              courier: r.courier || 'Steadfast',
+              trackingCode: r.returnTrackingCode || r.trackingCode || `TRK-${r.id}`,
+              courier: r.returnCourier || r.courier || 'Steadfast',
+              originalCourier: r.originalCourier || r.courier || null,
+              returnCourier: r.returnCourier || null,
+              returnTrackingCode: r.returnTrackingCode || null,
+              courierStatus: r.courierStatus || null,
+              source: r.source || 'COURIER_RTO',
               merchantCode: r.merchantCode || 'MC-101',
               merchantName: r.merchantName || 'Merchant',
               productTitle: firstItem.title || 'Returned Product',
               fullSku: firstItem.sku || 'SKU-N/A',
               qty: (r.items || []).reduce((s: number, it: any) => s + (it.qty || 1), 0) || 1,
-              targetBin: 'A-01-01',
+              targetBin: r.restockedBin || 'A-01-01',
+              restockedBin: r.restockedBin || null,
+              restockedQty: Number(r.restockedQty || 0),
+              unsellableQty: Number(r.unsellableQty || 0),
               currentStockSnapshot: 0,
-              returnReason: 'Courier RTO Return',
-              status: 'PENDING_INSPECTION',
-              receivedAt: r.returnedAt
-                ? new Date(r.returnedAt).toLocaleString('en-GB', {
+              returnReason: r.returnReason || 'Courier RTO Return',
+              status: returnStatus,
+              inspectorNote: r.inspectorNote || undefined,
+              requestedAt: r.requestedAt || null,
+              courierAssignedAt: r.courierAssignedAt || null,
+              arrivedAt: r.arrivedAt || null,
+              completedAt: r.completedAt || null,
+              transitHistory: Array.isArray(r.transitHistory) ? r.transitHistory : [],
+              receivedAt: (r.requestedAt || r.returnedAt)
+                ? new Date(r.requestedAt || r.returnedAt).toLocaleString('en-GB', {
                     day: '2-digit',
                     month: 'short',
                     hour: '2-digit',
@@ -254,28 +270,98 @@ export function WarehouseReturnsManager({
     }
   };
 
+  const handleAssignCourier = async (
+    item: WarehouseReturnRecord,
+    courier: string,
+    trackingCode?: string
+  ) => {
+    const cleanOrderId = (item.orderId || item.id.replace(/^RTO-/, '') || '').replace(/^#/, '').trim();
+    if (!cleanOrderId) return;
+    setBusyReturnOrderId(cleanOrderId);
+    try {
+      const res = await authorizedPortalFetch(
+        `${API_BASE}/returns/${encodeURIComponent(cleanOrderId)}/assign-courier`,
+        {
+          portal: 'admin',
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            courier,
+            ...(trackingCode?.trim() ? { trackingCode: trackingCode.trim() } : {}),
+          }),
+        }
+      );
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        triggerToast(body?.message || `Failed to assign ${courier} for Order #${cleanOrderId}.`);
+        return;
+      }
+      await syncDataFromDatabase();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('fulfillio-warehouse-sync'));
+      }
+      triggerToast(
+        body?.liveMessage || `Assigned ${courier} for return pickup of Order #${cleanOrderId}.`
+      );
+    } catch {
+      triggerToast(`Could not connect to API server to assign courier for Order #${cleanOrderId}.`);
+    } finally {
+      setBusyReturnOrderId(null);
+    }
+  };
+
+  const handleUpdateTransitStatus = async (
+    item: WarehouseReturnRecord,
+    nextStatus: ReturnStatus
+  ) => {
+    const cleanOrderId = (item.orderId || item.id.replace(/^RTO-/, '') || '').replace(/^#/, '').trim();
+    if (!cleanOrderId) return;
+    setBusyReturnOrderId(cleanOrderId);
+    try {
+      const res = await authorizedPortalFetch(
+        `${API_BASE}/returns/${encodeURIComponent(cleanOrderId)}/status`,
+        {
+          portal: 'admin',
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            status: nextStatus,
+          }),
+        }
+      );
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        triggerToast(body?.message || `Failed to update return status for Order #${cleanOrderId}.`);
+        return;
+      }
+      await syncDataFromDatabase();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('fulfillio-warehouse-sync'));
+      }
+      triggerToast(`Order #${cleanOrderId} return status updated to ${nextStatus.replace(/_/g, ' ')}.`);
+    } catch {
+      triggerToast(`Could not connect to API server to update status for Order #${cleanOrderId}.`);
+    } finally {
+      setBusyReturnOrderId(null);
+    }
+  };
+
   const handleExecuteQcDecision = async (
-    mode: 'RESTOCK' | 'DAMAGED',
+    decisions: QcItemDecisionPayload[],
     selectedBin: string,
     note: string
   ) => {
     if (!qcModal) return;
     const { item } = qcModal;
     const cleanOrderId = (item.orderId || '').replace(/^#/, '').trim();
-    const decisions = (item.items || [])
-      .filter((it) => Boolean(it.variantId))
-      .map((it) => ({
-        variantId: String(it.variantId),
-        restockQty: mode === 'RESTOCK' ? it.qty : 0,
-        damagedQty: mode === 'DAMAGED' ? it.qty : 0,
-        notes: note.trim() || (mode === 'RESTOCK' ? `Restocked into Bin ${selectedBin}` : 'Transit damage quarantine'),
-      }));
+    const validDecisions = decisions.filter((d) => Boolean(d.variantId));
 
-    if (!cleanOrderId || decisions.length === 0) {
+    if (!cleanOrderId || validDecisions.length === 0) {
       triggerToast('Cannot submit QC decision: missing order/variant reference in database.');
       return;
     }
 
+    setBusyReturnOrderId(cleanOrderId);
     try {
       const res = await authorizedPortalFetch(`${API_BASE}/returns/qc-inspect`, {
         portal: 'admin',
@@ -283,11 +369,15 @@ export function WarehouseReturnsManager({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           orderId: cleanOrderId,
-          decisions,
+          binCode: selectedBin,
+          decisions: validDecisions.map((d) => ({
+            ...d,
+            notes: note.trim() || d.notes,
+          })),
         }),
       });
+      const errBody = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
         triggerToast(errBody?.message || `Failed to save QC inspection for Order #${cleanOrderId}.`);
         return;
       }
@@ -296,14 +386,20 @@ export function WarehouseReturnsManager({
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new Event('fulfillio-warehouse-sync'));
       }
+      const totalGood = validDecisions.reduce((s, d) => s + (d.restockQty || 0), 0);
+      const totalDmg = validDecisions.reduce((s, d) => s + (d.damagedQty || 0), 0);
       triggerToast(
-        mode === 'RESTOCK'
-          ? `QC Passed & restocked +${item.qty} pcs of ${item.fullSku} (Order #${cleanOrderId}) into PostgreSQL!`
-          : `Order #${cleanOrderId} marked DAMAGED / QUARANTINE in PostgreSQL. Sellable stock was NOT modified.`
+        totalGood > 0 && totalDmg === 0
+          ? `Order #${cleanOrderId} marked RESTOCKED (+${totalGood} pcs into Bin ${selectedBin}).`
+          : totalDmg > 0 && totalGood === 0
+          ? `Order #${cleanOrderId} marked UNSELLABLE (${totalDmg} pcs damaged — NOT restocked).`
+          : `Order #${cleanOrderId} updated: ${totalGood} pcs Restocked to Bin ${selectedBin}, ${totalDmg} pcs Unsellable.`
       );
       setQcModal(null);
     } catch {
       triggerToast(`Could not connect to API server to save QC inspection for Order #${cleanOrderId}.`);
+    } finally {
+      setBusyReturnOrderId(null);
     }
   };
 
@@ -314,26 +410,26 @@ export function WarehouseReturnsManager({
       return;
     }
     try {
-      const res = await authorizedPortalFetch(`${API_BASE}/returns/intake`, {
+      const res = await authorizedPortalFetch(`${API_BASE}/returns/requests`, {
         portal: 'admin',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           orderId: cleanOrderId,
-          isUndamaged: false,
-          reasonNotes: record.returnReason || 'Logged via Warehouse Returns Hub',
+          reason: record.returnReason || 'Logged via Warehouse Returns Hub',
+          source: 'ADMIN_MANUAL',
         }),
       });
       if (!res.ok) {
         const errBody = await res.json().catch(() => ({}));
-        triggerToast(errBody?.message || `Failed to log inbound return for Order #${cleanOrderId}.`);
+        triggerToast(errBody?.message || `Failed to log return request for Order #${cleanOrderId}.`);
         return;
       }
       await syncDataFromDatabase();
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new Event('fulfillio-warehouse-sync'));
       }
-      triggerToast(`Logged inbound return for Order #${cleanOrderId} in PostgreSQL!`);
+      triggerToast(`Created return request for Order #${cleanOrderId}. Assign a courier to bring it back.`);
     } catch {
       triggerToast(`Could not connect to API server to log return for Order #${cleanOrderId}.`);
     }
@@ -600,9 +696,12 @@ export function WarehouseReturnsManager({
               returns={filteredReturns}
               availableBins={availableBins}
               rowBinSelections={rowBinSelections}
+              busyOrderId={busyReturnOrderId}
               onBinSelectionChange={(id, bin) =>
                 setRowBinSelections((prev) => ({ ...prev, [id]: bin }))
               }
+              onAssignCourier={handleAssignCourier}
+              onUpdateTransitStatus={handleUpdateTransitStatus}
               onOpenQcModal={(item, mode) => {
                 const bin = rowBinSelections[item.id] || item.targetBin;
                 setQcModal({
@@ -611,8 +710,8 @@ export function WarehouseReturnsManager({
                   selectedBin: bin,
                   note:
                     mode === 'RESTOCK'
-                      ? `QC inspection verified item intact. Restocking +${item.qty} units to Bin ${bin}.`
-                      : 'Item damaged during courier transit. Quarantined for merchant claim.',
+                      ? `QC inspection verified item intact. Restocking into Bin ${bin}.`
+                      : 'Item damaged / unsellable. Do not add back to sellable stock.',
                 });
               }}
               getLiveStock={getLiveStockForSku}
@@ -675,9 +774,12 @@ export function WarehouseReturnsManager({
             returns={filteredReturns}
             availableBins={availableBins}
             rowBinSelections={rowBinSelections}
+            busyOrderId={busyReturnOrderId}
             onBinSelectionChange={(id, bin) =>
               setRowBinSelections((prev) => ({ ...prev, [id]: bin }))
             }
+            onAssignCourier={handleAssignCourier}
+            onUpdateTransitStatus={handleUpdateTransitStatus}
             onOpenQcModal={(item, mode) => {
               const bin = rowBinSelections[item.id] || item.targetBin;
               setQcModal({
@@ -686,8 +788,8 @@ export function WarehouseReturnsManager({
                 selectedBin: bin,
                 note:
                   mode === 'RESTOCK'
-                    ? `QC inspection verified item intact. Restocking +${item.qty} units to Bin ${bin}.`
-                    : 'Item damaged during courier transit. Quarantined for merchant claim.',
+                    ? `QC inspection verified item intact. Restocking into Bin ${bin}.`
+                    : 'Item damaged / unsellable. Do not add back to sellable stock.',
               });
             }}
             getLiveStock={getLiveStockForSku}

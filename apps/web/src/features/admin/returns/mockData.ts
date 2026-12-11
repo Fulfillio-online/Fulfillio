@@ -40,7 +40,7 @@ export const INITIAL_RETURNS: WarehouseReturnRecord[] = [
     targetBin: 'B-01-01',
     currentStockSnapshot: 45,
     returnReason: 'Customer requested size/model exchange',
-    status: 'PENDING_INSPECTION',
+    status: 'ARRIVED_AT_WAREHOUSE',
     receivedAt: '23 Nov 2026, 11:10 AM',
     imageUrl: '',
   },

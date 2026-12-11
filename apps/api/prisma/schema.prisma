@@ -35,6 +35,17 @@ enum OrderStatus {
   CANCELLED
 }
 
+enum OrderReturnStatus {
+  RETURN_REQUESTED
+  COURIER_ASSIGNED
+  PICKUP_SCHEDULED
+  IN_RETURN_TRANSIT
+  ARRIVED_AT_WAREHOUSE
+  RESTOCKED
+  UNSELLABLE
+  PARTIAL_RESTOCKED
+}
+
 enum CourierProvider {
   STEADFAST
   PATHAO
@@ -484,6 +495,7 @@ model Order {
   fulfillments       Fulfillment[]
   earning            OrderEarning?
   staffActivities    OrderStaffActivity[]
+  orderReturn        OrderReturn?
 
   @@index([merchantId, status])
   @@index([merchantId, createdAt])
@@ -501,6 +513,37 @@ model Order {
   @@index([deliveredAt])
   @@index([returnedAt])
   @@map("orders")
+}
+
+model OrderReturn {
+  id                  String            @id @default(uuid())
+  orderId             String            @unique
+  merchantId          String
+  status              OrderReturnStatus @default(RETURN_REQUESTED)
+  source              String            @default("MERCHANT_PORTAL")
+  returnReason        String?
+  returnCourier       CourierProvider?
+  returnTrackingCode  String?
+  returnConsignmentId String?
+  courierStatus       String?
+  restockedBin        String?
+  restockedQty        Int               @default(0)
+  unsellableQty       Int               @default(0)
+  inspectorNote       String?
+  requestedAt         DateTime          @default(now())
+  courierAssignedAt   DateTime?
+  arrivedAt           DateTime?
+  completedAt         DateTime?
+  transitHistory      Json?             @db.JsonB
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, status])
+  @@index([merchantId, createdAt])
+  @@index([status, updatedAt])
+  @@map("order_returns")
 }
 
 model OrderStaffActivity {

@@ -1,4 +1,20 @@
-export type ReturnStatus = 'PENDING_INSPECTION' | 'RESTOCKED' | 'DAMAGED';
+export type ReturnStatus =
+  | 'RETURN_REQUESTED'
+  | 'COURIER_ASSIGNED'
+  | 'PICKUP_SCHEDULED'
+  | 'IN_RETURN_TRANSIT'
+  | 'ARRIVED_AT_WAREHOUSE'
+  | 'RESTOCKED'
+  | 'UNSELLABLE'
+  | 'PARTIAL_RESTOCKED';
+
+export interface ReturnTransitEvent {
+  status: string;
+  courier?: string | null;
+  trackingCode?: string | null;
+  message?: string;
+  timestamp?: string;
+}
 
 export type ReturnsTabMode = 'ALL' | 'CANCELLED' | 'RETURNS' | 'STOCK_LEDGER';
 
@@ -41,7 +57,12 @@ export interface WarehouseReturnRecord {
   orderId: string;
   externalOrderId?: string;
   trackingCode: string;
-  courier: 'Steadfast' | 'Pathao' | 'RedX';
+  courier: string;
+  originalCourier?: string | null;
+  returnCourier?: string | null;
+  returnTrackingCode?: string | null;
+  courierStatus?: string | null;
+  source?: string;
   merchantCode: string;
   merchantName: string;
   productTitle: string;
@@ -50,12 +71,20 @@ export interface WarehouseReturnRecord {
   size?: string;
   qty: number;
   targetBin: string;
+  restockedBin?: string | null;
+  restockedQty?: number;
+  unsellableQty?: number;
   currentStockSnapshot: number;
   returnReason: string;
   status: ReturnStatus;
   receivedAt: string;
+  requestedAt?: string | null;
+  courierAssignedAt?: string | null;
+  arrivedAt?: string | null;
+  completedAt?: string | null;
   processedAt?: string;
   inspectorNote?: string;
+  transitHistory?: ReturnTransitEvent[];
   imageUrl: string;
   items?: Array<{
     variantId?: string | null;

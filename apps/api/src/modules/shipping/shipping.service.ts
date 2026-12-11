@@ -10,6 +10,7 @@ import { ShippingRepository } from './shipping.repository';
 import { BillingService } from '../billing/billing.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { RedisService } from '../../redis/redis.service';
+import { QueueService } from '../queue/queue.service';
 import {
   CourierBookingResultDto,
   CourierBulkBookingItemDto,
@@ -19,6 +20,7 @@ import {
   CourierProvider,
   CourierStatusSyncResponseDto,
   CourierTestConnectionResponse,
+  OrderReturnStatus,
   OrderStatus,
 } from '@fulfillio/contracts';
 import { CourierAdapterRegistry } from './adapters/courier-adapter.registry';
@@ -59,6 +61,7 @@ export class ShippingService {
     private readonly billingService: BillingService,
     @Optional() private readonly inventoryService?: InventoryService,
     @Optional() private readonly redis?: RedisService,
+    @Optional() private readonly queueService?: QueueService,
   ) {}
 
   private normalizeProvider(provider: string | CourierProvider): CourierProvider {
@@ -695,6 +698,58 @@ export class ShippingService {
     return { orderId, provider, steps };
   }
 
+  async tryCreateLiveReturnRequestForCourier(
+    order: any,
+    provider: CourierProvider,
+    reason?: string,
+  ): Promise<{
+    liveBooked: boolean;
+    consignmentId?: string | null;
+    trackingCode?: string | null;
+    returnRequestId?: string;
+    message: string;
+  }> {
+    try {
+      const normalized = this.normalizeProvider(provider);
+      const integration = await this.repository.findIntegrationByProvider(normalized);
+      if (!integration || integration.status !== CourierConnectionStatus.CONNECTED) {
+        return {
+          liveBooked: false,
+          message: `${normalized} is not CONNECTED for live API return pickup; saved assignment in Fulfillio.`,
+        };
+      }
+
+      const adapter = this.adapterRegistry.getAdapter(normalized);
+      if (!adapter?.createReturnRequest) {
+        return {
+          liveBooked: false,
+          message: `${normalized} does not expose a live return-request API; saved assignment in Fulfillio.`,
+        };
+      }
+
+      const runtimeConfig = this.buildRuntimeConfig(integration, { validateOutboundBaseUrl: true });
+      const result = await adapter.createReturnRequest(runtimeConfig, {
+        consignmentId: order.consignmentId,
+        trackingCode: order.trackingCode,
+        invoice: order.externalOrderId || order.id,
+        reason,
+      });
+
+      return {
+        liveBooked: true,
+        consignmentId: result.consignmentId || order.consignmentId || null,
+        trackingCode: order.trackingCode || null,
+        returnRequestId: result.id,
+        message: `Live return request #${result.id} submitted to ${normalized}.`,
+      };
+    } catch (err: any) {
+      return {
+        liveBooked: false,
+        message: err?.message || `Live ${provider} API call skipped; saved assignment in Fulfillio.`,
+      };
+    }
+  }
+
   async createCourierReturnRequest(orderId: string, reason?: string, merchantId?: string) {
     const order = await this.repository.findOrderForBooking(orderId);
     if (!order || (merchantId && order.merchantId !== merchantId)) {
@@ -732,6 +787,37 @@ export class ShippingService {
         timestamp: new Date().toISOString(),
       },
     });
+
+    if (typeof (this.repository as any).syncOrderReturnFromCourierEvent === 'function') {
+      const synced = await (this.repository as any).syncOrderReturnFromCourierEvent(order, {
+        status: OrderReturnStatus.COURIER_ASSIGNED,
+        returnCourier: provider,
+        returnConsignmentId: result.consignmentId || order.consignmentId || null,
+        returnTrackingCode: order.trackingCode || null,
+        courierStatus: `Return request #${result.id} submitted to ${provider}`,
+        source: merchantId ? 'API' : 'ADMIN_MANUAL',
+        returnReason: reason || 'Courier return requested',
+        courierAssignedAt: new Date(),
+        transitEntry: {
+          status: OrderReturnStatus.COURIER_ASSIGNED,
+          courier: provider,
+          message: `Return request #${result.id} submitted to ${provider}${reason ? `: ${reason}` : ''}`,
+          timestamp: new Date().toISOString(),
+        },
+      });
+      if (synced && this.queueService) {
+        await this.queueService.enqueueWebhook(order.merchantId, 'order.return_updated', {
+          orderId: order.id,
+          externalOrderId: order.externalOrderId || null,
+          returnStatus: synced.status,
+          disposition: null,
+          returnCourier: synced.returnCourier || provider,
+          returnTrackingCode: synced.returnTrackingCode || order.trackingCode || null,
+          courierStatus: synced.courierStatus || null,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    }
 
     return result;
   }
@@ -938,6 +1024,61 @@ export class ShippingService {
           targetStatus,
           parsed.isFinalSettlementStatus,
         );
+      }
+
+      // Sync active return transit status or newly returned RTO parcel into OrderReturn
+      const existingReturn = (order as any).orderReturn;
+      const finalizedReturnStatuses = new Set<string>([
+        OrderReturnStatus.RESTOCKED,
+        OrderReturnStatus.UNSELLABLE,
+        OrderReturnStatus.PARTIAL_RESTOCKED,
+      ]);
+      const isReturnActive = Boolean(existingReturn && !finalizedReturnStatuses.has(String(existingReturn.status)));
+      const rawLower = String(parsed.rawStatus || '').toLowerCase();
+      let nextReturnStatus: OrderReturnStatus | null = null;
+      if (targetStatus === OrderStatus.RETURNED || rawLower.includes('delivered_to_hub') || rawLower.includes('received_at_warehouse') || rawLower.includes('returned')) {
+        nextReturnStatus = OrderReturnStatus.ARRIVED_AT_WAREHOUSE;
+      } else if (isReturnActive && (rawLower.includes('pickup') || rawLower.includes('scheduled'))) {
+        nextReturnStatus = OrderReturnStatus.PICKUP_SCHEDULED;
+      } else if (isReturnActive && (rawLower.includes('return') || rawLower.includes('transit') || rawLower.includes('picked'))) {
+        nextReturnStatus = OrderReturnStatus.IN_RETURN_TRANSIT;
+      }
+
+      if (
+        nextReturnStatus &&
+        !finalizedReturnStatuses.has(String(existingReturn?.status || '')) &&
+        typeof (this.repository as any).syncOrderReturnFromCourierEvent === 'function'
+      ) {
+        const syncedReturn = await (this.repository as any).syncOrderReturnFromCourierEvent(order, {
+          status: nextReturnStatus,
+          returnCourier: existingReturn?.returnCourier || provider,
+          returnTrackingCode: parsed.trackingCode || existingReturn?.returnTrackingCode || order.trackingCode || null,
+          returnConsignmentId: parsed.consignmentId || existingReturn?.returnConsignmentId || order.consignmentId || null,
+          courierStatus: parsed.rawStatus || parsed.trackingMessage || nextReturnStatus,
+          source: existingReturn?.source || 'COURIER_RTO',
+          returnReason: existingReturn?.returnReason || 'Courier RTO Return',
+          ...(nextReturnStatus === OrderReturnStatus.ARRIVED_AT_WAREHOUSE ? { arrivedAt: new Date() } : {}),
+          transitEntry: {
+            status: nextReturnStatus,
+            courier: existingReturn?.returnCourier || provider,
+            rawStatus: parsed.rawStatus || null,
+            message: parsed.trackingMessage || `Courier ${provider}: ${parsed.rawStatus || nextReturnStatus}`,
+            timestamp: parsed.updatedAt || new Date().toISOString(),
+          },
+        });
+
+        if (syncedReturn && this.queueService) {
+          await this.queueService.enqueueWebhook(order.merchantId, 'order.return_updated', {
+            orderId: order.id,
+            externalOrderId: order.externalOrderId || null,
+            returnStatus: syncedReturn.status,
+            disposition: null,
+            returnCourier: syncedReturn.returnCourier || provider,
+            returnTrackingCode: syncedReturn.returnTrackingCode || null,
+            courierStatus: syncedReturn.courierStatus || null,
+            updatedAt: new Date().toISOString(),
+          });
+        }
       }
     }
 

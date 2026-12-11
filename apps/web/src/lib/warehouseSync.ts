@@ -4629,6 +4629,7 @@ export function mapDbOrderToWarehouseOrder(o: any): WarehousePipelineOrder {
         : DB_STAGE_MAP[o.status] || 'PICK',
     isMemoPrinted: Boolean(o.isMemoPrinted),
     isCourierBooked: Boolean(o.consignmentId || o.trackingCode),
+    returnStatus: o.orderReturn?.status || undefined,
     assignedStaffId: o.assignedStaffId || o.assignedStaff?.id || null,
     assignedStaffCode: o.assignedStaff?.staffCode || null,
     assignedStaffName: o.assignedStaff?.name || null,

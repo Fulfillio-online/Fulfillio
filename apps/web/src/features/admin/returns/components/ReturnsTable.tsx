@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
 import {
   Clock,
@@ -10,15 +10,43 @@ import {
   MapPin,
   Sparkles,
   ExternalLink,
+  PackageCheck,
 } from 'lucide-react';
 import { ReturnStatus, WarehouseReturnRecord } from '../types';
+
+const COURIER_OPTIONS = ['STEADFAST', 'PATHAO', 'REDX', 'PAPERFLY', 'CUSTOM'] as const;
+
+const TRANSIT_STATUS_OPTIONS: Array<{ value: ReturnStatus; label: string }> = [
+  { value: 'COURIER_ASSIGNED', label: 'Courier Assigned' },
+  { value: 'PICKUP_SCHEDULED', label: 'Pickup Scheduled' },
+  { value: 'IN_RETURN_TRANSIT', label: 'In Return Transit' },
+  { value: 'ARRIVED_AT_WAREHOUSE', label: 'Arrived at Warehouse' },
+];
+
+function formatSourceLabel(source?: string): string {
+  const s = String(source || '').toUpperCase();
+  if (s === 'API' || s === 'SUPPLYRO') return 'Supplyro / API';
+  if (s === 'MERCHANT_PORTAL') return 'Merchant Portal';
+  if (s === 'COURIER_RTO' || s === 'COURIER_WEBHOOK') return 'Courier RTO';
+  return 'Warehouse Manual';
+}
 
 interface ReturnsTableProps {
   returns: WarehouseReturnRecord[];
   availableBins: string[];
   rowBinSelections: Record<string, string>;
+  busyOrderId?: string | null;
   onBinSelectionChange: (returnId: string, bin: string) => void;
-  onOpenQcModal: (item: WarehouseReturnRecord, mode: 'RESTOCK' | 'DAMAGED') => void;
+  onAssignCourier: (
+    item: WarehouseReturnRecord,
+    courier: string,
+    trackingCode?: string
+  ) => void;
+  onUpdateTransitStatus: (
+    item: WarehouseReturnRecord,
+    nextStatus: ReturnStatus
+  ) => void;
+  onOpenQcModal: (item: WarehouseReturnRecord, mode: 'RESTOCK' | 'UNSELLABLE') => void;
   getLiveStock: (sku: string, fallback: number) => number;
 }
 
@@ -26,24 +54,31 @@ export function ReturnsTable({
   returns,
   availableBins,
   rowBinSelections,
+  busyOrderId = null,
   onBinSelectionChange,
+  onAssignCourier,
+  onUpdateTransitStatus,
   onOpenQcModal,
   getLiveStock,
 }: ReturnsTableProps) {
+  const [courierDrafts, setCourierDrafts] = useState<Record<string, string>>({});
+  const [trackingDrafts, setTrackingDrafts] = useState<Record<string, string>>({});
+  const [editingCourierId, setEditingCourierId] = useState<string | null>(null);
+
   return (
     <div className="bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 rounded-2xl overflow-hidden shadow-xl">
       <div className="overflow-x-auto">
-        <table className="w-full text-left border-collapse min-w-[1040px]">
+        <table className="w-full text-left border-collapse min-w-[1180px]">
           <thead>
             <tr className="border-b border-slate-200 dark:border-white/10 text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300 bg-slate-50/60 dark:bg-navy-950/60">
-              <th className="py-3.5 px-4">RTO ID &amp; Received</th>
+              <th className="py-3.5 px-4">RTO ID &amp; Source</th>
               <th className="py-3.5 px-4">Order ID</th>
               <th className="py-3.5 px-4">Merchant</th>
-              <th className="py-3.5 px-4">Courier &amp; Tracking</th>
+              <th className="py-3.5 px-4">Return Courier &amp; Tracking</th>
               <th className="py-3.5 px-4">Target Restock Bin</th>
               <th className="py-3.5 px-4 text-center">Live Stock</th>
               <th className="py-3.5 px-4">Return Reason / QC Notes</th>
-              <th className="py-3.5 px-4 text-center">Status</th>
+              <th className="py-3.5 px-4 text-center">Status &amp; Transit</th>
               <th className="py-3.5 px-4 text-right">Actions</th>
             </tr>
           </thead>
@@ -56,14 +91,45 @@ export function ReturnsTable({
               const hasExternalOrderId = Boolean(
                 item.externalOrderId && item.externalOrderId.replace(/^#/, '').trim() !== cleanOrderId
               );
+              const isBusy = busyOrderId === cleanOrderId || busyOrderId === item.id;
+
+              const defaultCourier = String(
+                item.returnCourier || item.originalCourier || item.courier || 'STEADFAST'
+              )
+                .trim()
+                .toUpperCase();
+              const selectedCourier =
+                courierDrafts[item.id] ||
+                (COURIER_OPTIONS.includes(defaultCourier as any) ? defaultCourier : 'STEADFAST');
+              const draftTracking =
+                trackingDrafts[item.id] !== undefined
+                  ? trackingDrafts[item.id]
+                  : item.returnTrackingCode || '';
+
+              const isFinalized =
+                item.status === 'RESTOCKED' ||
+                item.status === 'UNSELLABLE' ||
+                item.status === 'PARTIAL_RESTOCKED';
+              const isArrived = item.status === 'ARRIVED_AT_WAREHOUSE';
+              const isTransit =
+                item.status === 'COURIER_ASSIGNED' ||
+                item.status === 'PICKUP_SCHEDULED' ||
+                item.status === 'IN_RETURN_TRANSIT';
+              const showCourierAssignForm =
+                item.status === 'RETURN_REQUESTED' || editingCourierId === item.id;
 
               return (
                 <tr key={item.id} className="hover:bg-slate-100/40 dark:hover:bg-navy-800/40 transition-colors">
-                  {/* RTO ID & Received */}
+                  {/* RTO ID & Source */}
                   <td className="py-3.5 px-4">
-                    <span className="tabular-nums font-bold text-navy-800 dark:text-white block">{item.id}</span>
-                    <span className="text-xs text-slate-600 dark:text-slate-300 flex items-center gap-1 mt-0.5">
-                      <Clock className="w-3 h-3 text-slate-500 dark:text-slate-400" />
+                    <span className="tabular-nums font-bold text-navy-800 dark:text-white block text-xs">
+                      {item.id}
+                    </span>
+                    <span className="inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-navy-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-white/10">
+                      {formatSourceLabel(item.source)}
+                    </span>
+                    <span className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-1">
+                      <Clock className="w-3 h-3 text-slate-400" />
                       <span>{item.receivedAt}</span>
                     </span>
                   </td>
@@ -101,20 +167,79 @@ export function ReturnsTable({
                     <span className="text-xs text-slate-700 dark:text-slate-200">{item.merchantName}</span>
                   </td>
 
-                  {/* Courier & Tracking */}
+                  {/* Return Courier & Tracking */}
                   <td className="py-3.5 px-4">
-                    <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-800 dark:text-slate-100">
-                      <Truck className="w-3 h-3 text-orange-600 dark:text-orange-400" />
-                      <span>{item.courier}</span>
-                    </div>
-                    <div className="tabular-nums text-xs text-slate-600 dark:text-slate-300 mt-1 block">
-                      {item.trackingCode}
-                    </div>
+                    {showCourierAssignForm ? (
+                      <div className="space-y-1.5 min-w-[180px]">
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            value={selectedCourier}
+                            onChange={(e) =>
+                              setCourierDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))
+                            }
+                            aria-label={`Select return courier for ${displayOrderId}`}
+                            className="px-2 py-1 rounded-lg bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/15 text-xs font-semibold text-navy-900 dark:text-white focus:outline-none focus:border-orange-500"
+                          >
+                            {COURIER_OPTIONS.map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              onAssignCourier(item, selectedCourier, draftTracking);
+                              setEditingCourierId(null);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-[11px] font-bold text-white whitespace-nowrap cursor-pointer"
+                          >
+                            {isBusy ? 'Saving...' : 'Assign'}
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          value={draftTracking}
+                          onChange={(e) =>
+                            setTrackingDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))
+                          }
+                          placeholder="Return tracking (optional)"
+                          className="w-full px-2 py-1 rounded-lg bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-[11px] text-navy-900 dark:text-white placeholder-slate-400"
+                        />
+                      </div>
+                    ) : (
+                      <div>
+                        <div className="flex items-center gap-1.5">
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-xs font-semibold text-navy-800 dark:text-slate-100">
+                            <Truck className="w-3 h-3 text-orange-600 dark:text-orange-400" />
+                            <span>{item.returnCourier || item.courier}</span>
+                          </div>
+                          {isTransit && (
+                            <button
+                              type="button"
+                              onClick={() => setEditingCourierId(item.id)}
+                              className="text-[11px] font-semibold text-orange-600 dark:text-orange-400 hover:underline cursor-pointer"
+                            >
+                              Change
+                            </button>
+                          )}
+                        </div>
+                        <div className="tabular-nums text-xs text-slate-600 dark:text-slate-300 mt-1 block">
+                          {item.returnTrackingCode || item.trackingCode}
+                        </div>
+                        {item.courierStatus && (
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">
+                            {item.courierStatus}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </td>
 
                   {/* Target Restock Bin */}
                   <td className="py-3.5 px-4">
-                    {item.status === 'PENDING_INSPECTION' ? (
+                    {isArrived ? (
                       <select
                         value={selectedBin}
                         onChange={(e) => onBinSelectionChange(item.id, e.target.value)}
@@ -126,11 +251,17 @@ export function ReturnsTable({
                           </option>
                         ))}
                       </select>
-                    ) : (
+                    ) : item.status === 'UNSELLABLE' ? (
+                      <span className="px-2.5 py-1 rounded-lg bg-rose-500/10 border border-rose-500/20 text-xs text-rose-700 dark:text-rose-300 font-semibold inline-block">
+                        Not Restocked
+                      </span>
+                    ) : isFinalized ? (
                       <span className="px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-xs tabular-nums text-slate-700 dark:text-slate-200 inline-flex items-center gap-1">
                         <MapPin className="w-3 h-3 text-orange-600 dark:text-orange-400" />
-                        <span>Bin {item.targetBin}</span>
+                        <span>Bin {item.restockedBin || item.targetBin}</span>
                       </span>
+                    ) : (
+                      <span className="text-xs text-slate-400">—</span>
                     )}
                   </td>
 
@@ -149,53 +280,109 @@ export function ReturnsTable({
                     )}
                   </td>
 
-                  {/* Status Badge */}
+                  {/* Status & Courier Transit */}
                   <td className="py-3.5 px-4 text-center">
-                    {item.status === 'PENDING_INSPECTION' && (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                        <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-                        PENDING QC
-                      </span>
-                    )}
-                    {item.status === 'RESTOCKED' && (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400" />
-                        RESTOCKED
-                      </span>
-                    )}
-                    {item.status === 'DAMAGED' && (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30">
-                        <ShieldAlert className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
-                        DAMAGED
-                      </span>
-                    )}
+                    <div className="flex flex-col items-center gap-1.5">
+                      {item.status === 'RETURN_REQUESTED' && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+                          RETURN REQUESTED
+                        </span>
+                      )}
+                      {item.status === 'COURIER_ASSIGNED' && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30">
+                          COURIER ASSIGNED
+                        </span>
+                      )}
+                      {item.status === 'PICKUP_SCHEDULED' && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/30">
+                          PICKUP SCHEDULED
+                        </span>
+                      )}
+                      {item.status === 'IN_RETURN_TRANSIT' && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30">
+                          <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" />
+                          IN RETURN TRANSIT
+                        </span>
+                      )}
+                      {item.status === 'ARRIVED_AT_WAREHOUSE' && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-orange-500/15 text-orange-700 dark:text-orange-300 border border-orange-500/30">
+                          <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-pulse" />
+                          ARRIVED AT WAREHOUSE
+                        </span>
+                      )}
+                      {item.status === 'RESTOCKED' && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                          RESTOCKED
+                        </span>
+                      )}
+                      {item.status === 'UNSELLABLE' && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30">
+                          <ShieldAlert className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+                          UNSELLABLE
+                        </span>
+                      )}
+                      {item.status === 'PARTIAL_RESTOCKED' && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-teal-500/15 text-teal-700 dark:text-teal-300 border border-teal-500/30">
+                          RESTOCKED ({item.restockedQty || 0}) / UNSELLABLE ({item.unsellableQty || 0})
+                        </span>
+                      )}
+
+                      {isTransit && (
+                        <select
+                          value={item.status}
+                          disabled={isBusy}
+                          onChange={(e) =>
+                            onUpdateTransitStatus(item, e.target.value as ReturnStatus)
+                          }
+                          aria-label={`Update return transit status for ${displayOrderId}`}
+                          className="px-2 py-1 rounded-lg bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/15 text-[11px] font-semibold text-navy-800 dark:text-slate-100 focus:outline-none focus:border-orange-500 cursor-pointer"
+                        >
+                          {TRANSIT_STATUS_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
                   </td>
 
                   {/* Action Buttons */}
                   <td className="py-3.5 px-4 text-right">
                     <div className="flex items-center justify-end gap-1.5">
-                      {item.status === 'PENDING_INSPECTION' ? (
+                      {isTransit && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => onUpdateTransitStatus(item, 'ARRIVED_AT_WAREHOUSE')}
+                          className="px-2.5 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-xs font-bold text-white shadow-sm inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <PackageCheck className="w-3.5 h-3.5" />
+                          <span>Mark Arrived</span>
+                        </button>
+                      )}
+                      {isArrived && (
                         <>
                           <button
                             type="button"
+                            disabled={isBusy}
                             onClick={() => onOpenQcModal(item, 'RESTOCK')}
-                            className="px-2.5 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-xs font-bold text-white shadow-sm flex items-center gap-1 transition-colors cursor-pointer"
+                            className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs font-bold text-white shadow-sm flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
                           >
                             <Sparkles className="w-3 h-3" />
-                            <span>QC Pass (+{item.qty})</span>
+                            <span>Restock to Stock</span>
                           </button>
                           <button
                             type="button"
-                            onClick={() => onOpenQcModal(item, 'DAMAGED')}
-                            className="px-2 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs font-semibold transition-colors cursor-pointer"
+                            disabled={isBusy}
+                            onClick={() => onOpenQcModal(item, 'UNSELLABLE')}
+                            className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
                           >
-                            Damaged
+                            Unsellable
                           </button>
                         </>
-                      ) : (
-                        <span className="text-xs text-slate-500 dark:text-slate-400 italic">
-                          {item.processedAt || 'Processed'}
-                        </span>
                       )}
                       <Link
                         href={`/admin/orders/${encodeURIComponent(cleanOrderId)}`}

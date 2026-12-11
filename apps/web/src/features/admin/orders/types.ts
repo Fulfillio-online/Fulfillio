@@ -100,6 +100,7 @@ export interface WarehousePipelineOrder {
   holdReason?: string;
   isMemoPrinted?: boolean;
   isCourierBooked?: boolean;
+  returnStatus?: string;
   handedOverAt?: string;
   // Staff Assignment & Handling Audit
   assignedStaffId?: string | null;

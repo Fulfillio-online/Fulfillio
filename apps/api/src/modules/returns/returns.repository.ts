@@ -169,10 +169,10 @@ export class ReturnsRepository {
   }
 
   async listReturnedOrders(merchantId?: string) {
-    return this.prisma.order.findMany({
+    const orders = await this.prisma.order.findMany({
       where: {
-        status: 'RETURNED',
         ...(merchantId ? { merchantId } : {}),
+        OR: [{ status: 'RETURNED' }, { orderReturn: { isNot: null } }],
       },
       include: {
         merchant: {
@@ -181,6 +181,7 @@ export class ReturnsRepository {
             businessName: true,
           },
         },
+        orderReturn: true,
         items: {
           include: {
             variant: {
@@ -195,6 +196,146 @@ export class ReturnsRepository {
         },
       },
       orderBy: { updatedAt: 'desc' },
+    });
+
+    if (orders.length === 0) return [];
+
+    // Also attach latest QC audit log summary for legacy RETURNED orders without an OrderReturn row
+    const legacyIds = orders.filter((o: any) => !o.orderReturn).map((o: any) => o.id);
+    const auditMap = new Map<string, { restockQty: number; damagedQty: number; notes?: string | null; createdAt: Date }>();
+    if (legacyIds.length > 0 && typeof (this.prisma as any).inventoryAuditLog?.findMany === 'function') {
+      const logs = await (this.prisma as any).inventoryAuditLog.findMany({
+        where: {
+          referenceId: { in: legacyIds },
+          reason: { in: [StockMovementReason.RETURN_RESTOCK, StockMovementReason.DAMAGED_QUARANTINE] },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      for (const l of logs || []) {
+        if (!l.referenceId) continue;
+        const curr = auditMap.get(l.referenceId) || { restockQty: 0, damagedQty: 0, notes: l.notes, createdAt: l.createdAt };
+        if (l.reason === StockMovementReason.RETURN_RESTOCK) {
+          curr.restockQty += Math.abs(Number(l.quantityDelta) || 0);
+        } else if (l.reason === StockMovementReason.DAMAGED_QUARANTINE) {
+          curr.damagedQty += Math.abs(Number(l.quantityDelta) || 0);
+        }
+        auditMap.set(l.referenceId, curr);
+      }
+    }
+
+    return orders.map((o: any) => ({
+      ...o,
+      legacyQcAudit: auditMap.get(o.id) || null,
+    }));
+  }
+
+  async findOrderForReturnWorkflow(orderId: string, merchantId?: string) {
+    const cleanId = (orderId || '').replace(/^#/, '').trim();
+    if (!cleanId) return null;
+    return this.prisma.order.findFirst({
+      where: {
+        ...(merchantId ? { merchantId } : {}),
+        OR: [{ id: orderId }, { id: cleanId }, { externalOrderId: orderId }, { externalOrderId: cleanId }],
+      },
+      include: {
+        merchant: {
+          select: {
+            id: true,
+            merchantCode: true,
+            businessName: true,
+          },
+        },
+        orderReturn: true,
+        items: {
+          include: {
+            variant: {
+              include: {
+                product: true,
+                inventoryItems: { include: { location: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  async upsertOrderReturn(
+    orderId: string,
+    data: {
+      merchantId: string;
+      status: string;
+      source?: string;
+      returnReason?: string | null;
+      returnCourier?: string | null;
+      returnTrackingCode?: string | null;
+      returnConsignmentId?: string | null;
+      courierStatus?: string | null;
+      restockedBin?: string | null;
+      restockedQty?: number;
+      unsellableQty?: number;
+      inspectorNote?: string | null;
+      courierAssignedAt?: Date | null;
+      arrivedAt?: Date | null;
+      completedAt?: Date | null;
+      transitEntry?: Record<string, any>;
+    },
+    txClient?: any,
+  ) {
+    const db = txClient ?? this.prisma;
+    const orderReturnClient = (db as any)?.orderReturn;
+    if (!orderReturnClient || typeof orderReturnClient.upsert !== 'function') {
+      return null;
+    }
+
+    const existing =
+      typeof orderReturnClient.findUnique === 'function'
+        ? await orderReturnClient.findUnique({ where: { orderId } })
+        : null;
+
+    const history = Array.isArray(existing?.transitHistory) ? [...existing.transitHistory] : [];
+    if (data.transitEntry) {
+      history.push(data.transitEntry);
+    }
+
+    return orderReturnClient.upsert({
+      where: { orderId },
+      create: {
+        orderId,
+        merchantId: data.merchantId,
+        status: data.status as any,
+        source: data.source || 'MERCHANT_PORTAL',
+        returnReason: data.returnReason ?? null,
+        returnCourier: (data.returnCourier as any) ?? null,
+        returnTrackingCode: data.returnTrackingCode ?? null,
+        returnConsignmentId: data.returnConsignmentId ?? null,
+        courierStatus: data.courierStatus ?? null,
+        restockedBin: data.restockedBin ?? null,
+        restockedQty: data.restockedQty ?? 0,
+        unsellableQty: data.unsellableQty ?? 0,
+        inspectorNote: data.inspectorNote ?? null,
+        courierAssignedAt: data.courierAssignedAt ?? null,
+        arrivedAt: data.arrivedAt ?? null,
+        completedAt: data.completedAt ?? null,
+        transitHistory: history,
+      },
+      update: {
+        status: data.status as any,
+        ...(data.source !== undefined ? { source: data.source } : {}),
+        ...(data.returnReason !== undefined ? { returnReason: data.returnReason } : {}),
+        ...(data.returnCourier !== undefined ? { returnCourier: data.returnCourier as any } : {}),
+        ...(data.returnTrackingCode !== undefined ? { returnTrackingCode: data.returnTrackingCode } : {}),
+        ...(data.returnConsignmentId !== undefined ? { returnConsignmentId: data.returnConsignmentId } : {}),
+        ...(data.courierStatus !== undefined ? { courierStatus: data.courierStatus } : {}),
+        ...(data.restockedBin !== undefined ? { restockedBin: data.restockedBin } : {}),
+        ...(data.restockedQty !== undefined ? { restockedQty: data.restockedQty } : {}),
+        ...(data.unsellableQty !== undefined ? { unsellableQty: data.unsellableQty } : {}),
+        ...(data.inspectorNote !== undefined ? { inspectorNote: data.inspectorNote } : {}),
+        ...(data.courierAssignedAt !== undefined ? { courierAssignedAt: data.courierAssignedAt } : {}),
+        ...(data.arrivedAt !== undefined ? { arrivedAt: data.arrivedAt } : {}),
+        ...(data.completedAt !== undefined ? { completedAt: data.completedAt } : {}),
+        transitHistory: history,
+      },
     });
   }
 
@@ -609,6 +750,7 @@ export class ReturnsRepository {
     reasonNotes?: string,
     releaseReservedFirst: boolean = false,
     txClient?: any,
+    targetBinCode?: string,
   ) {
     const qty = Math.max(0, Number(quantity) || 0);
     if (qty <= 0) return;
@@ -635,7 +777,41 @@ export class ReturnsRepository {
         }
       }
 
-      if (existingItems.length > 0) {
+      const cleanTargetBin = isUndamaged && targetBinCode ? targetBinCode.trim().toUpperCase() : '';
+      if (cleanTargetBin && typeof tx.inventoryLocation?.upsert === 'function' && typeof tx.inventoryItem?.upsert === 'function') {
+        const parts = cleanTargetBin.split('-');
+        const loc = await tx.inventoryLocation.upsert({
+          where: { binCode: cleanTargetBin },
+          update: {},
+          create: {
+            zone: parts[0] || 'Z1',
+            aisle: parts[1] || 'A01',
+            rack: parts[2] || 'R01',
+            shelf: parts[3] || 'S01',
+            binCode: cleanTargetBin,
+            isDamaged: false,
+          },
+        });
+        await tx.inventoryItem.upsert({
+          where: {
+            variantId_locationId: {
+              variantId,
+              locationId: loc.id,
+            },
+          },
+          update: {
+            quantityAvailable: { increment: qty },
+          },
+          create: {
+            variantId,
+            locationId: loc.id,
+            quantityAvailable: qty,
+            quantityReserved: 0,
+            quantityDamaged: 0,
+            reorderPoint: 10,
+          },
+        });
+      } else if (existingItems.length > 0) {
         // Choose a single bin (prefer non-damaged shelf for undamaged restock, or damaged bin for quarantine)
         const targetItem = isUndamaged
           ? existingItems.find((it: any) => !it.location?.isDamaged) || existingItems[0]

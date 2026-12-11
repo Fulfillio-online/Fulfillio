@@ -16,6 +16,7 @@ export interface DispatchedOrderRecord {
   trackingCode: string;
   codAmount: number;
   status: DeliveryTrackingStatus;
+  returnStatus?: string;
 }
 
 export interface DeliveryKpiData {

@@ -51,7 +51,7 @@ export function LogNewReturnModal({
       targetBin,
       currentStockSnapshot: currentStock,
       returnReason: reason.trim() || 'Courier return intake',
-      status: 'PENDING_INSPECTION',
+      status: 'RETURN_REQUESTED',
       receivedAt: 'Just now',
       imageUrl: product?.imageUrl || '',
     };
