@@ -115,7 +115,8 @@ export function WarehouseReturnsManager({
               restockedBin: r.restockedBin || null,
               restockedQty: Number(r.restockedQty || 0),
               unsellableQty: Number(r.unsellableQty || 0),
-              currentStockSnapshot: 0,
+              totalAmount: Number(r.totalAmount || 0),
+              currentStockSnapshot: Number(r.currentStockSnapshot || 0),
               returnReason: r.returnReason || 'Courier RTO Return',
               status: returnStatus,
               inspectorNote: r.inspectorNote || undefined,
@@ -150,23 +151,39 @@ export function WarehouseReturnsManager({
       if (ledgerRes?.ok) {
         const data = await ledgerRes.json();
         if (Array.isArray(data)) {
-          const mappedLedger: RecoveryLedgerEntry[] = data.map((m: any) => ({
-            id: m.id,
-            timestamp: m.timestamp,
-            sourceType: m.sourceType || 'ORDER_CANCELLED',
-            referenceId: m.orderId || '—',
-            merchantCode: m.merchantCode || 'MC-101',
-            merchantName: m.merchantName || 'Merchant',
-            productTitle: m.productTitle || 'Product',
-            sku: m.fullSku || 'SKU-N/A',
-            deltaQty: m.qty ?? 0,
-            previousStock: m.previousStock ?? 0,
-            newStock: m.newStock ?? 0,
-            binCode: m.binCode || 'A-01-01',
-            operator: m.operatorName || 'Warehouse Admin',
-            digitalProofHash: `DB-${String(m.id || '').slice(0, 8).toUpperCase()}`,
-            notes: m.notes || 'Stock recovery recorded in PostgreSQL',
-          }));
+          const mappedLedger: RecoveryLedgerEntry[] = data.map((m: any) => {
+            const isDamaged = m.sourceType === 'DAMAGED_QUARANTINE';
+            const sellableDelta =
+              m.sellableDelta !== undefined ? Number(m.sellableDelta) : isDamaged ? 0 : Number(m.qty ?? 0);
+            const damagedDelta =
+              m.damagedDelta !== undefined ? Number(m.damagedDelta) : isDamaged ? Number(m.qty ?? 0) : 0;
+
+            return {
+              id: m.id,
+              timestamp: m.timestamp,
+              sourceType: m.sourceType || 'ORDER_CANCELLED',
+              referenceId: m.orderId || '—',
+              internalOrderId: m.internalOrderId || undefined,
+              externalOrderId: m.externalOrderId || undefined,
+              merchantCode: m.merchantCode || 'MC-101',
+              merchantName: m.merchantName || 'Merchant',
+              productTitle: m.productTitle || 'Product',
+              sku: m.fullSku || 'SKU-N/A',
+              deltaQty: sellableDelta,
+              sellableDelta,
+              damagedDelta,
+              previousStock: Number(m.previousStock ?? 0),
+              newStock: Number(m.newStock ?? 0),
+              liveSellableStock: Number(m.liveSellableStock ?? m.newStock ?? 0),
+              liveDamagedStock: Number(m.liveDamagedStock ?? 0),
+              previousDamagedStock: Number(m.previousDamagedStock ?? 0),
+              newDamagedStock: Number(m.newDamagedStock ?? 0),
+              binCode: m.binCode || (isDamaged ? 'DAMAGED / UNSELLABLE' : 'A-01-01'),
+              operator: m.operatorName || 'Warehouse Admin',
+              digitalProofHash: `DB-${String(m.id || '').slice(0, 8).toUpperCase()}`,
+              notes: m.notes || 'Stock recovery recorded in PostgreSQL',
+            };
+          });
           setLedgerEntries(mappedLedger);
         }
       }

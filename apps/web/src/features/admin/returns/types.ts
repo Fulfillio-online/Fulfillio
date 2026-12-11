@@ -21,6 +21,7 @@ export type ReturnsTabMode = 'ALL' | 'CANCELLED' | 'RETURNS' | 'STOCK_LEDGER';
 export interface CancelledOrderItemRecord {
   id: string; // e.g. 'ORD-9603' or 'ORD-9603-item-1'
   orderId: string;
+  externalOrderId?: string;
   merchantCode: string;
   merchantName: string;
   customerName: string;
@@ -74,6 +75,7 @@ export interface WarehouseReturnRecord {
   restockedBin?: string | null;
   restockedQty?: number;
   unsellableQty?: number;
+  totalAmount?: number;
   currentStockSnapshot: number;
   returnReason: string;
   status: ReturnStatus;
@@ -99,6 +101,8 @@ export interface RecoveryLedgerEntry {
   timestamp: string;
   sourceType: 'ORDER_CANCELLED' | 'COURIER_RETURN' | 'DAMAGED_QUARANTINE' | 'INITIAL_INTAKE';
   referenceId: string; // Order ID or Tracking ID
+  internalOrderId?: string;
+  externalOrderId?: string;
   merchantCode: string;
   merchantName: string;
   productTitle: string;
@@ -106,8 +110,14 @@ export interface RecoveryLedgerEntry {
   color?: string;
   size?: string;
   deltaQty: number;
+  sellableDelta?: number;
+  damagedDelta?: number;
   previousStock: number;
   newStock: number;
+  liveSellableStock?: number;
+  liveDamagedStock?: number;
+  previousDamagedStock?: number;
+  newDamagedStock?: number;
   binCode: string;
   operator: string;
   digitalProofHash: string;

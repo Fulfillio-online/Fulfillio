@@ -23,6 +23,10 @@ export default function RootLayout({
   return (
     <html lang="en" className={plusJakartaSans.variable} suppressHydrationWarning>
       <head>
+        <link
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=Atma:wght@400;500;600&family=Caveat:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500;1,600&family=Dancing+Script:wght@500;600;700&family=Galada&family=Great+Vibes&display=swap"
+        />
         <script
           // eslint-disable-next-line react/no-danger -- Static dark-mode FOUC prevention literal; zero user/request input
           dangerouslySetInnerHTML={{

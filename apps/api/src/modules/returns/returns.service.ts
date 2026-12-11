@@ -102,6 +102,28 @@ export class ReturnsService {
         returnStatus = OrderReturnStatus.ARRIVED_AT_WAREHOUSE;
       }
 
+      const seenVariants = new Set<string>();
+      let currentStockSnapshot = 0;
+      const mappedItems = (o.items || []).map((i: any) => {
+        const invList = Array.isArray(i.variant?.inventoryItems) ? i.variant.inventoryItems : [];
+        const variantLiveStock = invList.reduce(
+          (sum: number, inv: any) => sum + Math.max(0, Number(inv.quantityAvailable) || 0),
+          0,
+        );
+        if (i.variantId && !seenVariants.has(i.variantId)) {
+          seenVariants.add(i.variantId);
+          currentStockSnapshot += variantLiveStock;
+        }
+        return {
+          variantId: i.variantId,
+          sku: i.variant?.sku || i.sku || 'SKU-N/A',
+          title: i.variant?.product?.title || i.productTitle || 'Product Item',
+          qty: i.quantity,
+          price: Number(i.unitPrice),
+          liveStock: variantLiveStock,
+        };
+      });
+
       return {
         id: o.id,
         externalOrderId: o.externalOrderId || null,
@@ -123,6 +145,7 @@ export class ReturnsService {
         restockedBin: ret?.restockedBin || null,
         restockedQty,
         unsellableQty,
+        currentStockSnapshot,
         inspectorNote: ret?.inspectorNote || legacyAudit?.notes || null,
         requestedAt: (ret?.requestedAt || o.createdAt)?.toISOString?.() || null,
         courierAssignedAt: ret?.courierAssignedAt?.toISOString?.() || null,
@@ -132,13 +155,7 @@ export class ReturnsService {
         totalAmount: Number(o.totalAmount),
         status: o.status,
         returnedAt: (ret?.requestedAt || o.returnedAt || o.updatedAt).toISOString(),
-        items: o.items.map((i: any) => ({
-          variantId: i.variantId,
-          sku: i.variant?.sku || i.sku || 'SKU-N/A',
-          title: i.variant?.product?.title || i.productTitle || 'Product Item',
-          qty: i.quantity,
-          price: Number(i.unitPrice),
-        })),
+        items: mappedItems,
       };
     });
   }
@@ -338,6 +355,7 @@ export class ReturnsService {
 
       return {
         id: o.id,
+        externalOrderId: o.externalOrderId || null,
         orderId: o.id.startsWith('#') ? o.id : `#${o.id}`,
         merchantCode: o.merchant.merchantCode,
         merchantName: o.merchant.businessName,
@@ -395,29 +413,157 @@ export class ReturnsService {
     const { matched, resolvedId } = await this.resolveOptionalScopedMerchantId(merchantIdOrCode);
     if (!matched) return [];
     const logs = await this.repository.listRecoveryLedger(resolvedId);
+    if (!logs || logs.length === 0) return [];
 
-    const runningVariantStock = new Map<string, number>();
+    const referenceIds = Array.from(
+      new Set(logs.map((l: any) => l.referenceId).filter(Boolean) as string[]),
+    );
+    const variantIds = Array.from(
+      new Set(logs.map((l: any) => l.variantId).filter(Boolean) as string[]),
+    );
 
-    return logs.map((log) => {
-      const product = log.variant?.product;
-      const merchant = product?.merchant;
-      const binCode =
-        log.variant?.inventoryItems?.[0]?.location?.binCode ||
-        log.variant?.defaultBinCode ||
-        'A-01-01';
-      const liveTotalStock = (log.variant?.inventoryItems || []).reduce(
-        (sum, inv) => sum + (inv.quantityAvailable || 0),
+    const oldestLogDate = logs.reduce(
+      (minDate: Date, l: any) => {
+        const d = l.createdAt instanceof Date ? l.createdAt : new Date(l.createdAt);
+        return d < minDate ? d : minDate;
+      },
+      logs[0].createdAt instanceof Date ? logs[0].createdAt : new Date(logs[0].createdAt),
+    );
+
+    const [ordersMeta, fullAuditHistory] = await Promise.all([
+      typeof (this.repository as any).findOrdersMetaByIds === 'function'
+        ? (this.repository as any).findOrdersMetaByIds(referenceIds)
+        : Promise.resolve([]),
+      typeof (this.repository as any).findVariantAuditHistorySince === 'function'
+        ? (this.repository as any).findVariantAuditHistorySince(variantIds, oldestLogDate)
+        : Promise.resolve([]),
+    ]);
+
+    const orderMetaMap = new Map<string, any>(
+      (ordersMeta || []).map((o: any) => [o.id, o]),
+    );
+
+    // Group live stock & audit timeline per variant so intermediate movements
+    // (ORDER_RESERVED, INBOUND_ASN, MANUAL_ADJUSTMENT) reconcile Before -> After accurately.
+    const variantLiveTotals = new Map<string, { sellable: number; damaged: number }>();
+    for (const log of logs as any[]) {
+      if (!log.variantId || variantLiveTotals.has(log.variantId)) continue;
+      const invs = Array.isArray(log.variant?.inventoryItems) ? log.variant.inventoryItems : [];
+      const sellable = invs.reduce(
+        (sum: number, inv: any) => sum + Math.max(0, Number(inv.quantityAvailable) || 0),
         0,
       );
+      const damaged = invs.reduce(
+        (sum: number, inv: any) => sum + Math.max(0, Number(inv.quantityDamaged) || 0),
+        0,
+      );
+      variantLiveTotals.set(log.variantId, { sellable, damaged });
+    }
 
-      const vKey = log.variantId || log.id;
-      const newStock = runningVariantStock.has(vKey)
-        ? runningVariantStock.get(vKey)!
-        : liveTotalStock;
-      const deltaAppliedToSellable =
-        log.reason === StockMovementReason.DAMAGED_QUARANTINE ? 0 : log.quantityDelta;
-      const previousStock = Math.max(0, newStock - deltaAppliedToSellable);
-      runningVariantStock.set(vKey, previousStock);
+    const historyByVariant = new Map<string, any[]>();
+    const sourceHistory =
+      Array.isArray(fullAuditHistory) && fullAuditHistory.length > 0 ? fullAuditHistory : logs;
+    for (const entry of sourceHistory as any[]) {
+      const vId = entry.variantId || entry.id;
+      if (!historyByVariant.has(vId)) historyByVariant.set(vId, []);
+      historyByVariant.get(vId)!.push(entry);
+    }
+
+    const snapshotByLogId = new Map<
+      string,
+      {
+        sellableBefore: number;
+        sellableAfter: number;
+        damagedBefore: number;
+        damagedAfter: number;
+      }
+    >();
+
+    for (const [vId, entries] of historyByVariant.entries()) {
+      const live = variantLiveTotals.get(vId) || { sellable: 0, damaged: 0 };
+      let runningSellable = live.sellable;
+      let runningDamaged = live.damaged;
+
+      for (const entry of entries) {
+        if (entry.reason === StockMovementReason.DAMAGED_QUARANTINE) {
+          const dmgQty = Math.abs(Number(entry.quantityDelta) || 0);
+          const sellableAfter = runningSellable;
+          const sellableBefore = runningSellable;
+          const damagedAfter = runningDamaged;
+          const damagedBefore = Math.max(0, runningDamaged - dmgQty);
+          snapshotByLogId.set(entry.id, {
+            sellableBefore,
+            sellableAfter,
+            damagedBefore,
+            damagedAfter,
+          });
+          runningDamaged = damagedBefore;
+        } else {
+          const delta = Number(entry.quantityDelta) || 0;
+          const sellableAfter = runningSellable;
+          const sellableBefore = Math.max(0, runningSellable - delta);
+          const damagedAfter = runningDamaged;
+          const damagedBefore = runningDamaged;
+          snapshotByLogId.set(entry.id, {
+            sellableBefore,
+            sellableAfter,
+            damagedBefore,
+            damagedAfter,
+          });
+          runningSellable = sellableBefore;
+        }
+      }
+    }
+
+    return logs.map((log: any) => {
+      const product = log.variant?.product;
+      const merchant = product?.merchant;
+      const isDamaged = log.reason === StockMovementReason.DAMAGED_QUARANTINE;
+      const absQty = Math.abs(Number(log.quantityDelta) || 0);
+      const sellableDelta = isDamaged ? 0 : absQty;
+      const damagedDelta = isDamaged ? absQty : 0;
+
+      const live = variantLiveTotals.get(log.variantId) || {
+        sellable: (log.variant?.inventoryItems || []).reduce(
+          (sum: number, inv: any) => sum + Math.max(0, Number(inv.quantityAvailable) || 0),
+          0,
+        ),
+        damaged: (log.variant?.inventoryItems || []).reduce(
+          (sum: number, inv: any) => sum + Math.max(0, Number(inv.quantityDamaged) || 0),
+          0,
+        ),
+      };
+
+      const snap = snapshotByLogId.get(log.id) || {
+        sellableBefore: isDamaged ? live.sellable : Math.max(0, live.sellable - sellableDelta),
+        sellableAfter: live.sellable,
+        damagedBefore: isDamaged ? Math.max(0, live.damaged - damagedDelta) : live.damaged,
+        damagedAfter: live.damaged,
+      };
+
+      const orderMeta = log.referenceId ? orderMetaMap.get(log.referenceId) : undefined;
+      const internalOrderId = orderMeta?.id || log.referenceId || null;
+      const externalOrderId = orderMeta?.externalOrderId || null;
+      const displayRef = externalOrderId || internalOrderId;
+      const orderId = displayRef
+        ? displayRef.startsWith('#')
+          ? displayRef
+          : `#${displayRef}`
+        : '—';
+
+      const noteBinMatch =
+        typeof log.notes === 'string' ? log.notes.match(/Bin\s+([A-Z0-9-]+)/i)?.[1] : null;
+      const sellableBinFromInv = (log.variant?.inventoryItems || []).find(
+        (inv: any) => !inv.location?.isDamaged && inv.location?.binCode,
+      )?.location?.binCode;
+      const binCode = isDamaged
+        ? 'DAMAGED / UNSELLABLE'
+        : orderMeta?.orderReturn?.restockedBin ||
+          orderMeta?.restockedBin ||
+          noteBinMatch ||
+          sellableBinFromInv ||
+          log.variant?.defaultBinCode ||
+          'A-01-01';
 
       return {
         id: log.id,
@@ -431,21 +577,25 @@ export class ReturnsService {
         sourceType:
           log.reason === StockMovementReason.ORDER_CANCELLED
             ? 'ORDER_CANCELLED'
-            : log.reason === StockMovementReason.DAMAGED_QUARANTINE
+            : isDamaged
             ? 'DAMAGED_QUARANTINE'
             : 'COURIER_RETURN',
-        orderId: log.referenceId
-          ? log.referenceId.startsWith('#')
-            ? log.referenceId
-            : `#${log.referenceId}`
-          : '—',
+        internalOrderId,
+        externalOrderId,
+        orderId,
         merchantCode: merchant?.merchantCode || '—',
         merchantName: merchant?.businessName || 'Merchant',
         productTitle: product?.title || 'Product',
         fullSku: log.variant?.sku || 'SKU-N/A',
-        qty: Math.abs(log.quantityDelta),
-        previousStock,
-        newStock,
+        qty: absQty,
+        sellableDelta,
+        damagedDelta,
+        previousStock: snap.sellableBefore,
+        newStock: snap.sellableAfter,
+        liveSellableStock: live.sellable,
+        liveDamagedStock: live.damaged,
+        previousDamagedStock: snap.damagedBefore,
+        newDamagedStock: snap.damagedAfter,
         binCode,
         operatorName: 'Warehouse Admin',
         notes: log.notes || 'Stock recovery logged in database',

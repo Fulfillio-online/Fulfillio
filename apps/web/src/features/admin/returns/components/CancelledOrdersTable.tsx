@@ -66,6 +66,10 @@ export function CancelledOrdersTable({
           <tbody className="divide-y divide-slate-200/80 dark:divide-white/10 text-sm">
             {orders.map((item) => {
               const cleanId = (item.orderId || item.id || '').replace(/^#/, '').trim();
+              const displayOrderId = (item.externalOrderId || cleanId).replace(/^#/, '').trim();
+              const hasExternalOrderId = Boolean(
+                item.externalOrderId && item.externalOrderId.replace(/^#/, '').trim() !== cleanId
+              );
               const variantLabel = [item.color, item.size].filter(Boolean).join(' · ');
               const chosenBin =
                 selectedBins[item.id] ||
@@ -86,10 +90,20 @@ export function CancelledOrdersTable({
                   {/* Order ID & Cancelled Date */}
                   <td className="py-3.5 px-4">
                     <div className="flex items-center gap-1.5">
-                      <span className="tabular-nums font-mono font-bold text-navy-900 dark:text-white text-sm">
-                        #{cleanId}
-                      </span>
+                      <Link
+                        href={`/admin/orders/${encodeURIComponent(cleanId)}`}
+                        className="tabular-nums font-mono font-bold text-orange-600 dark:text-orange-400 hover:underline text-sm inline-flex items-center gap-1"
+                        title={`View Order #${displayOrderId}`}
+                      >
+                        <span>#{displayOrderId}</span>
+                        <ExternalLink className="w-3 h-3 shrink-0" />
+                      </Link>
                     </div>
+                    {hasExternalOrderId && (
+                      <span className="block font-mono text-[10px] text-slate-400 mt-0.5">
+                        Ref: #{cleanId.slice(0, 8)}
+                      </span>
+                    )}
                     <span className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-0.5">
                       <Clock className="w-3 h-3 text-slate-400" />
                       <span>{item.cancelledAt || 'Recently'}</span>

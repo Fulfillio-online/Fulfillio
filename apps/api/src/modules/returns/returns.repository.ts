@@ -653,8 +653,54 @@ export class ReturnsRepository {
           },
         },
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: 100,
+    });
+  }
+
+  async findOrdersMetaByIds(ids: string[]) {
+    const uniqueIds = Array.from(new Set((ids || []).filter(Boolean)));
+    if (uniqueIds.length === 0 || typeof (this.prisma as any).order?.findMany !== 'function') {
+      return [];
+    }
+    return this.prisma.order.findMany({
+      where: { id: { in: uniqueIds } },
+      select: {
+        id: true,
+        externalOrderId: true,
+        restockedBin: true,
+        orderReturn: {
+          select: {
+            restockedBin: true,
+            status: true,
+            returnCourier: true,
+          },
+        },
+      },
+    });
+  }
+
+  async findVariantAuditHistorySince(variantIds: string[], sinceDate: Date) {
+    const uniqueVariantIds = Array.from(new Set((variantIds || []).filter(Boolean)));
+    if (
+      uniqueVariantIds.length === 0 ||
+      typeof (this.prisma as any).inventoryAuditLog?.findMany !== 'function'
+    ) {
+      return [];
+    }
+    return this.prisma.inventoryAuditLog.findMany({
+      where: {
+        variantId: { in: uniqueVariantIds },
+        createdAt: { gte: sinceDate },
+      },
+      select: {
+        id: true,
+        variantId: true,
+        quantityDelta: true,
+        reason: true,
+        createdAt: true,
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
   }
 

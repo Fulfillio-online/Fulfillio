@@ -103,6 +103,17 @@ function createWorkflowHarness() {
         Object.assign(match, data);
         return { ...match, orderReturn: orderReturns.get(match.id) || null };
       },
+      findMany: async ({ where }: any) => {
+        const idSet = new Set(where?.id?.in || []);
+        return orders
+          .filter((o) => idSet.has(o.id))
+          .map((o) => ({
+            id: o.id,
+            externalOrderId: o.externalOrderId || null,
+            restockedBin: o.restockedBin || null,
+            orderReturn: orderReturns.get(o.id) || null,
+          }));
+      },
     },
     orderReturn: {
       findUnique: async ({ where }: any) => orderReturns.get(where.orderId) || null,
@@ -157,8 +168,36 @@ function createWorkflowHarness() {
         auditLogs.find(
           (l) => l.referenceId === where.referenceId && where.reason?.in?.includes(l.reason),
         ) || null,
+      findMany: async ({ where }: any) => {
+        let rows = [...auditLogs];
+        if (where?.reason?.in) {
+          rows = rows.filter((l) => where.reason.in.includes(l.reason));
+        }
+        if (where?.variantId?.in) {
+          rows = rows.filter((l) => where.variantId.in.includes(l.variantId));
+        }
+        if (where?.createdAt?.gte) {
+          const minTime = new Date(where.createdAt.gte).getTime();
+          rows = rows.filter((l) => new Date(l.createdAt).getTime() >= minTime);
+        }
+        rows.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        return rows.map((l) => ({
+          ...l,
+          variant: {
+            id: 'var-107',
+            sku: 'MC-107-TEE-BLK',
+            defaultBinCode: 'A-01-01',
+            product: { title: 'Black Tee', merchant: merchants[1] },
+            inventoryItems: invItems,
+          },
+        }));
+      },
       create: async ({ data }: any) => {
-        const entry = { id: `log-${auditLogs.length + 1}`, ...data, createdAt: new Date() };
+        const entry = {
+          id: `log-${auditLogs.length + 1}`,
+          ...data,
+          createdAt: data.createdAt || new Date(),
+        };
         auditLogs.push(entry);
         return entry;
       },
@@ -342,5 +381,78 @@ describe('Returns End-to-End Lifecycle Workflow', () => {
     assert.equal(resC.unsellableQty, 1);
     assert.equal(hPartial.invItems[0].quantityAvailable, 6);
     assert.equal(hPartial.invItems[0].quantityDamaged, 1);
+  });
+
+  it('reconciles listRecoveryLedger Before -> After across intermediate movements and separates sellableDelta from DAMAGED_QUARANTINE', async () => {
+    const h = createWorkflowHarness();
+    // Current live stock on var-107 in harness: 5 sellable, 0 damaged
+    // Simulate historical timeline (oldest -> newest):
+    // 1. T+1s: RETURN_RESTOCK +2 sellable (4 -> 6) for ord-107
+    // 2. T+2s: ORDER_RESERVED -1 sellable (6 -> 5) for another order
+    // 3. T+3s: DAMAGED_QUARANTINE 2 damaged units (sellable unchanged: 5 -> 5)
+    h.invItems[0].quantityAvailable = 5;
+    h.invItems[0].quantityDamaged = 2;
+
+    const t1 = new Date('2026-12-11T01:00:00Z');
+    const t2 = new Date('2026-12-11T02:00:00Z');
+    const t3 = new Date('2026-12-11T03:00:00Z');
+
+    h.auditLogs.push(
+      {
+        id: 'log-restock',
+        merchantId: 'mrc-107',
+        variantId: 'var-107',
+        quantityDelta: 2,
+        reason: StockMovementReason.RETURN_RESTOCK,
+        referenceId: 'ord-107',
+        notes: 'QC Passed: Restocked to Bin B-02-05',
+        createdAt: t1,
+      },
+      {
+        id: 'log-reserve',
+        merchantId: 'mrc-107',
+        variantId: 'var-107',
+        quantityDelta: -1,
+        reason: StockMovementReason.ORDER_RESERVED,
+        referenceId: 'ord-999',
+        notes: 'Reserved 1 unit for new order',
+        createdAt: t2,
+      },
+      {
+        id: 'log-dmg',
+        merchantId: 'mrc-107',
+        variantId: 'var-107',
+        quantityDelta: 2,
+        reason: StockMovementReason.DAMAGED_QUARANTINE,
+        referenceId: 'ord-107',
+        notes: 'QC Failed: Unsellable / Damaged',
+        createdAt: t3,
+      },
+    );
+
+    const ledger = await h.service.listRecoveryLedger('mrc-107');
+    assert.equal(ledger.length, 2);
+
+    const dmgRow = ledger.find((r: any) => r.id === 'log-dmg')!;
+    assert.equal(dmgRow.sourceType, 'DAMAGED_QUARANTINE');
+    assert.equal(dmgRow.sellableDelta, 0);
+    assert.equal(dmgRow.damagedDelta, 2);
+    assert.equal(dmgRow.previousStock, 5);
+    assert.equal(dmgRow.newStock, 5);
+    assert.equal(dmgRow.previousDamagedStock, 0);
+    assert.equal(dmgRow.newDamagedStock, 2);
+    assert.equal(dmgRow.binCode, 'DAMAGED / UNSELLABLE');
+    assert.equal(dmgRow.orderId, '#SUP-107-1001');
+    assert.equal(dmgRow.internalOrderId, 'ord-107');
+
+    const restockRow = ledger.find((r: any) => r.id === 'log-restock')!;
+    assert.equal(restockRow.sourceType, 'COURIER_RETURN');
+    assert.equal(restockRow.sellableDelta, 2);
+    assert.equal(restockRow.damagedDelta, 0);
+    assert.equal(restockRow.previousStock, 4);
+    assert.equal(restockRow.newStock, 6);
+    assert.equal(restockRow.liveSellableStock, 5);
+    assert.equal(restockRow.binCode, 'B-02-05');
+    assert.equal(restockRow.orderId, '#SUP-107-1001');
   });
 });
