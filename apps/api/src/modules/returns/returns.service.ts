@@ -33,6 +33,7 @@ export class ReturnsService {
 
     return orders.map((o) => ({
       id: o.id,
+      externalOrderId: o.externalOrderId || null,
       merchantCode: o.merchant.merchantCode,
       merchantName: o.merchant.businessName,
       customerName: o.customerName,

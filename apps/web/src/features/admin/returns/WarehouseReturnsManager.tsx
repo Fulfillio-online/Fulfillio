@@ -96,6 +96,7 @@ export function WarehouseReturnsManager({
             return {
               id: `RTO-${r.id}`,
               orderId: r.id?.startsWith('#') ? r.id : `#${r.id}`,
+              externalOrderId: r.externalOrderId || undefined,
               trackingCode: r.trackingCode || `TRK-${r.id}`,
               courier: r.courier || 'Steadfast',
               merchantCode: r.merchantCode || 'MC-101',
@@ -235,6 +236,7 @@ export function WarehouseReturnsManager({
       (r) =>
         r.trackingCode.toUpperCase() === query ||
         r.orderId.toUpperCase() === query ||
+        (r.externalOrderId || '').toUpperCase() === query ||
         r.id.toUpperCase() === query
     );
 
@@ -344,6 +346,7 @@ export function WarehouseReturnsManager({
       !q ||
       r.id.toUpperCase().includes(q) ||
       r.orderId.toUpperCase().includes(q) ||
+      (r.externalOrderId || '').toUpperCase().includes(q) ||
       r.trackingCode.toUpperCase().includes(q) ||
       r.fullSku.toUpperCase().includes(q) ||
       r.productTitle.toUpperCase().includes(q);

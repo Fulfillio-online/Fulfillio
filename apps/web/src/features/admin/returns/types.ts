@@ -39,6 +39,7 @@ export interface CancelledOrderItemRecord {
 export interface WarehouseReturnRecord {
   id: string;
   orderId: string;
+  externalOrderId?: string;
   trackingCode: string;
   courier: 'Steadfast' | 'Pathao' | 'RedX';
   merchantCode: string;

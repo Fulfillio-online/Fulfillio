@@ -91,6 +91,7 @@ export function MerchantReturnsTab({
                 return {
                   id: `RTO-${r.id}`,
                   orderId: r.id?.startsWith('#') ? r.id : `#${r.id}`,
+                  externalOrderId: r.externalOrderId || undefined,
                   trackingCode: r.trackingCode || `TRK-${r.id}`,
                   courier: r.courier || 'Steadfast',
                   merchantCode: r.merchantCode || merchantCode,
@@ -198,6 +199,7 @@ export function MerchantReturnsTab({
       return (
         r.id.toLowerCase().includes(q) ||
         r.orderId.toLowerCase().includes(q) ||
+        (r.externalOrderId || '').toLowerCase().includes(q) ||
         r.trackingCode.toLowerCase().includes(q) ||
         r.productTitle.toLowerCase().includes(q) ||
         r.fullSku.toLowerCase().includes(q) ||
@@ -678,48 +680,56 @@ export function MerchantReturnsTab({
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {filteredReturns.slice(0, 6).map((r) => (
-                  <div
-                    key={r.id}
-                    className="p-4 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 space-y-3 shadow-sm hover:border-orange-500/30 transition-all"
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5">
-                        <Truck className="w-3.5 h-3.5 text-slate-400" />
-                        <span className="font-bold text-xs text-navy-900 dark:text-white">
-                          {r.courier} &bull; {r.trackingCode}
+                {filteredReturns.slice(0, 6).map((r) => {
+                  const cleanOrderId = (r.orderId || r.id.replace(/^RTO-/, '') || '').replace(/^#/, '').trim();
+                  const displayOrderId = (r.externalOrderId || cleanOrderId).replace(/^#/, '').trim();
+                  return (
+                    <div
+                      key={r.id}
+                      className="p-4 rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 space-y-3 shadow-sm hover:border-orange-500/30 transition-all"
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5">
+                          <Truck className="w-3.5 h-3.5 text-slate-400" />
+                          <span className="font-bold text-xs text-navy-900 dark:text-white">
+                            {r.courier} &bull; {r.trackingCode}
+                          </span>
+                        </div>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ${
+                            r.status === 'RESTOCKED'
+                              ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30'
+                              : r.status === 'DAMAGED'
+                              ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/30'
+                              : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30'
+                          }`}
+                        >
+                          {r.status === 'RESTOCKED'
+                            ? 'Restocked'
+                            : r.status === 'DAMAGED'
+                            ? 'Damaged'
+                            : 'Pending QC'}
                         </span>
                       </div>
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ${
-                          r.status === 'RESTOCKED'
-                            ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30'
-                            : r.status === 'DAMAGED'
-                            ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/30'
-                            : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30'
-                        }`}
-                      >
-                        {r.status === 'RESTOCKED'
-                          ? 'Restocked'
-                          : r.status === 'DAMAGED'
-                          ? 'Damaged'
-                          : 'Pending QC'}
-                      </span>
+                      <div>
+                        <Link
+                          href={`/merchant/orders/${encodeURIComponent(cleanOrderId)}`}
+                          className="inline-flex items-center gap-1.5 text-sm font-mono font-bold text-orange-600 dark:text-orange-400 hover:underline"
+                        >
+                          <span>Order #{displayOrderId}</span>
+                          <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                        </Link>
+                        <p className="text-xs text-slate-500 mt-0.5">{r.receivedAt}</p>
+                      </div>
+                      <div className="pt-2 border-t border-slate-100 dark:border-white/5 flex items-center justify-between text-xs text-slate-500">
+                        <span>Reason: {r.returnReason.slice(0, 28)}...</span>
+                        <span className="font-semibold text-navy-900 dark:text-white">
+                          {r.qty} pcs
+                        </span>
+                      </div>
                     </div>
-                    <div>
-                      <h4 className="text-sm font-bold text-navy-900 dark:text-white line-clamp-1">
-                        {r.productTitle}
-                      </h4>
-                      <p className="text-xs text-slate-500 font-mono mt-0.5">{r.fullSku}</p>
-                    </div>
-                    <div className="pt-2 border-t border-slate-100 dark:border-white/5 flex items-center justify-between text-xs text-slate-500">
-                      <span>Reason: {r.returnReason.slice(0, 28)}...</span>
-                      <span className="font-semibold text-navy-900 dark:text-white">
-                        {r.qty} pcs
-                      </span>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -830,8 +840,7 @@ export function MerchantReturnsTab({
               <thead>
                 <tr className="border-b border-slate-200 dark:border-white/10 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 bg-slate-50/60 dark:bg-navy-950/60">
                   <th className="py-3.5 px-4">Return ID &amp; Courier</th>
-                  <th className="py-3.5 px-4">Order Reference</th>
-                  <th className="py-3.5 px-4">Product &amp; SKU</th>
+                  <th className="py-3.5 px-4">Order ID</th>
                   <th className="py-3.5 px-4">Qty</th>
                   <th className="py-3.5 px-4">Return Reason</th>
                   <th className="py-3.5 px-4">QC Status</th>
@@ -841,43 +850,42 @@ export function MerchantReturnsTab({
               <tbody className="divide-y divide-slate-100 dark:divide-white/5 text-xs sm:text-sm">
                 {filteredReturns.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-12 text-center text-slate-400">
+                    <td colSpan={6} className="py-12 text-center text-slate-400">
                       No courier return parcels found.
                     </td>
                   </tr>
                 ) : (
-                  filteredReturns.map((r) => (
-                    <tr key={r.id} className="hover:bg-slate-50/50 dark:hover:bg-navy-800/40 transition-colors">
-                      <td className="py-3.5 px-4">
-                        <span className="font-extrabold text-navy-900 dark:text-white block font-mono">
-                          {r.id}
-                        </span>
-                        <span className="text-xs text-orange-600 dark:text-orange-400 font-bold block mt-0.5">
-                          {r.courier} &bull; {r.trackingCode}
-                        </span>
-                      </td>
+                  filteredReturns.map((r) => {
+                    const cleanOrderId = (r.orderId || r.id.replace(/^RTO-/, '') || '').replace(/^#/, '').trim();
+                    const displayOrderId = (r.externalOrderId || cleanOrderId).replace(/^#/, '').trim();
+                    return (
+                      <tr key={r.id} className="hover:bg-slate-50/50 dark:hover:bg-navy-800/40 transition-colors">
+                        <td className="py-3.5 px-4">
+                          <span className="font-extrabold text-navy-900 dark:text-white block font-mono">
+                            {r.id}
+                          </span>
+                          <span className="text-xs text-orange-600 dark:text-orange-400 font-bold block mt-0.5">
+                            {r.courier} &bull; {r.trackingCode}
+                          </span>
+                        </td>
 
-                      <td className="py-3.5 px-4">
-                        <span className="font-semibold text-navy-900 dark:text-white block font-mono">
-                          {r.orderId}
-                        </span>
-                        <span className="text-[11px] text-slate-400">{r.receivedAt}</span>
-                      </td>
+                        <td className="py-3.5 px-4">
+                          <Link
+                            href={`/merchant/orders/${encodeURIComponent(cleanOrderId)}`}
+                            className="inline-flex items-center gap-1.5 font-mono font-bold text-orange-600 dark:text-orange-400 hover:underline"
+                            title={`Check Order #${displayOrderId}`}
+                          >
+                            <span>#{displayOrderId}</span>
+                            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                          </Link>
+                          <span className="text-[11px] text-slate-400 block mt-0.5">{r.receivedAt}</span>
+                        </td>
 
-                      <td className="py-3.5 px-4">
-                        <span className="font-bold text-navy-900 dark:text-white block line-clamp-1">
-                          {r.productTitle}
-                        </span>
-                        <span className="text-xs font-mono text-slate-500 block mt-0.5">
-                          {r.fullSku}
-                        </span>
-                      </td>
-
-                      <td className="py-3.5 px-4">
-                        <span className="font-extrabold text-navy-900 dark:text-white">
-                          {r.qty} pcs
-                        </span>
-                      </td>
+                        <td className="py-3.5 px-4">
+                          <span className="font-extrabold text-navy-900 dark:text-white">
+                            {r.qty} pcs
+                          </span>
+                        </td>
 
                       <td className="py-3.5 px-4">
                         <span className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 max-w-xs block">
@@ -913,14 +921,15 @@ export function MerchantReturnsTab({
                         </span>
                       </td>
 
-                      <td className="py-3.5 px-4">
-                        <div className="flex items-center gap-1 font-mono text-xs font-bold text-navy-900 dark:text-white">
-                          <MapPin className="w-3.5 h-3.5 text-orange-500" />
-                          <span>{r.status === 'DAMAGED' ? 'QUARANTINE-01' : r.targetBin}</span>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-1 font-mono text-xs font-bold text-navy-900 dark:text-white">
+                            <MapPin className="w-3.5 h-3.5 text-orange-500" />
+                            <span>{r.status === 'DAMAGED' ? 'QUARANTINE-01' : r.targetBin}</span>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>

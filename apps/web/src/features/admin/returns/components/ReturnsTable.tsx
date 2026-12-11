@@ -1,14 +1,15 @@
 'use client';
 
 import React from 'react';
+import Link from 'next/link';
 import {
   Clock,
   Truck,
-  RotateCcw,
   CheckCircle2,
   ShieldAlert,
   MapPin,
   Sparkles,
+  ExternalLink,
 } from 'lucide-react';
 import { ReturnStatus, WarehouseReturnRecord } from '../types';
 
@@ -36,7 +37,7 @@ export function ReturnsTable({
           <thead>
             <tr className="border-b border-slate-200 dark:border-white/10 text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300 bg-slate-50/60 dark:bg-navy-950/60">
               <th className="py-3.5 px-4">RTO ID &amp; Received</th>
-              <th className="py-3.5 px-4">Product &amp; SKU</th>
+              <th className="py-3.5 px-4">Order ID</th>
               <th className="py-3.5 px-4">Merchant</th>
               <th className="py-3.5 px-4">Courier &amp; Tracking</th>
               <th className="py-3.5 px-4">Target Restock Bin</th>
@@ -50,6 +51,11 @@ export function ReturnsTable({
             {returns.map((item) => {
               const liveStock = getLiveStock(item.fullSku, item.currentStockSnapshot);
               const selectedBin = rowBinSelections[item.id] || item.targetBin;
+              const cleanOrderId = (item.orderId || item.id.replace(/^RTO-/, '') || '').replace(/^#/, '').trim();
+              const displayOrderId = (item.externalOrderId || cleanOrderId).replace(/^#/, '').trim();
+              const hasExternalOrderId = Boolean(
+                item.externalOrderId && item.externalOrderId.replace(/^#/, '').trim() !== cleanOrderId
+              );
 
               return (
                 <tr key={item.id} className="hover:bg-slate-100/40 dark:hover:bg-navy-800/40 transition-colors">
@@ -62,16 +68,28 @@ export function ReturnsTable({
                     </span>
                   </td>
 
-                  {/* Product & SKU */}
+                  {/* Order ID */}
                   <td className="py-3.5 px-4">
-                    <div className="font-semibold text-navy-800 dark:text-white">{item.productTitle}</div>
-                    <div className="flex items-center gap-2 mt-1">
-                      <span className="tabular-nums text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded">
-                        {item.fullSku}
-                      </span>
-                      <span className="text-xs tabular-nums font-bold text-slate-700 dark:text-slate-200">
+                    <Link
+                      href={`/admin/orders/${encodeURIComponent(cleanOrderId)}`}
+                      className="inline-flex items-center gap-1.5 font-mono font-bold text-orange-600 dark:text-orange-400 hover:underline"
+                      title={`Check Order #${displayOrderId}`}
+                    >
+                      <span>#{displayOrderId}</span>
+                      <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                    </Link>
+                    <div className="flex items-center gap-2 mt-1 flex-wrap">
+                      <span className="text-xs tabular-nums font-bold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-navy-800 px-2 py-0.5 rounded border border-slate-200/80 dark:border-white/10">
                         Qty: {item.qty}
                       </span>
+                      {hasExternalOrderId && (
+                        <span
+                          className="font-mono text-[11px] text-slate-500 dark:text-slate-400"
+                          title={cleanOrderId}
+                        >
+                          Ref: #{cleanOrderId.slice(0, 8)}
+                        </span>
+                      )}
                     </div>
                   </td>
 
@@ -155,29 +173,39 @@ export function ReturnsTable({
 
                   {/* Action Buttons */}
                   <td className="py-3.5 px-4 text-right">
-                    {item.status === 'PENDING_INSPECTION' ? (
-                      <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => onOpenQcModal(item, 'RESTOCK')}
-                          className="px-2.5 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-xs font-bold text-white shadow-sm flex items-center gap-1 transition-colors cursor-pointer"
-                        >
-                          <Sparkles className="w-3 h-3" />
-                          <span>QC Pass (+{item.qty})</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onOpenQcModal(item, 'DAMAGED')}
-                          className="px-2 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs font-semibold transition-colors cursor-pointer"
-                        >
-                          Damaged
-                        </button>
-                      </div>
-                    ) : (
-                      <span className="text-xs text-slate-500 dark:text-slate-400 italic">
-                        {item.processedAt || 'Processed'}
-                      </span>
-                    )}
+                    <div className="flex items-center justify-end gap-1.5">
+                      {item.status === 'PENDING_INSPECTION' ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onOpenQcModal(item, 'RESTOCK')}
+                            className="px-2.5 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-xs font-bold text-white shadow-sm flex items-center gap-1 transition-colors cursor-pointer"
+                          >
+                            <Sparkles className="w-3 h-3" />
+                            <span>QC Pass (+{item.qty})</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onOpenQcModal(item, 'DAMAGED')}
+                            className="px-2 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            Damaged
+                          </button>
+                        </>
+                      ) : (
+                        <span className="text-xs text-slate-500 dark:text-slate-400 italic">
+                          {item.processedAt || 'Processed'}
+                        </span>
+                      )}
+                      <Link
+                        href={`/admin/orders/${encodeURIComponent(cleanOrderId)}`}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-navy-800 dark:hover:bg-navy-700 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1 border border-slate-200/80 dark:border-white/10 transition-colors whitespace-nowrap"
+                        title="View Order Details"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>View</span>
+                      </Link>
+                    </div>
                   </td>
                 </tr>
               );
