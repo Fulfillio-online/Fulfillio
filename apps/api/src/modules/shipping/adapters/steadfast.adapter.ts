@@ -232,10 +232,13 @@ export class SteadfastAdapter implements CourierAdapter {
 
   async testConnection(config: CourierRuntimeConfig): Promise<CourierConnectionTestOutput> {
     const baseUrl = this.getBaseUrl(config);
+    const apiKey = (config.credentials?.apiKey || '').trim();
+    const secretKey = (config.credentials?.secretKey || '').trim();
 
     // Step 1: Unauthenticated reachability check via GET /ping
     let reachable = false;
     let pingLatency = 0;
+    let pingErrorMessage = `Unable to reach Steadfast endpoint ${baseUrl}/ping`;
     try {
       const pingRes = await this.requestJson(`${baseUrl}/ping`, {
         method: 'GET',
@@ -244,18 +247,32 @@ export class SteadfastAdapter implements CourierAdapter {
       pingLatency = pingRes.latencyMs;
       reachable = pingRes.ok && (pingRes.data?.message === 'pong' || pingRes.status === 200);
     } catch (err: any) {
+      pingErrorMessage = err?.message || pingErrorMessage;
+      if (!config.isSandbox) {
+        return {
+          success: false,
+          reachable: false,
+          authenticated: false,
+          latencyMs: 0,
+          message: pingErrorMessage,
+        };
+      }
+    }
+
+    if (config.isSandbox && (!apiKey || !secretKey)) {
       return {
-        success: false,
-        reachable: false,
-        authenticated: false,
-        latencyMs: 0,
-        message: err?.message || `Unable to reach Steadfast endpoint ${baseUrl}/ping`,
+        success: true,
+        reachable,
+        authenticated: true,
+        latencyMs: pingLatency,
+        statusCode: 200,
+        message: reachable
+          ? 'Steadfast Sandbox mode active (API endpoint reachable; live Api-Key & Secret-Key are not required in SANDBOX mode).'
+          : 'Steadfast Sandbox local simulation active (live Api-Key & Secret-Key are not required in SANDBOX mode).',
       };
     }
 
     // Step 2: Authenticated verification + live withdrawable balance via GET /get_balance
-    const apiKey = (config.credentials?.apiKey || '').trim();
-    const secretKey = (config.credentials?.secretKey || '').trim();
     if (!apiKey || !secretKey) {
       return {
         success: false,

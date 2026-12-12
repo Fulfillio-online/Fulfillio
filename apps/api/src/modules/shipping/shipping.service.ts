@@ -206,6 +206,13 @@ export class ShippingService {
     } else if (body.isSandbox !== undefined) {
       updateData.isSandbox = Boolean(body.isSandbox);
     }
+    if (
+      provider === CourierProvider.STEADFAST &&
+      (body.status === CourierConnectionStatus.SANDBOX || updateData.isSandbox === true)
+    ) {
+      updateData.lastError = null;
+      updateData.lastHealthStatus = 'OK';
+    }
     if (body.storeId !== undefined) updateData.storeId = body.storeId?.trim() || null;
     if (body.codChargePercent !== undefined) updateData.codChargePercent = Number(body.codChargePercent) || 0;
     if (body.insideDhakaRate !== undefined) updateData.insideDhakaRate = Number(body.insideDhakaRate) || 0;
@@ -597,6 +604,408 @@ export class ShippingService {
   // =========================================================================
   // LIVE STATUS SYNC, TRACKING HISTORY & RETURN REQUESTS
   // =========================================================================
+
+  private normalizeSimulatedCourierStatus(
+    rawInput: string,
+    provider: CourierProvider,
+  ): {
+    canonicalRawStatus: string;
+    mappedOrderStatus: OrderStatus;
+    isFinalSettlementStatus: boolean;
+    label: string;
+  } {
+    const clean = String(rawInput || '').trim().toLowerCase();
+    switch (clean) {
+      case 'in_review':
+      case 'pending':
+        return {
+          canonicalRawStatus: clean,
+          mappedOrderStatus: OrderStatus.DISPATCHED,
+          isFinalSettlementStatus: false,
+          label: 'In Review',
+        };
+      case 'hold':
+        return {
+          canonicalRawStatus: 'hold',
+          mappedOrderStatus: OrderStatus.DISPATCHED,
+          isFinalSettlementStatus: false,
+          label: 'On Hold at Courier',
+        };
+      case 'picked_up':
+        return {
+          canonicalRawStatus: 'picked_up',
+          mappedOrderStatus: OrderStatus.DISPATCHED,
+          isFinalSettlementStatus: false,
+          label: 'Rider Picked Up',
+        };
+      case 'in_transit':
+        return {
+          canonicalRawStatus: 'in_transit',
+          mappedOrderStatus: OrderStatus.DISPATCHED,
+          isFinalSettlementStatus: false,
+          label: 'In Transit (Sorting Hub)',
+        };
+      case 'out_for_delivery':
+        return {
+          canonicalRawStatus: 'out_for_delivery',
+          mappedOrderStatus: OrderStatus.DISPATCHED,
+          isFinalSettlementStatus: false,
+          label: 'Out for Delivery',
+        };
+      case 'delivered':
+        return {
+          canonicalRawStatus: 'delivered',
+          mappedOrderStatus: OrderStatus.DELIVERED,
+          isFinalSettlementStatus: true,
+          label: 'Delivered (COD Collected)',
+        };
+      case 'partial_delivered':
+      case 'partial-delivered':
+      case 'partial_delivery':
+        return {
+          canonicalRawStatus: 'partial_delivered',
+          mappedOrderStatus: OrderStatus.PARTIAL_DELIVERED,
+          isFinalSettlementStatus: true,
+          label: 'Partial Delivered',
+        };
+      case 'cancelled':
+      case 'returned':
+      case 'returned_to_origin':
+      case 'rto':
+        return {
+          canonicalRawStatus: provider === CourierProvider.STEADFAST ? 'cancelled' : 'returned',
+          mappedOrderStatus: OrderStatus.RETURNED,
+          isFinalSettlementStatus: true,
+          label: 'Returned / RTO',
+        };
+      default:
+        throw new BadRequestException(
+          `Unsupported courier status '${rawInput}'. Supported values: in_review, picked_up, in_transit, out_for_delivery, delivered, partial_delivered, cancelled.`,
+        );
+    }
+  }
+
+  async listHandedOverConsignments(filters?: {
+    provider?: string;
+    status?: string;
+    search?: string;
+    limit?: number;
+  }) {
+    const providerFilter =
+      filters?.provider && filters.provider !== 'ALL'
+        ? this.normalizeProvider(filters.provider)
+        : undefined;
+
+    const [orders, integrations] = await Promise.all([
+      this.repository.listHandedOverConsignments({
+        provider: providerFilter,
+        status: filters?.status,
+        search: filters?.search,
+        limit: filters?.limit,
+      }),
+      this.repository.findAllIntegrations(),
+    ]);
+
+    const rateByProvider = new Map<string, { inside: number; outside: number; codPercent: number }>();
+    for (const row of integrations || []) {
+      rateByProvider.set(String(row.provider), {
+        inside: Number(row.insideDhakaRate ?? 60),
+        outside: Number(row.outsideDhakaRate ?? 120),
+        codPercent: Number(row.codChargePercent ?? 1),
+      });
+    }
+
+    const summaryMap = new Map<
+      CourierProvider,
+      {
+        provider: CourierProvider;
+        totalConsignments: number;
+        deliveredCount: number;
+        inTransitCount: number;
+        returnedCount: number;
+        totalCodCollected: number;
+        totalDeliveryFee: number;
+        totalCodFee: number;
+        netPayableToMerchant: number;
+      }
+    >();
+
+    for (const prov of [CourierProvider.STEADFAST, CourierProvider.PATHAO, CourierProvider.REDX]) {
+      summaryMap.set(prov, {
+        provider: prov,
+        totalConsignments: 0,
+        deliveredCount: 0,
+        inTransitCount: 0,
+        returnedCount: 0,
+        totalCodCollected: 0,
+        totalDeliveryFee: 0,
+        totalCodFee: 0,
+        netPayableToMerchant: 0,
+      });
+    }
+
+    const consignments = (orders || []).map((o: any) => {
+      const prov = String(o.courierProvider || CourierProvider.STEADFAST) as CourierProvider;
+      const codAmount = Number(o.codAmount ?? o.totalAmount ?? 0);
+      const totalAmount = Number(o.totalAmount ?? o.codAmount ?? 0);
+      const rates = rateByProvider.get(prov) || { inside: 60, outside: 120, codPercent: 1 };
+      const isDhaka = String(o.city || '').trim().toLowerCase().includes('dhaka');
+      const deliveryCharge = Number(o.deliveryCharge ?? (isDhaka ? rates.inside : rates.outside));
+      const summary = summaryMap.get(prov);
+
+      if (summary) {
+        summary.totalConsignments += 1;
+        if (o.status === OrderStatus.DELIVERED || o.status === OrderStatus.PARTIAL_DELIVERED) {
+          summary.deliveredCount += 1;
+          summary.totalCodCollected += codAmount;
+          summary.totalDeliveryFee += deliveryCharge;
+          const codFee = Math.round((codAmount * rates.codPercent) / 100);
+          summary.totalCodFee += codFee;
+          summary.netPayableToMerchant += Math.max(0, codAmount - deliveryCharge - codFee);
+        } else if (o.status === OrderStatus.RETURNED) {
+          summary.returnedCount += 1;
+        } else {
+          summary.inTransitCount += 1;
+        }
+      }
+
+      return {
+        id: o.id,
+        externalOrderId: o.externalOrderId || null,
+        merchantCode: o.merchant?.merchantCode || '—',
+        merchantName: o.merchant?.businessName || 'Merchant',
+        customerName: o.customerName,
+        customerPhone: o.customerPhone,
+        customerAddress: o.customerAddress,
+        city: o.city || 'Dhaka',
+        courierProvider: prov,
+        consignmentId: o.consignmentId || null,
+        trackingCode: o.trackingCode || null,
+        status: o.status,
+        courierDeliveryStatus: o.courierDeliveryStatus || 'in_review',
+        codAmount,
+        totalAmount,
+        deliveryCharge,
+        dispatchedAt: o.dispatchedAt?.toISOString?.() || null,
+        deliveredAt: o.deliveredAt?.toISOString?.() || null,
+        returnedAt: o.returnedAt?.toISOString?.() || null,
+        courierSyncedAt: o.courierSyncedAt?.toISOString?.() || null,
+        updatedAt: o.updatedAt?.toISOString?.() || new Date().toISOString(),
+        timeline: Array.isArray(o.timeline) ? o.timeline : [],
+        orderReturn: o.orderReturn || null,
+        items: (o.items || []).map((it: any) => ({
+          id: it.id,
+          sku: it.sku || 'SKU-N/A',
+          productTitle: it.productTitle || 'Item',
+          quantity: Number(it.quantity) || 1,
+          unitPrice: Number(it.unitPrice) || 0,
+        })),
+      };
+    });
+
+    return {
+      consignments,
+      summaries: Array.from(summaryMap.values()),
+    };
+  }
+
+  async updateOrderCourierStatusFromSimulator(
+    orderId: string,
+    payload: { courierStatus: string; note?: string },
+    actor?: { staffId?: string | null; staffCode?: string | null; staffName?: string | null },
+  ) {
+    const order = await this.repository.findOrderForBooking(orderId);
+    if (!order) {
+      throw new NotFoundException(`Order ${orderId} not found.`);
+    }
+    if (!order.courierProvider) {
+      throw new BadRequestException(
+        `Order ${order.externalOrderId || order.id} has not been handed over to any courier yet.`,
+      );
+    }
+
+    const currentStatus = order.status as unknown as OrderStatus;
+    const preHandoverBlocked = new Set<OrderStatus>([
+      OrderStatus.PENDING,
+      OrderStatus.ON_HOLD_STOCK,
+      OrderStatus.CANCELLED,
+    ]);
+    if (preHandoverBlocked.has(currentStatus)) {
+      throw new BadRequestException(
+        `Cannot update courier status for order '${order.externalOrderId || order.id}' in status '${currentStatus}'.`,
+      );
+    }
+
+    const provider = order.courierProvider as CourierProvider;
+    const normalized = this.normalizeSimulatedCourierStatus(payload.courierStatus, provider);
+    const targetStatus = normalized.mappedOrderStatus;
+
+    if (
+      WEBHOOK_DISALLOWED_SOURCE_FOR_DELIVERY.has(currentStatus) &&
+      (targetStatus === OrderStatus.DISPATCHED ||
+        targetStatus === OrderStatus.DELIVERED ||
+        targetStatus === OrderStatus.PARTIAL_DELIVERED)
+    ) {
+      throw new BadRequestException(
+        `Cannot transition order '${order.externalOrderId || order.id}' from '${currentStatus}' back to '${targetStatus}'.`,
+      );
+    }
+
+    if (
+      (currentStatus === OrderStatus.DELIVERED ||
+        currentStatus === OrderStatus.PARTIAL_DELIVERED) &&
+      targetStatus === OrderStatus.DISPATCHED
+    ) {
+      throw new BadRequestException(
+        `Cannot downgrade already completed order '${order.externalOrderId || order.id}' (${currentStatus}) back to DISPATCHED.`,
+      );
+    }
+
+    const shouldChangeOrderStatus = targetStatus !== currentStatus;
+    const nowIso = new Date().toISOString();
+    const noteText =
+      payload.note?.trim() ||
+      `Courier ${provider} status updated to ${normalized.label} (${normalized.canonicalRawStatus})`;
+
+    const simulatedWebhookPayload = {
+      notification_type: 'delivery_status',
+      consignment_id: order.consignmentId || null,
+      invoice: order.externalOrderId || order.id,
+      tracking_code: order.trackingCode || null,
+      status: normalized.canonicalRawStatus,
+      cod_amount: Number(order.codAmount ?? order.totalAmount ?? 0),
+      tracking_message: noteText,
+      updated_at: nowIso,
+      simulated_by: actor?.staffName || 'Admin',
+    };
+
+    const updated = await this.repository.updateOrderFromCourierEvent(order.id, {
+      courierDeliveryStatus: normalized.canonicalRawStatus,
+      status: shouldChangeOrderStatus ? targetStatus : null,
+      timelineEntry: {
+        status: 'COURIER_SIMULATOR_EVENT',
+        provider,
+        rawStatus: normalized.canonicalRawStatus,
+        mappedOrderStatus: targetStatus,
+        actor: actor?.staffName || 'Admin',
+        message: noteText,
+        timestamp: nowIso,
+      },
+    });
+
+    if (typeof (this.repository as any).createWebhookLog === 'function') {
+      await this.repository.createWebhookLog({
+        provider,
+        idempotencyKey: null,
+        notificationType: 'delivery_status',
+        consignmentId: order.consignmentId || null,
+        invoice: order.externalOrderId || order.id,
+        orderId: order.id,
+        rawStatus: normalized.canonicalRawStatus,
+        mappedOrderStatus: targetStatus,
+        signatureValid: true,
+        processed: true,
+        errorMessage: null,
+        payload: simulatedWebhookPayload,
+      });
+    }
+
+    if (updated && shouldChangeOrderStatus) {
+      await this.applyOrderStatusSideEffects(
+        updated,
+        provider,
+        targetStatus,
+        normalized.isFinalSettlementStatus,
+      );
+    }
+
+    const finalOrderStatus = (updated?.status || (shouldChangeOrderStatus ? targetStatus : currentStatus)) as OrderStatus;
+    const eventName =
+      finalOrderStatus === OrderStatus.DELIVERED
+        ? 'order.delivered'
+        : finalOrderStatus === OrderStatus.PARTIAL_DELIVERED
+        ? 'order.partial_delivered'
+        : finalOrderStatus === OrderStatus.RETURNED
+        ? 'order.returned'
+        : 'order.dispatched';
+
+    if (this.queueService) {
+      await this.queueService.enqueueWebhook(order.merchantId, eventName, {
+        orderId: order.id,
+        externalOrderId: order.externalOrderId || null,
+        status: finalOrderStatus,
+        courierProvider: provider,
+        courierDeliveryStatus: normalized.canonicalRawStatus,
+        consignmentId: order.consignmentId || null,
+        trackingCode: order.trackingCode || null,
+        codAmount: Number(order.codAmount ?? order.totalAmount ?? 0),
+        note: payload.note?.trim() || undefined,
+        updatedAt: nowIso,
+      });
+    }
+
+    let syncedReturn: any = null;
+    if (targetStatus === OrderStatus.RETURNED) {
+      const existingReturn = (order as any).orderReturn;
+      const finalizedReturnStatuses = new Set<string>([
+        OrderReturnStatus.RESTOCKED,
+        OrderReturnStatus.UNSELLABLE,
+        OrderReturnStatus.PARTIAL_RESTOCKED,
+      ]);
+      if (
+        !finalizedReturnStatuses.has(String(existingReturn?.status || '')) &&
+        typeof (this.repository as any).syncOrderReturnFromCourierEvent === 'function'
+      ) {
+        syncedReturn = await (this.repository as any).syncOrderReturnFromCourierEvent(order, {
+          status: OrderReturnStatus.ARRIVED_AT_WAREHOUSE,
+          returnCourier: existingReturn?.returnCourier || provider,
+          returnTrackingCode: existingReturn?.returnTrackingCode || order.trackingCode || null,
+          returnConsignmentId: existingReturn?.returnConsignmentId || order.consignmentId || null,
+          courierStatus: normalized.canonicalRawStatus,
+          source: existingReturn?.source || 'COURIER_RTO',
+          returnReason: existingReturn?.returnReason || noteText,
+          arrivedAt: new Date(),
+          transitEntry: {
+            status: OrderReturnStatus.ARRIVED_AT_WAREHOUSE,
+            courier: existingReturn?.returnCourier || provider,
+            rawStatus: normalized.canonicalRawStatus,
+            message: noteText,
+            timestamp: nowIso,
+          },
+        });
+
+        if (syncedReturn && this.queueService) {
+          await this.queueService.enqueueWebhook(order.merchantId, 'order.return_updated', {
+            orderId: order.id,
+            externalOrderId: order.externalOrderId || null,
+            returnStatus: syncedReturn.status,
+            disposition: null,
+            returnCourier: syncedReturn.returnCourier || provider,
+            returnTrackingCode: syncedReturn.returnTrackingCode || null,
+            courierStatus: syncedReturn.courierStatus || null,
+            updatedAt: nowIso,
+          });
+        }
+      }
+    }
+
+    return {
+      success: true,
+      orderId: order.id,
+      externalOrderId: order.externalOrderId || null,
+      provider,
+      consignmentId: order.consignmentId || null,
+      trackingCode: order.trackingCode || null,
+      previousStatus: currentStatus,
+      status: finalOrderStatus,
+      courierDeliveryStatus: normalized.canonicalRawStatus,
+      orderStatusUpdated: shouldChangeOrderStatus,
+      webhookEvent: eventName,
+      orderReturnStatus: syncedReturn?.status || null,
+      simulatedWebhookPayload,
+      updatedAt: nowIso,
+    };
+  }
 
   async syncOrderCourierStatus(orderId: string): Promise<CourierStatusSyncResponseDto> {
     const order = await this.repository.findOrderForBooking(orderId);

@@ -111,6 +111,66 @@ export class ShippingRepository {
     });
   }
 
+  async listHandedOverConsignments(filters?: {
+    provider?: CourierProvider;
+    status?: string;
+    search?: string;
+    limit?: number;
+  }) {
+    const cleanSearch = (filters?.search || '').trim();
+    const statusFilter =
+      filters?.status && filters.status !== 'ALL'
+        ? (filters.status as any)
+        : { in: ['DISPATCHED', 'DELIVERED', 'PARTIAL_DELIVERED', 'RETURNED'] };
+
+    return this.prisma.order.findMany({
+      where: {
+        courierProvider: filters?.provider ? (filters.provider as any) : { not: null },
+        status: statusFilter,
+        ...(cleanSearch
+          ? {
+              OR: [
+                { id: { contains: cleanSearch, mode: 'insensitive' } },
+                { externalOrderId: { contains: cleanSearch, mode: 'insensitive' } },
+                { trackingCode: { contains: cleanSearch, mode: 'insensitive' } },
+                { consignmentId: { contains: cleanSearch, mode: 'insensitive' } },
+                { customerName: { contains: cleanSearch, mode: 'insensitive' } },
+                { customerPhone: { contains: cleanSearch, mode: 'insensitive' } },
+              ],
+            }
+          : {}),
+      },
+      include: {
+        merchant: {
+          select: {
+            id: true,
+            merchantCode: true,
+            businessName: true,
+          },
+        },
+        orderReturn: {
+          select: {
+            id: true,
+            status: true,
+            returnCourier: true,
+            returnTrackingCode: true,
+          },
+        },
+        items: {
+          select: {
+            id: true,
+            sku: true,
+            productTitle: true,
+            quantity: true,
+            unitPrice: true,
+          },
+        },
+      },
+      orderBy: [{ dispatchedAt: 'desc' }, { updatedAt: 'desc' }],
+      take: Math.min(200, Math.max(1, filters?.limit || 100)),
+    });
+  }
+
   async countActiveConsignmentsByProvider(): Promise<Record<string, number>> {
     const grouped = await this.prisma.order.groupBy({
       by: ['courierProvider'],
@@ -138,6 +198,7 @@ export class ShippingRepository {
         OR: [{ id: cleanId }, { externalOrderId: cleanId }],
       },
       include: {
+        orderReturn: true,
         items: {
           include: {
             variant: {
@@ -167,6 +228,7 @@ export class ShippingRepository {
         OR: [{ id: { in: cleanIds } }, { externalOrderId: { in: cleanIds } }],
       },
       include: {
+        orderReturn: true,
         items: {
           include: {
             variant: {

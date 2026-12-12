@@ -24,6 +24,86 @@ export interface UpsertCourierIntegrationPayload {
   allowPipelineOverride?: boolean;
 }
 
+export interface HandedOverConsignmentItem {
+  id: string;
+  externalOrderId: string | null;
+  merchantCode: string;
+  merchantName: string;
+  customerName: string;
+  customerPhone: string;
+  customerAddress: string;
+  city: string;
+  courierProvider: CourierProvider | string;
+  consignmentId: string | null;
+  trackingCode: string | null;
+  status: string;
+  courierDeliveryStatus: string;
+  codAmount: number;
+  totalAmount: number;
+  deliveryCharge: number;
+  dispatchedAt: string | null;
+  deliveredAt: string | null;
+  returnedAt: string | null;
+  courierSyncedAt: string | null;
+  updatedAt: string;
+  timeline: Array<{
+    status?: string;
+    provider?: string;
+    rawStatus?: string;
+    mappedOrderStatus?: string;
+    actor?: string;
+    message?: string;
+    timestamp?: string;
+  }>;
+  orderReturn: {
+    id: string;
+    status: string;
+    returnCourier: string | null;
+    returnTrackingCode: string | null;
+  } | null;
+  items: Array<{
+    id: string;
+    sku: string;
+    productTitle: string;
+    quantity: number;
+    unitPrice: number;
+  }>;
+}
+
+export interface CourierPoolSummaryItem {
+  provider: CourierProvider | string;
+  totalConsignments: number;
+  deliveredCount: number;
+  inTransitCount: number;
+  returnedCount: number;
+  totalCodCollected: number;
+  totalDeliveryFee: number;
+  totalCodFee: number;
+  netPayableToMerchant: number;
+}
+
+export interface HandedOverConsignmentsResponse {
+  consignments: HandedOverConsignmentItem[];
+  summaries: CourierPoolSummaryItem[];
+}
+
+export interface SimulateCourierStatusResponse {
+  success: boolean;
+  orderId: string;
+  externalOrderId: string | null;
+  provider: string;
+  consignmentId: string | null;
+  trackingCode: string | null;
+  previousStatus: string;
+  status: string;
+  courierDeliveryStatus: string;
+  orderStatusUpdated: boolean;
+  webhookEvent: string;
+  orderReturnStatus: string | null;
+  simulatedWebhookPayload: Record<string, any>;
+  updatedAt: string;
+}
+
 export const shippingApi = {
   /**
    * List all platform courier integrations (Steadfast, Pathao, RedX)
@@ -100,6 +180,36 @@ export const shippingApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  /**
+   * List real handed-over consignments for Courier Status Management & Sandbox Simulator
+   */
+  listConsignments: (params?: {
+    provider?: string;
+    status?: string;
+    search?: string;
+    limit?: number;
+  }): Promise<HandedOverConsignmentsResponse> => {
+    return fetchApi<HandedOverConsignmentsResponse>('/shipping/consignments', {
+      params,
+    });
+  },
+
+  /**
+   * Simulate or update courier delivery status on a handed-over order (triggers full webhook lifecycle)
+   */
+  simulateOrderCourierStatus: (
+    orderId: string,
+    payload: { courierStatus: string; note?: string },
+  ): Promise<SimulateCourierStatusResponse> => {
+    return fetchApi<SimulateCourierStatusResponse>(
+      `/shipping/orders/${encodeURIComponent(orderId)}/simulate-status`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
   },
 
   /**

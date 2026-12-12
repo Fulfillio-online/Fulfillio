@@ -140,3 +140,19 @@ export class CourierReturnRequestDto {
   @MaxLength(500)
   reason?: string;
 }
+
+export class SimulateCourierStatusDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(80)
+  courierStatus: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(400)
+  note?: string;
+
+  @IsOptional()
+  @IsString()
+  actorStaffId?: string;
+}

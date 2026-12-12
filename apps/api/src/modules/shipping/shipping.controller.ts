@@ -30,6 +30,7 @@ import {
   BookBulkConsignmentsDto,
   BookConsignmentDto,
   CourierReturnRequestDto,
+  SimulateCourierStatusDto,
   UpsertCourierIntegrationDto,
 } from './dto/shipping.dto';
 
@@ -176,6 +177,39 @@ export class ShippingController {
   // =========================================================================
   // LIVE STATUS SYNC, TRACKING HISTORY & RETURN REQUESTS
   // =========================================================================
+
+  @Get('consignments')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
+  async listConsignments(
+    @Query('provider') provider?: string,
+    @Query('status') status?: string,
+    @Query('search') search?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.shippingService.listHandedOverConsignments({
+      provider,
+      status,
+      search,
+      limit: limit ? Number(limit) : undefined,
+    });
+  }
+
+  @Post('orders/:orderId/simulate-status')
+  @HttpCode(200)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR, UserRole.COURIER_AGENT)
+  async simulateOrderCourierStatus(
+    @Req() req: any,
+    @Param('orderId') orderId: string,
+    @Body() body: SimulateCourierStatusDto,
+  ) {
+    return this.shippingService.updateOrderCourierStatusFromSimulator(
+      orderId,
+      body,
+      await this.extractActor(req, body),
+    );
+  }
 
   @Post('orders/:orderId/sync-status')
   @HttpCode(200)
