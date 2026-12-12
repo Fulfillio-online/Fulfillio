@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { runIsolatedInvoicePrint } from '@/lib/printUtils';
 import {
   ArrowLeft,
   Printer,
@@ -580,18 +581,23 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
     }
   };
 
+  const cancelPrintRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      cancelPrintRef.current?.();
+    };
+  }, []);
+
   const handlePrint = () => {
     if (!order) return;
+    cancelPrintRef.current?.();
     setCustomerNoteOptions(null);
     setActivePrintMode('MEMOS');
-    if (typeof document !== 'undefined') {
-      document.body.classList.add('printing-single-invoice');
-      setTimeout(() => {
-        window.print();
-        document.body.classList.remove('printing-single-invoice');
-        setActivePrintMode(null);
-      }, 100);
-    }
+    cancelPrintRef.current = runIsolatedInvoicePrint(() => {
+      cancelPrintRef.current = null;
+      setActivePrintMode(null);
+    });
   };
 
   const handlePrintCustomerNote = (
@@ -606,17 +612,14 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
         personalNote: trimmed,
       });
     }
+    cancelPrintRef.current?.();
     setPreviewNote(null);
     setCustomerNoteOptions(options);
     setActivePrintMode('CUSTOMER_NOTE');
-    if (typeof document !== 'undefined') {
-      document.body.classList.add('printing-single-invoice');
-      setTimeout(() => {
-        window.print();
-        document.body.classList.remove('printing-single-invoice');
-        setActivePrintMode(null);
-      }, 110);
-    }
+    cancelPrintRef.current = runIsolatedInvoicePrint(() => {
+      cancelPrintRef.current = null;
+      setActivePrintMode(null);
+    });
   };
 
   if (!isLoaded) {

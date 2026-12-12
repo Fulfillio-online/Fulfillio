@@ -142,9 +142,17 @@ section[id] { scroll-margin-top: 72px; }
     margin: 0mm;
   }
 
+  html,
+  html.dark,
+  html.printing-single-invoice,
+  body,
   body.printing-single-invoice {
     background: #ffffff !important;
+    background-color: #ffffff !important;
     color: #000000 !important;
+    min-height: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
     margin: 0 !important;
     padding: 0 !important;
     -webkit-print-color-adjust: exact !important;
@@ -159,13 +167,18 @@ section[id] { scroll-margin-top: 72px; }
   body.printing-single-invoice > #fulfillio-print-invoice-root,
   body.printing-single-invoice #fulfillio-print-invoice-root {
     display: block !important;
-    width: auto !important;
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    color: #000000 !important;
+    width: 100% !important;
     max-width: 100% !important;
-    margin: 0 auto !important;
+    margin: 0 !important;
     padding: 0 !important;
   }
 
   .fulfillio-thermal-page-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
     page-break-after: always;
     break-after: page;
   }

@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
+import { runIsolatedInvoicePrint } from '@/lib/printUtils';
 import {
   Boxes,
   CheckCircle2,
@@ -162,17 +163,22 @@ export function AllOrdersManager({
   const [printingOrders, setPrintingOrders] = useState<WarehousePipelineOrder[]>([]);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
+  const cancelPrintRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      cancelPrintRef.current?.();
+    };
+  }, []);
+
   const handlePrintMemoOrder = (order: WarehousePipelineOrder) => {
+    cancelPrintRef.current?.();
     setPrintMode('MEMOS');
     setPrintingOrders([order]);
-    if (typeof document !== 'undefined') {
-      document.body.classList.add('printing-single-invoice');
-      setTimeout(() => {
-        window.print();
-        document.body.classList.remove('printing-single-invoice');
-        setPrintMode(null);
-      }, 90);
-    }
+    cancelPrintRef.current = runIsolatedInvoicePrint(() => {
+      cancelPrintRef.current = null;
+      setPrintMode(null);
+    });
   };
 
   useEffect(() => {

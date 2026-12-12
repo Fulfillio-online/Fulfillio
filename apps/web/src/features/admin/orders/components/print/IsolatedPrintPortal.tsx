@@ -30,7 +30,7 @@ export function IsolatedPrintPortal({
   const activeNoteDesign = getActiveCustomerNoteDesign();
 
   return createPortal(
-    <div id="fulfillio-print-invoice-root" className="hidden">
+    <div id="fulfillio-print-invoice-root" className="hidden print:block bg-white text-black">
       {printMode === 'MEMOS' &&
         orders.map((ord) => {
           const courierLabel = (ord.courier || 'STANDARD').toUpperCase();

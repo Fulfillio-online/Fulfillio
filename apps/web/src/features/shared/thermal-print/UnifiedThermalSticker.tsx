@@ -110,8 +110,8 @@ export function UnifiedThermalSticker({
 
   return (
     <div
-      className="bg-white text-black mx-auto shadow-2xl border-2 border-black overflow-hidden font-sans select-none print:shadow-none print:border-black"
-      style={{ width: '384px', minHeight: '576px', padding: '12px', boxSizing: 'border-box' }}
+      className="bg-white text-black mx-auto shadow-2xl border-2 border-black overflow-hidden font-sans select-none print:shadow-none print:border-black print:!min-h-0 print:!h-auto print:w-[4in] print:max-w-full print:mx-0"
+      style={{ width: '384px', minHeight: '560px', padding: '12px', boxSizing: 'border-box' }}
     >
       {/* TOP SECTION: WHITE-LABEL RESELLER BRANDED MEMO (ZERO 3PL LEAKAGE) */}
       <div

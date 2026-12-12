@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
+import { runIsolatedInvoicePrint } from '@/lib/printUtils';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -366,6 +367,14 @@ export function OrdersPipelineManager({
     );
   };
 
+  const cancelPrintRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      cancelPrintRef.current?.();
+    };
+  }, []);
+
   // Printing trigger
   const triggerIsolatedPrint = (
     mode: Exclude<IsolatedPrintMode, null>,
@@ -373,17 +382,14 @@ export function OrdersPipelineManager({
     noteOptions?: CustomerNotePrintOptions | null
   ) => {
     if (targetOrders.length === 0) return;
+    cancelPrintRef.current?.();
     setCustomerNotePrintOptions(mode === 'CUSTOMER_NOTE' ? noteOptions ?? null : null);
     setPrintMode(mode);
     setPrintingOrders(targetOrders);
-    if (typeof document !== 'undefined') {
-      document.body.classList.add('printing-single-invoice');
-      setTimeout(() => {
-        window.print();
-        document.body.classList.remove('printing-single-invoice');
-        setPrintMode(null);
-      }, 110);
-    }
+    cancelPrintRef.current = runIsolatedInvoicePrint(() => {
+      cancelPrintRef.current = null;
+      setPrintMode(null);
+    });
   };
 
   const handlePrintCustomerNote = (
