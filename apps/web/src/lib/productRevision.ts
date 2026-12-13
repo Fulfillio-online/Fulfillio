@@ -318,51 +318,6 @@ export function buildRevisionSnapshotFromMerchantProduct(product: any): ProductR
   };
 }
 
-export function buildRevisionSnapshotFromWarehouseProduct(product: any): ProductRevisionSnapshot {
-  const colors = normalizeColors(
-    Array.isArray(product?.colors) && product.colors.length > 0
-      ? product.colors
-      : product?.color
-      ? [{ id: 'c-1', name: product.color, hex: '#111827', sizes: product?.sizes || [product.size || 'Standard'] }]
-      : []
-  );
-
-  const variantsList: ProductRevisionVariant[] = Array.isArray(product?.variantsList)
-    ? product.variantsList.map((v: any) => ({
-        id: v.id,
-        variantSku: v.variantSku || v.sku,
-        sku: v.variantSku || v.sku,
-        color: cleanStr(v.color) || cleanStr(product?.color) || 'Standard',
-        originalColor: cleanStr(v.originalColor) || undefined,
-        size: cleanStr(v.size) || cleanStr(product?.size) || 'Standard',
-        originalSize: cleanStr(v.originalSize) || undefined,
-        price: Number(product?.price) || 0,
-        imageUrl: cleanStr(v.imageUrl) || undefined,
-        attributeName: v.attributeName,
-        attributeValue: v.attributeValue,
-        stock: Number(v.stock) || 0,
-      }))
-    : [];
-
-  return {
-    title: cleanStr(product?.title),
-    description: cleanStr(product?.description),
-    sku: cleanStr(product?.shortSku || product?.fullSku),
-    baseSku: cleanStr(product?.shortSku || product?.fullSku),
-    category: cleanStr(product?.category) || 'Fashion',
-    subcategory: cleanStr(product?.subcategory),
-    productType: product?.productType || 'FASHION',
-    price: Number(product?.price) || 0,
-    costPrice: product?.costPrice !== undefined ? Number(product.costPrice) : undefined,
-    imageUrl: cleanStr(product?.imageUrl) || undefined,
-    images: normalizeImageList(product?.imageUrl, product?.images),
-    keyFeatures: normalizeStringList(product?.keyFeatures),
-    colors,
-    sizes: normalizeStringList(product?.sizes),
-    variantsList,
-  };
-}
-
 function matchColorPair(
   beforeList: ProductRevisionColor[],
   afterList: ProductRevisionColor[]
@@ -702,46 +657,6 @@ export function applyRevisionSnapshotToWarehouseProduct<T extends Record<string,
     images: nextImages.length > 0 ? nextImages : product.images,
     color: firstColor,
     size: firstSize,
-    colors: cleanColors.length > 0 ? cleanColors : product.colors,
-    sizes: snapshot.sizes && snapshot.sizes.length > 0 ? snapshot.sizes : product.sizes,
-    variantsList: nextVariants.length > 0 ? nextVariants : product.variantsList,
-    editState: null,
-    pendingEdit: null,
-    lastEditRejectionReason: undefined,
-  };
-}
-
-/**
- * Applies an approved revision snapshot to a MerchantProductItem while preserving
- * live status, bin, stock, stockAccepted, stockStatus, and existing variant stock.
- */
-export function applyRevisionSnapshotToMerchantProduct<T extends Record<string, any>>(
-  product: T,
-  snapshot: ProductRevisionSnapshot
-): T {
-  const cleanColors = normalizeColors(snapshot.colors).map(({ originalName: _orig, ...rest }) => rest);
-  const nextVariants = mergeApprovedVariantsPreservingStock(
-    product.variantsList || [],
-    snapshot.variantsList || [],
-    snapshot.colors || []
-  );
-  const nextImages = normalizeImageList(snapshot.imageUrl, snapshot.images);
-
-  return {
-    ...product,
-    title: snapshot.title || product.title,
-    description: snapshot.description !== undefined ? snapshot.description : product.description,
-    category: snapshot.category || product.category,
-    subcategory: snapshot.subcategory !== undefined ? snapshot.subcategory : product.subcategory,
-    productType: snapshot.productType || product.productType,
-    price: snapshot.price !== undefined ? Number(snapshot.price) : product.price,
-    costPrice: snapshot.costPrice !== undefined ? Number(snapshot.costPrice) : product.costPrice,
-    imageUrl: snapshot.imageUrl || nextImages[0] || product.imageUrl,
-    images: nextImages.length > 0 ? nextImages : product.images,
-    keyFeatures:
-      snapshot.keyFeatures && snapshot.keyFeatures.length > 0
-        ? snapshot.keyFeatures
-        : product.keyFeatures,
     colors: cleanColors.length > 0 ? cleanColors : product.colors,
     sizes: snapshot.sizes && snapshot.sizes.length > 0 ? snapshot.sizes : product.sizes,
     variantsList: nextVariants.length > 0 ? nextVariants : product.variantsList,

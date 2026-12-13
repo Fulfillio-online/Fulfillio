@@ -6,7 +6,6 @@ import { usePathname } from 'next/navigation';
 import {
   Menu,
   ChevronRight,
-  Bell,
   ChevronDown,
   User,
   CreditCard,
@@ -14,8 +13,6 @@ import {
   Lock,
   Sun,
   Moon,
-  Search,
-  Store,
   Package,
   ShoppingCart,
   Layers,
@@ -36,10 +33,8 @@ interface MerchantHeaderProps {
 
 export function MerchantHeader({
   activeTab,
-  onSelectTab,
   profile,
   onOpenMobileSidebar,
-  onOpenManagePayout,
 }: MerchantHeaderProps) {
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const pathname = usePathname();

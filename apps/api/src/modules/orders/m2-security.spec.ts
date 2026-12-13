@@ -730,7 +730,7 @@ describe('Milestone M2 Security Hardening Suite', () => {
         $queryRaw: async () => [
           { isRestocked: orderAIsRestocked, restockedBin: orderARestockedBin, dispatchedAt: null },
         ],
-        $executeRaw: async (strings: TemplateStringsArray, ...values: any[]) => {
+        $executeRaw: async (_strings: TemplateStringsArray, ...values: any[]) => {
           orderAIsRestocked = true;
           orderARestockedBin = String(values[0] || '');
           return 1;

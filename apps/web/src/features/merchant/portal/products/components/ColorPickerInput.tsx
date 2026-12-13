@@ -60,7 +60,6 @@ const PRESET_COLORS = [
 
 export function ColorPickerInput({
   colorHex,
-  colorName,
   onChange,
   className = '',
 }: ColorPickerInputProps) {

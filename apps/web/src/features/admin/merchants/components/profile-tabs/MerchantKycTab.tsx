@@ -11,13 +11,11 @@ import {
   Camera,
   FileText,
 } from 'lucide-react';
-import { DocumentUploadDropzone } from '@/components/ui/DocumentUploadDropzone';
 
 const DocumentViewerModal = dynamic(
   () => import('@/components/ui/DocumentViewerModal').then((m) => m.DocumentViewerModal),
   { ssr: false },
 );
-import { Modal } from '@/components/admin/AdminModal';
 import { MerchantRecord } from '../../types';
 
 export interface MerchantKycTabProps {

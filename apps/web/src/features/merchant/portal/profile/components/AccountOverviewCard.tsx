@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { ShieldCheck, Warehouse, Sparkles, CheckCircle2 } from 'lucide-react';
+import { ShieldCheck, Warehouse, Sparkles } from 'lucide-react';
 import { StoreProfileData } from '../types';
 
 interface AccountOverviewCardProps {

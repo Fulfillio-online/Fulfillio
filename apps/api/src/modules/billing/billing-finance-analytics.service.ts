@@ -15,9 +15,6 @@ import {
   FinanceMerchantBreakdownDto,
   FinanceTimeframePreset,
   FinanceTimeSeriesBucketDto,
-  OrderEarningStatus,
-  PayoutRequestStatus,
-  UserRole,
 } from '@fulfillio/contracts';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BillingRepository } from './billing.repository';
@@ -36,7 +33,7 @@ import {
 export class BillingFinanceAnalyticsService {
   constructor(
     private readonly repository: BillingRepository,
-    private readonly prisma: PrismaService,
+    _prisma: PrismaService,
     private readonly earningsService: BillingEarningsService,
   ) {}
 

@@ -9,14 +9,12 @@ import {
   CheckCircle2,
   ClipboardCheck,
   FileText,
-  Inbox,
   Layers,
   ListOrdered,
   MapPin,
   PackageCheck,
   Printer,
   Truck,
-  UserCheck,
   UserCog,
 } from 'lucide-react';
 import { shippingApi } from '@/lib/api/shippingApi';

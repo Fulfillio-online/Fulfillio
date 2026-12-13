@@ -212,36 +212,6 @@ export function useBillingOverview(merchantId?: string, merchantCode?: string) {
   });
 }
 
-export function useRecordDisbursement() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (data: {
-      merchantId: string;
-      amount: number;
-      paymentMethod?: string;
-      paidAt?: string;
-      notes?: string;
-      trxId?: string;
-      proofDocumentUrl?: string;
-      proofDocumentName?: string;
-      proofDocumentMime?: string;
-    }) => billingApi.disburse(data),
-    onSuccess: () => {
-      invalidateAllBillingQueries(queryClient);
-    },
-  });
-}
-
-export function useMarkSettlementPaid() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (settlementId: string) => billingApi.markPaid(settlementId),
-    onSuccess: () => {
-      invalidateAllBillingQueries(queryClient);
-    },
-  });
-}
-
 export function useAdminFinanceAnalytics(params?: {
   preset?: FinanceTimeframePreset;
   startDate?: string;

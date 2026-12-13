@@ -9,7 +9,6 @@ import {
   Trash2,
   Package,
   Layers,
-  FileText,
   CheckCircle2,
   RotateCcw,
 } from 'lucide-react';
@@ -34,8 +33,6 @@ export function ProductGrid({
   onToggleSelect,
   onToggleStatus,
   onManageStock,
-  onViewDetails,
-  onEditProduct,
   onPrintBarcode,
   onRequestDelete,
 }: ProductGridProps) {
@@ -57,7 +54,6 @@ export function ProductGrid({
           !isDraft &&
           !isPendingApproval &&
           (p.status === 'STOCK_STORED' || p.status === 'APPROVED' || p.status === 'PUBLISHED');
-        const isPublished = isStockStored;
         const isLowStock = !isDraft && isStockStored && p.stock <= 30 && p.stock > 0;
         const isSuspended = Boolean((p as any).isSuspended);
         const isEditPending = (p as any).editState === 'EDIT_APPROVAL_PENDING';

@@ -1,5 +1,4 @@
 export * from './types';
-export * from './mockData';
 export * from './WarehouseReturnsManager';
 export { WarehouseReturnsManager as default } from './WarehouseReturnsManager';
 export * from './components/ReturnsStatsCards';

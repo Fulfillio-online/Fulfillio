@@ -163,7 +163,7 @@ export function ProductDetailsView({
   const colorToImageMap = useMemo(() => {
     const map = new Map<string, { url: string; label: string; hex: string }>();
 
-    productColors.forEach((c, idx) => {
+    productColors.forEach((c) => {
       const hex = getColorHex(c.name, c.hex);
       let imgUrl = (c.imageUrl || '').trim();
 
@@ -443,7 +443,6 @@ export function ProductDetailsView({
       !product.bin ||
       product.bin === 'Pending Approval' ||
       product.bin === 'Assigned on intake');
-  const isFirstTimePending = isPendingApproval && product.stockAccepted !== true;
   const isPublishPendingFromDraft = isPendingApproval && product.stockAccepted === true;
 
   const isSuspended = Boolean((product as any).isSuspended);

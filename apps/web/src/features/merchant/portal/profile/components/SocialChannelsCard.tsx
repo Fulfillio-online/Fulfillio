@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Share2, Plus, ExternalLink, Pencil, Trash2, Globe } from 'lucide-react';
+import { Share2, Plus, Pencil, Trash2, Globe } from 'lucide-react';
 import { SocialChannel } from '../types';
 import { sanitizeSafeHref } from '@/lib/urlSafety';
 

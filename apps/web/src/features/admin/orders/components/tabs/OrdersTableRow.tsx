@@ -14,8 +14,6 @@ import {
   XCircle,
   ChevronDown,
   PackageCheck,
-  UserCheck,
-  UserCog,
 } from 'lucide-react';
 import { CourierPartner, OrderStage, WarehousePipelineOrder, formatOrderDate } from '../../types';
 import type { StaffProfileDto } from '@fulfillio/contracts';
@@ -53,15 +51,10 @@ export function OrdersTableRow({
   portalMode = 'admin',
   order,
   isSelected,
-  staffOptions = [],
-  currentWorkerId = null,
   onToggleSelect,
   onPreviewMemo,
   onPreviewNote,
   onInlineCourierChange,
-  onInlineStaffAssign,
-  onAssignStaffModal,
-  onClaimOrder,
   onMarkWaiting,
   onMarkPicked,
   onResumePick,
@@ -172,12 +165,6 @@ export function OrdersTableRow({
   const hasCourierNote = Boolean(order.courierNote && order.courierNote.trim().length > 0);
 
   const dateDisplay = formatOrderDate(order.createdAt);
-  const activeStaffOptions = staffOptions.filter((s) => s.isActive !== false);
-  const isAssignedToMe = Boolean(
-    currentWorkerId &&
-      (order.assignedStaffId === currentWorkerId ||
-        (order.assignedStaffCode && order.assignedStaffCode === currentWorkerId))
-  );
 
   const lastHandlerSummary = order.dispatchedByStaffName
     ? `Dispatched: ${order.dispatchedByStaffName}`

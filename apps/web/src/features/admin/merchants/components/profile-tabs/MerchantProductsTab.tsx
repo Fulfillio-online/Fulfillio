@@ -57,7 +57,6 @@ export function MerchantProductsTab({
   onAddProduct,
   onApproveProduct,
   onRejectProduct,
-  onNavigateSubTab,
 }: MerchantProductsTabProps) {
   // Load bins
   const [bins, setBins] = useState<WarehouseBin[]>(INITIAL_BINS);
@@ -415,7 +414,7 @@ export function MerchantProductsTab({
 
   const handleSaveVariantStocks = (
     productId: string,
-    updatedVariants: VariantStockItemDraft[],
+    _updatedVariants: VariantStockItemDraft[],
     totalStock: number
   ) => {
     setProducts((prev) => {

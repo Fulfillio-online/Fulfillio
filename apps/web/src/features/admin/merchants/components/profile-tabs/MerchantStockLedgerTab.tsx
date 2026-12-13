@@ -8,13 +8,10 @@ import {
   ExternalLink,
   ArrowUpRight,
   ArrowDownLeft,
-  Boxes,
   Eye,
   Hash,
   RotateCcw,
   FileText,
-  Clock,
-  Printer,
 } from 'lucide-react';
 import { MerchantRecord } from '../../types';
 import {

@@ -9,7 +9,6 @@ import {
   Truck,
   ExternalLink,
   Copy,
-  CheckCircle2,
   PhoneCall,
   Check,
   StickyNote,

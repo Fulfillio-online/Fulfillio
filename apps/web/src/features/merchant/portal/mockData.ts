@@ -1,18 +1,14 @@
 import {
-  MerchantAsnRecord,
   MerchantCategoryItem,
   MerchantOrderItem,
   MerchantProductItem,
   MerchantProfileData,
-  MerchantWebhookLog,
-  ResellerMemo,
 } from './types';
 
 export const STORAGE_KEY_MERCHANT_PROFILE = 'fulfillio_merchant_profile_v1';
 export const STORAGE_KEY_MERCHANT_ORDERS = 'fulfillio_merchant_orders_v1';
 export const STORAGE_KEY_MERCHANT_PRODUCTS = 'fulfillio_merchant_products_v1';
 export const STORAGE_KEY_MERCHANT_MEMOS = 'fulfillio_merchant_memos_v1';
-export const STORAGE_KEY_MERCHANT_ASNS = 'fulfillio_merchant_asns_v1';
 export const STORAGE_KEY_STOCK_REQUESTS = 'fulfillio_merchant_stock_requests_v1';
 export const STORAGE_KEY_MERCHANT_CATEGORIES = 'fulfillio_merchant_categories_v1';
 
@@ -597,7 +593,3 @@ export const INITIAL_MERCHANT_ORDERS: MerchantOrderItem[] = [
     ],
   },
 ];
-export const INITIAL_MERCHANT_MEMOS: ResellerMemo[] = [];
-export const INITIAL_MERCHANT_ASNS: MerchantAsnRecord[] = [];
-export const INITIAL_WEBHOOK_LOGS: MerchantWebhookLog[] = [];
-export const INITIAL_STOCK_REQUESTS: any[] = [];

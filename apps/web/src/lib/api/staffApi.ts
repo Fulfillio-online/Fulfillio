@@ -4,7 +4,6 @@ import type {
   OrderStaffActivityDto,
   StaffProfileDto,
   UpdateStaffDto,
-  UserRole,
 } from '@fulfillio/contracts';
 
 export const STORAGE_KEY_STAFF_DIRECTORY = 'fulfillio_staff_directory_v1';

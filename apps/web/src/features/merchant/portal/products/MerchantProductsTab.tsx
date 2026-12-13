@@ -3,7 +3,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Store, Plus, ChevronRight, ChevronLeft, PackageOpen, ArrowUpRight, FolderTree, ShoppingCart } from 'lucide-react';
+import { Store, Plus, ChevronRight, ChevronLeft, PackageOpen, ShoppingCart } from 'lucide-react';
 import { MerchantOrderItem, MerchantProductItem } from '../types';
 import { useMerchant } from '../MerchantContext';
 import {
@@ -13,7 +13,6 @@ import {
   ProductStats,
   StockRequestItem,
   StockManageRequestRecord,
-  StockRequestType,
   ManageStockMode,
   ManageVariantsAndStockPayload,
 } from './types';
@@ -27,7 +26,6 @@ import { ProductBulkActionBar } from './components/ProductBulkActionBar';
 import { StockRequestsTable } from './components/StockRequestsTable';
 import { ManageStockModal } from './modals/ManageStockModal';
 import { DeleteConfirmModal } from './modals/DeleteConfirmModal';
-import { PrintBarcodeModal } from '../components/modals/PrintBarcodeModal';
 import { authorizedPortalFetch } from '@/lib/warehouseSync';
 import { ThermalStickerModal } from './modals/ThermalStickerModal';
 import { RequestEditModal } from './modals/RequestEditModal';
@@ -100,8 +98,6 @@ export function MerchantProductsTab({
   merchantCode,
   storeName,
   onDeleteProduct,
-  onAddProducts,
-  onUpdateProduct,
   onToggleStatus,
   onBulkUpdateStatus,
   onBulkDelete,

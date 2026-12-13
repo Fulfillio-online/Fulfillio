@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Box, Upload, Tag, X } from 'lucide-react';
+import { Upload, Tag } from 'lucide-react';
 import { Modal } from '@/components/admin/AdminModal';
 import { WarehouseBin, WarehouseProductItem } from '../../types';
 import { MERCHANTS, PRESET_THUMBNAILS } from '../../mockData';
@@ -22,7 +22,7 @@ export function AddProductModal({
   const [confirmStep, setConfirmStep] = useState(false);
   const [formMerchantCode, setFormMerchantCode] = useState('MC-101');
   const [formTitle, setFormTitle] = useState('');
-  const [formCategory, setFormCategory] = useState<'Apparel' | 'Footwear' | 'Electronics' | 'Accessories'>('Apparel');
+  const [formCategory] = useState<'Apparel' | 'Footwear' | 'Electronics' | 'Accessories'>('Apparel');
   const [formShortSku, setFormShortSku] = useState('');
   const [formColor, setFormColor] = useState('Black');
   const [formSize, setFormSize] = useState('L');

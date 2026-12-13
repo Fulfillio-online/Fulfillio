@@ -59,24 +59,6 @@ export const CUSTOMER_NOTE_FONT_STACKS: Record<
   },
 };
 
-export const CUSTOMER_NOTE_THEMES: Record<
-  CustomerNoteTheme,
-  { label: string; subtitle: string }
-> = {
-  botanical: {
-    label: 'Botanical Ivory',
-    subtitle: 'Warm cream stationery & flourishes',
-  },
-  editorial: {
-    label: 'Minimalist Atelier',
-    subtitle: 'Clean gallery luxury card',
-  },
-  thermal: {
-    label: 'Thermal Crisp B&W',
-    subtitle: 'High-contrast for 4x6" thermal',
-  },
-};
-
 const SERIF_FONT = NOTE_FONT_FAMILIES.serif;
 
 function computeBodyFontSize(text: string, font: CustomerNoteFont): number {

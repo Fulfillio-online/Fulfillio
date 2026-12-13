@@ -25,7 +25,7 @@ import {
   requireScopedMerchant,
   resolveOptionalScopedMerchant,
 } from '../../common/utils/tenant-scope.util';
-import { OrderStatus, PackagingType, UserRole } from '@fulfillio/contracts';
+import { OrderStatus, UserRole } from '@fulfillio/contracts';
 import {
   AssignStaffDto,
   BatchPrintLockDto,

@@ -1,4 +1,4 @@
-import { WmsOrder, WmsStationProfile } from './types';
+import { WmsStationProfile } from './types';
 
 export const INITIAL_STATION_PROFILE: WmsStationProfile = {
   stationId: 'PACK-01',
@@ -8,5 +8,3 @@ export const INITIAL_STATION_PROFILE: WmsStationProfile = {
   operatorName: 'Warehouse Operator',
   shift: 'Active Shift',
 };
-
-export const INITIAL_WMS_ORDERS: WmsOrder[] = [];

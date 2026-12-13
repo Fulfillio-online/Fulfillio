@@ -4,18 +4,12 @@ import React from 'react';
 import {
   Printer,
   ShieldCheck,
-  CheckCircle2,
-  ArrowRight,
-  Package,
   MapPin,
   Truck,
-  User,
-  FileText,
   Barcode as BarcodeIcon,
   Hash,
   Clock,
   Building2,
-  Calendar,
 } from 'lucide-react';
 import { Modal } from '@/components/admin/AdminModal';
 import { StockMovementRecord } from '../../types';

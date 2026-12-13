@@ -776,7 +776,6 @@ export class ProductRepository {
     const binCode = (data.binCode || 'A-01-02').trim().toUpperCase();
     const isStockAccepted = data.acceptStockNow ?? (typeof data.finalQty === 'number' && data.finalQty > 0);
     const finalStock = isStockAccepted ? Math.max(0, Number(data.finalQty) || 0) : 0;
-    const nextStatus = isStockAccepted && finalStock > 0 ? 'STOCK_STORED' : 'APPROVED';
 
 
     await this.ensureProductImagesColumn();

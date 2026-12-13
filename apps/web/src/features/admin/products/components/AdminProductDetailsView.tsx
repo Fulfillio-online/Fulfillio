@@ -4,32 +4,22 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
 
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
   Package,
   TrendingUp,
   ShoppingCart,
-  Truck,
   CheckCircle2,
   XCircle,
   Clock,
   Boxes,
-  Store,
   MapPin,
   Barcode,
   SlidersHorizontal,
   Layers,
-  Phone,
   User,
   ExternalLink,
-  Calendar,
-  AlertTriangle,
-  RotateCcw,
   Palette,
-  Maximize2,
-  Filter,
-  PackageCheck,
   Eye,
 } from 'lucide-react';
 import { StatusBadge } from '@/components/ui';
@@ -51,7 +41,6 @@ import {
   syncAdminProductsToMerchant,
   acceptStockInDatabase,
   approveProductInDatabase,
-  deleteProductFromDatabase,
   rejectProductInDatabase,
   reviewProductRevisionInDatabase,
 } from '@/lib/warehouseSync';
@@ -115,7 +104,6 @@ function resolveColorHex(
 }
 
 export function AdminProductDetailsView({ productId }: AdminProductDetailsViewProps) {
-  const router = useRouter();
   const [product, setProduct] = useState<WarehouseProductItem | null>(null);
   const [productOrders, setProductOrders] = useState<WarehousePipelineOrder[]>([]);
   const [bins, setBins] = useState<WarehouseBin[]>(INITIAL_BINS);

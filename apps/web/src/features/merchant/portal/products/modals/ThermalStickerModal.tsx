@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef } from 'react';
-import { Printer, X, Check, Settings2, Sliders, Sparkles } from 'lucide-react';
+import { Printer, X, Check } from 'lucide-react';
 import { MerchantProductItem } from '../../types';
 
 interface ThermalStickerModalProps {

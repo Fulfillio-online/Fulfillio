@@ -4,16 +4,12 @@ import React, { useState, useMemo } from 'react';
 import {
   FileText,
   Search,
-  Filter,
   ArrowUpRight,
   ArrowDownLeft,
   Boxes,
-  MapPin,
-  Calendar,
   RotateCcw,
   ShieldCheck,
   CheckCircle2,
-  Printer,
   Eye,
   Hash,
 } from 'lucide-react';

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { CheckCircle2, MapPin, Package, ArrowRight, Layers } from 'lucide-react';
+import { CheckCircle2, MapPin, Layers } from 'lucide-react';
 import { Modal } from '@/components/admin/AdminModal';
 import { WarehouseBin, WarehouseProductItem } from '../../types';
 

@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   Clock,
   Check,
-  XCircle,
   CreditCard,
   ShieldCheck,
   RefreshCw,

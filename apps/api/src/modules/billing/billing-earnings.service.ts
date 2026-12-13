@@ -6,8 +6,6 @@ import {
 import {
   EarningsChartPeriod,
   MerchantEarningsDashboardDto,
-  OrderEarningDto,
-  OrderEarningStatus,
   UserRole,
 } from '@fulfillio/contracts';
 import { PrismaService } from '../../prisma/prisma.service';

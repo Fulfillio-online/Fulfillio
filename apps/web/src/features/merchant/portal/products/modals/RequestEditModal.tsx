@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Edit3, X, AlertCircle, CheckCircle2, ShieldAlert } from 'lucide-react';
+import { Edit3, X, AlertCircle, ShieldAlert } from 'lucide-react';
 import { MerchantProductItem } from '../../types';
 
 interface RequestEditModalProps {

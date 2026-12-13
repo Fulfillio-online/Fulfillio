@@ -15,13 +15,10 @@ import {
   Truck,
   CheckCircle2,
   TrendingUp,
-  ExternalLink,
   RefreshCw,
-  Database,
   RotateCcw,
   ArrowRight,
 } from 'lucide-react';
-import { FraudRatioBadge } from '@/components/ui/FraudRatioBadge';
 import { MerchantOrderItem, MerchantProductItem, ResellerMemo, isOrderCancellable } from '../../types';
 import { MerchantExpandableCard } from '../common/MerchantExpandableCard';
 import { useMerchant } from '../../MerchantContext';

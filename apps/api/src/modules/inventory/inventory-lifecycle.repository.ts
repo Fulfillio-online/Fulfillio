@@ -1233,7 +1233,7 @@ export class InventoryLifecycleRepository {
     }
   }
 
-  async suspendProduct(productId: string, adminId?: string, reason?: string) {
+  async suspendProduct(productId: string, _adminId?: string, reason?: string) {
     try {
       return await this.prisma.product.update({
         where: { id: productId },
@@ -1248,7 +1248,7 @@ export class InventoryLifecycleRepository {
     }
   }
 
-  async reactivateProduct(productId: string, adminId?: string) {
+  async reactivateProduct(productId: string, _adminId?: string) {
     try {
       return await this.prisma.product.update({
         where: { id: productId },

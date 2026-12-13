@@ -4,12 +4,11 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { Package, CheckCircle2, Plus, MapPin, ShieldCheck } from 'lucide-react';
+import { Package, CheckCircle2, Plus } from 'lucide-react';
 import {
   InboundStockReplenishment,
   StockWithdrawalRequest,
   StockMovementRecord,
-  UnifiedApprovalItem,
   WarehouseBin,
   WarehouseProductItem,
   WarehouseProductSubTab,
@@ -30,17 +29,12 @@ import {
 } from './mockData';
 import { ProductsStatsOverview } from './components/ProductsStatsOverview';
 import { ProductsCatalogTab } from './components/tabs/ProductsCatalogTab';
-import { ProductsApprovalTab } from './components/tabs/ProductsApprovalTab';
-import { WarehouseBinsTab } from './components/tabs/WarehouseBinsTab';
-import { WarehouseStockLedgerTab } from './components/tabs/WarehouseStockLedgerTab';
 import { authorizedPortalFetch } from '@/lib/warehouseSync';
 import { StockAdjustModal } from './components/modals/StockAdjustModal';
 import { ApprovalActionModal } from './components/modals/ApprovalActionModal';
 import { AcceptStockModal } from './components/modals/AcceptStockModal';
-import { RestockIntakeModal } from './components/modals/RestockIntakeModal';
 import { BulkSlotAssignment } from './components/modals/BulkApprovalModal';
 import { AddProductModal } from './components/modals/AddProductModal';
-import { CreateBinModal } from './components/modals/CreateBinModal';
 import {
   reconcileAdminProductsWithMerchant,
   syncAdminProductsToMerchant,
@@ -48,7 +42,6 @@ import {
   shiftProductBinInDatabase,
   syncProductBinToCachedOrders,
   acceptStockInDatabase,
-  syncProductStatusToDatabase,
   deleteProductFromDatabase,
   rejectProductInDatabase,
   reviewProductRevisionInDatabase,
@@ -68,7 +61,6 @@ export function ProductsManager({
   activeTab = 'all',
   onTabChange,
 }: ProductsManagerProps) {
-  const [subTab, setSubTab] = useState<WarehouseProductSubTab>(activeTab as any);
   const [catalogTab, setCatalogTab] = useState<any>(() => {
     const t = (activeTab || '').toUpperCase();
     if (t === 'APPROVAL') return 'APPROVAL';
@@ -185,90 +177,6 @@ export function ProductsManager({
     }
   };
 
-  const handleBulkApproveRequests = (requestIds: string[]) => {
-    const idSet = new Set(requestIds);
-    setStockReplenishments((prev) => {
-      const next = prev.map((r) =>
-        idSet.has(r.id) || idSet.has(r.productId) ? { ...r, status: 'APPROVED' as const } : r
-      );
-      try {
-        localStorage.setItem(STORAGE_KEY_STOCK_REQUESTS, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-
-    setStockWithdrawals((prev) => {
-      const next = prev.map((w) =>
-        idSet.has(w.id) || idSet.has(w.productId) ? { ...w, status: 'APPROVED' as const } : w
-      );
-      try {
-        localStorage.setItem(STORAGE_KEY_STOCK_WITHDRAWALS, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-
-    setProducts((prev) => {
-      const next = prev.map((p) => {
-        let currentStock = p.stock;
-        const matchingRepl = stockReplenishments.find(
-          (r) => (idSet.has(r.id) || idSet.has(r.productId)) && (r.productId === p.id || r.productSku === p.fullSku)
-        );
-        if (matchingRepl) {
-          currentStock += matchingRepl.requestedQty;
-        }
-        const matchingWith = stockWithdrawals.find(
-          (w) => (idSet.has(w.id) || idSet.has(w.productId)) && (w.productId === p.id || w.productSku === p.fullSku)
-        );
-        if (matchingWith) {
-          currentStock = Math.max(0, currentStock - matchingWith.withdrawQty);
-        }
-        return { ...p, stock: currentStock };
-      });
-      try {
-        localStorage.setItem(STORAGE_KEY_PRODUCTS, JSON.stringify(next));
-        syncAdminProductsToMerchant(next);
-      } catch {}
-      return next;
-    });
-
-    triggerToast(`Approved ${requestIds.length} inventory request(s).`);
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'ProductsManager' } })
-      );
-    }
-  };
-
-  const handleBulkRejectRequests = (requestIds: string[]) => {
-    const idSet = new Set(requestIds);
-    setStockReplenishments((prev) => {
-      const next = prev.map((r) =>
-        idSet.has(r.id) || idSet.has(r.productId) ? { ...r, status: 'REJECTED' as const } : r
-      );
-      try {
-        localStorage.setItem(STORAGE_KEY_STOCK_REQUESTS, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-
-    setStockWithdrawals((prev) => {
-      const next = prev.map((w) =>
-        idSet.has(w.id) || idSet.has(w.productId) ? { ...w, status: 'REJECTED' as const } : w
-      );
-      try {
-        localStorage.setItem(STORAGE_KEY_STOCK_WITHDRAWALS, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-
-    triggerToast(`Declined ${requestIds.length} inventory request(s).`);
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'ProductsManager' } })
-      );
-    }
-  };
-
   const handleBulkRejectProducts = (productIds: string[]) => {
     const idSet = new Set(productIds);
     const reason = 'Bulk rejected by admin';
@@ -326,9 +234,7 @@ export function ProductsManager({
     product: WarehouseProductItem;
     selectedBin: string;
   } | null>(null);
-  const [restockModalData, setRestockModalData] = useState<InboundStockReplenishment | null>(null);
   const [addProductModalOpen, setAddProductModalOpen] = useState(false);
-  const [newBinModalOpen, setNewBinModalOpen] = useState(false);
   const [revisionReviewTarget, setRevisionReviewTarget] = useState<{
     product: WarehouseProductItem;
     rejectMode: boolean;
@@ -737,15 +643,6 @@ export function ProductsManager({
     setStockMovements((prev) => [newRecord, ...prev]);
   };
 
-  useEffect(() => {
-    setSubTab(activeTab);
-  }, [activeTab]);
-
-  const handleSelectTab = (tab: WarehouseProductSubTab) => {
-    setSubTab(tab);
-    onTabChange?.(tab);
-  };
-
   const handleAdjustStock = (productId: string, delta: number) => {
     const prod = products.find((p) => p.id === productId);
     if (prod && delta !== 0) {
@@ -796,7 +693,7 @@ export function ProductsManager({
       stock: number;
     }[],
     totalStock: number,
-    reason?: string
+    _reason?: string
   ) => {
     setProducts((prev) => {
       const next = prev.map((p) =>
@@ -1108,485 +1005,6 @@ export function ProductsManager({
     }
 
     setApprovalModalData(null);
-  };
-
-  // Inbound Stock Restock Handlers
-  const handleApproveReplenishment = (
-    replenishment: InboundStockReplenishment,
-    finalQty: number,
-    targetBin: string
-  ) => {
-    let updatedStock = 0;
-    setProducts((prev) => {
-      const next = prev.map((p) => {
-        if (p.id === replenishment.productId || p.fullSku === replenishment.productSku) {
-          updatedStock = p.stock + finalQty;
-          return {
-            ...p,
-            stock: updatedStock,
-            binCode: targetBin || p.binCode,
-          };
-        }
-        return p;
-      });
-      try {
-        localStorage.setItem(STORAGE_KEY_PRODUCTS, JSON.stringify(next));
-syncAdminProductsToMerchant(next);
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-
-    setStockReplenishments((prev) => {
-      const next = prev.map((r) =>
-        r.id === replenishment.id
-          ? {
-              ...r,
-              status: 'APPROVED' as const,
-              requestedQty: finalQty,
-              binCode: targetBin,
-            }
-          : r
-      );
-      try {
-        localStorage.setItem(STORAGE_KEY_STOCK_REQUESTS, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-
-    appendStockMovement({
-      type: 'RESTOCK',
-      merchantCode: replenishment.merchantCode,
-      merchantName: replenishment.merchantName,
-      productId: replenishment.productId,
-      productTitle: replenishment.productTitle,
-      sku: replenishment.productSku,
-      deltaQty: finalQty,
-      previousStock: replenishment.currentStock,
-      newStock: replenishment.currentStock + finalQty,
-      binCode: targetBin || replenishment.binCode,
-      referenceDocType: 'INWARD_CHALLAN',
-      referenceNumber: replenishment.trackingRef || `CHL-${Date.now().toString().slice(-6)}`,
-      operator: 'Inbound Receiving Officer',
-      carrierOrCourier: replenishment.trackingRef ? `Tracking: ${replenishment.trackingRef}` : 'Steadfast Courier',
-      notes: replenishment.note || `Approved inbound stock replenishment of +${finalQty} units.`,
-    });
-
-    triggerToast(
-      `Approved & added +${finalQty} units to "${replenishment.productTitle}" in Bin ${targetBin}. New stock: ${updatedStock} units.`
-    );
-
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'ProductsManager' } })
-      );
-    }
-  };
-
-  const handleRejectReplenishment = (
-    replenishment: InboundStockReplenishment,
-    reason?: string
-  ) => {
-    setStockReplenishments((prev) => {
-      const next = prev.map((r) =>
-        r.id === replenishment.id ? { ...r, status: 'REJECTED' as const } : r
-      );
-      try {
-        localStorage.setItem(STORAGE_KEY_STOCK_REQUESTS, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-
-    triggerToast(`Declined restock request for "${replenishment.productTitle}".`);
-
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'ProductsManager' } })
-      );
-    }
-  };
-
-  // Stock Withdrawal Handlers
-  const handleApproveWithdrawal = (
-    withdrawal: StockWithdrawalRequest,
-    verifiedQty: number,
-    dispatchNote?: string
-  ) => {
-    let remainingStock = 0;
-    setProducts((prev) => {
-      const next = prev.map((p) => {
-        if (p.id === withdrawal.productId || p.fullSku === withdrawal.productSku) {
-          remainingStock = Math.max(0, p.stock - verifiedQty);
-          return {
-            ...p,
-            stock: remainingStock,
-          };
-        }
-        return p;
-      });
-      try {
-        localStorage.setItem(STORAGE_KEY_PRODUCTS, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-
-    setStockWithdrawals((prev) => {
-      const next = prev.map((w) =>
-        w.id === withdrawal.id
-          ? {
-              ...w,
-              status: 'APPROVED' as const,
-              withdrawQty: verifiedQty,
-            }
-          : w
-      );
-      try {
-        localStorage.setItem(STORAGE_KEY_STOCK_WITHDRAWALS, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-
-    appendStockMovement({
-      type: 'WITHDRAWAL',
-      merchantCode: withdrawal.merchantCode,
-      merchantName: withdrawal.merchantName,
-      productId: withdrawal.productId,
-      productTitle: withdrawal.productTitle,
-      sku: withdrawal.productSku,
-      deltaQty: -verifiedQty,
-      previousStock: withdrawal.currentStock,
-      newStock: Math.max(0, withdrawal.currentStock - verifiedQty),
-      binCode: withdrawal.binCode,
-      referenceDocType: 'GATE_PASS',
-      referenceNumber: withdrawal.trackingRef || `GP-OUT-${Date.now().toString().slice(-6)}`,
-      operator: 'Fulfillment Supervisor',
-      carrierOrCourier: 'Merchant Authorized Transport',
-      notes: dispatchNote || withdrawal.reason || `Stock withdrawal / recall of ${verifiedQty} pcs authorized.`,
-    });
-
-    triggerToast(
-      `Approved & released -${verifiedQty} units of "${withdrawal.productTitle}". Remaining warehouse stock: ${remainingStock} units.`
-    );
-
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'ProductsManager' } })
-      );
-    }
-  };
-
-  const handleRejectWithdrawal = (
-    withdrawal: StockWithdrawalRequest,
-    reason?: string
-  ) => {
-    setStockWithdrawals((prev) => {
-      const next = prev.map((w) =>
-        w.id === withdrawal.id ? { ...w, status: 'REJECTED' as const } : w
-      );
-      try {
-        localStorage.setItem(STORAGE_KEY_STOCK_WITHDRAWALS, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-
-    triggerToast(`Declined stock withdrawal for "${withdrawal.productTitle}".`);
-
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'ProductsManager' } })
-      );
-    }
-  };
-
-  // Unified Bulk Handlers
-  const handleBulkApproveUnified = (items: UnifiedApprovalItem[]) => {
-    const approvedProductIds = new Set<string>();
-    const restockQtyMap = new Map<string, number>();
-    const withdrawalQtyMap = new Map<string, number>();
-
-    items.forEach((item) => {
-      if (item.approvalType === 'NEW_PRODUCT') {
-        approvedProductIds.add(item.id);
-      } else if (item.approvalType === 'RESTOCK' && item.productId) {
-        restockQtyMap.set(
-          item.productId,
-          (restockQtyMap.get(item.productId) || 0) + item.inboundQty
-        );
-      } else if (item.approvalType === 'WITHDRAWAL' && item.productId) {
-        withdrawalQtyMap.set(
-          item.productId,
-          (withdrawalQtyMap.get(item.productId) || 0) + item.inboundQty
-        );
-      }
-    });
-
-    setProducts((prev) => {
-      const next = prev.map((p) => {
-        const updated = { ...p };
-        if (approvedProductIds.has(p.id)) {
-          updated.status = 'APPROVED';
-          updated.binCode = p.binCode && p.binCode !== 'Pending Approval' ? p.binCode : bins[0]?.code || 'A-01-02';
-        }
-        if (restockQtyMap.has(p.id)) {
-          updated.stock += restockQtyMap.get(p.id)!;
-        }
-        if (withdrawalQtyMap.has(p.id)) {
-          updated.stock = Math.max(0, updated.stock - withdrawalQtyMap.get(p.id)!);
-        }
-        return updated;
-      });
-      try {
-        localStorage.setItem(STORAGE_KEY_PRODUCTS, JSON.stringify(next));
-        syncAdminProductsToMerchant(next);
-      } catch {}
-      return next;
-    });
-
-    const itemIds = new Set(items.map((i) => i.id));
-    setStockReplenishments((prev) => {
-      const next = prev.map((r) =>
-        itemIds.has(r.id) ? { ...r, status: 'APPROVED' as const } : r
-      );
-      try {
-        localStorage.setItem(STORAGE_KEY_STOCK_REQUESTS, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-
-    setStockWithdrawals((prev) => {
-      const next = prev.map((w) =>
-        itemIds.has(w.id) ? { ...w, status: 'APPROVED' as const } : w
-      );
-      try {
-        localStorage.setItem(STORAGE_KEY_STOCK_WITHDRAWALS, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-
-    triggerToast(`Successfully processed and approved ${items.length} requests.`);
-
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'ProductsManager' } })
-      );
-    }
-  };
-
-  const handleBulkRejectUnified = (items: UnifiedApprovalItem[]) => {
-    const productIdsToReject = new Set(
-      items.filter((i) => i.approvalType === 'NEW_PRODUCT').map((i) => i.id)
-    );
-    const restockIdsToReject = new Set(
-      items.filter((i) => i.approvalType === 'RESTOCK').map((i) => i.id)
-    );
-    const withdrawalIdsToReject = new Set(
-      items.filter((i) => i.approvalType === 'WITHDRAWAL').map((i) => i.id)
-    );
-
-    const reason = 'Bulk rejected by admin';
-    const rejectedProducts = products.filter((p) => productIdsToReject.has(p.id));
-
-    const nextProducts = products.map((p) =>
-      productIdsToReject.has(p.id)
-        ? { ...p, status: 'REJECTED' as const, isDraft: false, rejectionReason: reason }
-        : p
-    );
-    setProducts(nextProducts);
-    try {
-      localStorage.setItem(STORAGE_KEY_PRODUCTS, JSON.stringify(nextProducts));
-      syncAdminProductsToMerchant(nextProducts);
-    } catch {}
-
-    setStockReplenishments((prev) => {
-      const next = prev.map((r) =>
-        restockIdsToReject.has(r.id) ? { ...r, status: 'REJECTED' as const } : r
-      );
-      try {
-        localStorage.setItem(STORAGE_KEY_STOCK_REQUESTS, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-
-    setStockWithdrawals((prev) => {
-      const next = prev.map((w) =>
-        withdrawalIdsToReject.has(w.id) ? { ...w, status: 'REJECTED' as const } : w
-      );
-      try {
-        localStorage.setItem(STORAGE_KEY_STOCK_WITHDRAWALS, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-
-    triggerToast(`Declined ${items.length} requests.`);
-
-    Promise.all(
-      rejectedProducts.map((p) => rejectProductInDatabase(p.id, reason))
-    ).finally(() => {
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'ProductsManager' } })
-        );
-      }
-    });
-  };
-
-  const handleSendRestockNotice = (productId: string, suggestedQty: number, note?: string) => {
-    const prod = products.find((p) => p.id === productId);
-    if (prod) {
-      triggerToast(
-        `Restock notice sent to ${prod.merchantName} for "${prod.title}" (${suggestedQty} units requested).`
-      );
-    }
-  };
-
-  const handleRecordManualRestock = (
-    productId: string,
-    quantity: number,
-    binCode: string,
-    note?: string
-  ) => {
-    const prod = products.find((p) => p.id === productId);
-    if (!prod) return;
-
-    const updatedStock = prod.stock + quantity;
-
-    setProducts((prev) => {
-      const next = prev.map((p) =>
-        p.id === productId ? { ...p, stock: updatedStock, binCode: binCode || p.binCode } : p
-      );
-      try {
-        localStorage.setItem(STORAGE_KEY_PRODUCTS, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-
-    const newRecord: InboundStockReplenishment = {
-      id: `SR-${Date.now()}`,
-      productId: prod.id,
-      productTitle: prod.title,
-      productSku: prod.fullSku,
-      merchantCode: prod.merchantCode,
-      merchantName: prod.merchantName,
-      category: prod.category,
-      currentStock: prod.stock,
-      requestedQty: quantity,
-      binCode: binCode || prod.binCode,
-      status: 'APPROVED',
-      note: note || 'Walk-in / direct courier dock delivery',
-      submittedAt: 'Just now',
-      imageUrl: prod.imageUrl,
-    };
-
-    setStockReplenishments((prev) => {
-      const next = [newRecord, ...prev];
-      try {
-        localStorage.setItem(STORAGE_KEY_STOCK_REQUESTS, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-
-    appendStockMovement({
-      type: 'RESTOCK',
-      merchantCode: prod.merchantCode,
-      merchantName: prod.merchantName,
-      productId: prod.id,
-      productTitle: prod.title,
-      sku: prod.fullSku,
-      deltaQty: quantity,
-      previousStock: prod.stock,
-      newStock: updatedStock,
-      binCode: binCode || prod.binCode,
-      referenceDocType: 'INWARD_CHALLAN',
-      referenceNumber: `CHL-MAN-${Date.now().toString().slice(-6)}`,
-      operator: 'Receiving Dock Operator',
-      carrierOrCourier: 'Direct Dock Drop-off / Walk-in Restock',
-      notes: note || 'Walk-in / direct courier dock delivery',
-    });
-
-    triggerToast(
-      `Received & added +${quantity} units to "${prod.title}" in Bin ${binCode}. New stock: ${updatedStock} units.`
-    );
-
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'ProductsManager' } })
-      );
-    }
-  };
-
-  const handleRecordManualWithdrawal = (
-    productId: string,
-    quantity: number,
-    reason?: string
-  ) => {
-    const prod = products.find((p) => p.id === productId);
-    if (!prod) return;
-
-    const remaining = Math.max(0, prod.stock - quantity);
-
-    setProducts((prev) => {
-      const next = prev.map((p) =>
-        p.id === productId ? { ...p, stock: remaining } : p
-      );
-      try {
-        localStorage.setItem(STORAGE_KEY_PRODUCTS, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-
-    const newWithdrawal: StockWithdrawalRequest = {
-      id: `SW-${Date.now()}`,
-      productId: prod.id,
-      productTitle: prod.title,
-      productSku: prod.fullSku,
-      merchantCode: prod.merchantCode,
-      merchantName: prod.merchantName,
-      category: prod.category,
-      currentStock: prod.stock,
-      withdrawQty: quantity,
-      binCode: prod.binCode,
-      status: 'APPROVED',
-      reason: reason || 'Direct merchant pickup / offline stock recall',
-      submittedAt: 'Just now',
-      imageUrl: prod.imageUrl,
-    };
-
-    setStockWithdrawals((prev) => {
-      const next = [newWithdrawal, ...prev];
-      try {
-        localStorage.setItem(STORAGE_KEY_STOCK_WITHDRAWALS, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-
-    appendStockMovement({
-      type: 'WITHDRAWAL',
-      merchantCode: prod.merchantCode,
-      merchantName: prod.merchantName,
-      productId: prod.id,
-      productTitle: prod.title,
-      sku: prod.fullSku,
-      deltaQty: -quantity,
-      previousStock: prod.stock,
-      newStock: remaining,
-      binCode: prod.binCode,
-      referenceDocType: 'GATE_PASS',
-      referenceNumber: `GP-MAN-${Date.now().toString().slice(-6)}`,
-      operator: 'Fulfillment Supervisor',
-      carrierOrCourier: 'Merchant Authorized Direct Pickup',
-      notes: reason || 'Direct merchant pickup / offline stock recall',
-    });
-
-    triggerToast(
-      `Deducted & released -${quantity} units of "${prod.title}" from Bin ${prod.binCode}. Remaining stock: ${remaining} units.`
-    );
-
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'ProductsManager' } })
-      );
-    }
   };
 
   const handleAddProduct = (newProduct: WarehouseProductItem) => {
@@ -1956,24 +1374,6 @@ syncAdminProductsToMerchant(next);
     }
   };
 
-  const handleCreateBin = (newBin: WarehouseBin) => {
-    setBins((prev) => {
-      const next = [newBin, ...prev];
-      try {
-        localStorage.setItem(STORAGE_KEY_BINS, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-    triggerToast(`Warehouse Bin ${newBin.code} created successfully.`);
-  };
-
-  const totalPendingQueue =
-    products.filter((p) => p.status === 'PENDING_APPROVAL').length +
-    stockReplenishments.filter((r) => r.status === 'PENDING_APPROVAL').length +
-    stockWithdrawals.filter((w) => w.status === 'PENDING_APPROVAL').length;
-
   return (
     <div className="space-y-6 text-navy-800 dark:text-navy-800 dark:text-white">
       {/* Top Header */}
@@ -2105,26 +1505,11 @@ syncAdminProductsToMerchant(next);
         onConfirm={handleAcceptStock}
       />
 
-      <RestockIntakeModal
-        isOpen={Boolean(restockModalData)}
-        onClose={() => setRestockModalData(null)}
-        replenishment={restockModalData}
-        bins={bins}
-        onConfirm={handleApproveReplenishment}
-      />
-
       <AddProductModal
         isOpen={addProductModalOpen}
         onClose={() => setAddProductModalOpen(false)}
         bins={bins}
         onAddProduct={handleAddProduct}
-      />
-
-      <CreateBinModal
-        isOpen={newBinModalOpen}
-        onClose={() => setNewBinModalOpen(false)}
-        bins={bins}
-        onCreateBin={handleCreateBin}
       />
 
       <ProductRevisionReviewModal

@@ -8,11 +8,8 @@ import {
   Minus,
   Trash2,
   Package,
-  Layers,
   ArrowRight,
-  CheckCircle,
   AlertCircle,
-  Tag,
   FileText,
 } from 'lucide-react';
 import { MerchantProductItem, ResellerMemo, MerchantOrderItem } from '../../types';

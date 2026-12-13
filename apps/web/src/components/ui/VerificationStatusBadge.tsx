@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { CheckCircle2, Clock, AlertTriangle, ShieldCheck, XCircle } from 'lucide-react';
+import { Clock, AlertTriangle, ShieldCheck, XCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export type VerificationState = 'VERIFIED' | 'PENDING_REVIEW' | 'REJECTED' | 'UNVERIFIED';

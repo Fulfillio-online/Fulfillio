@@ -352,7 +352,7 @@ export class MerchantService {
    * Save uploaded document (cheque leaf, KYC, or trade license) as validated raster/PDF Data URL
    */
   async saveUploadedDocument(
-    merchantId: string,
+    _merchantId: string,
     fileInfo: { fileName: string; fileType?: string; base64Data?: string },
   ) {
     const fileName = String(fileInfo?.fileName || '').trim();

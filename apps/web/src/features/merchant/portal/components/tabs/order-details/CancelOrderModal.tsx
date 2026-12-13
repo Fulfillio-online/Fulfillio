@@ -3,10 +3,7 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
-  RotateCcw,
-  ShieldCheck,
   X,
-  CheckCircle2,
   PackageX,
   Loader2,
 } from 'lucide-react';

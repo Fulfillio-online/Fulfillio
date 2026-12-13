@@ -12,7 +12,6 @@ import {
   PackageCheck,
   CheckCircle2,
   XCircle,
-  UserCheck,
 } from 'lucide-react';
 import { CourierPartner, OrderStage, WarehousePipelineOrder, formatOrderDate } from '../../types';
 import type { StaffProfileDto } from '@fulfillio/contracts';
@@ -48,14 +47,10 @@ export function OrdersMobileCard({
   portalMode = 'admin',
   order,
   isSelected,
-  staffOptions = [],
-  currentWorkerId = null,
   onToggleSelect,
   onPreviewMemo,
   onPreviewNote,
   onInlineCourierChange,
-  onInlineStaffAssign,
-  onClaimOrder,
   onMarkWaiting,
   onMarkPicked,
   onResumePick,
@@ -85,12 +80,6 @@ export function OrdersMobileCard({
   const hasCourierNote = Boolean(order.courierNote && order.courierNote.trim().length > 0);
 
   const dateDisplay = formatOrderDate(order.createdAt);
-  const activeStaffOptions = staffOptions.filter((s) => s.isActive !== false);
-  const isAssignedToMe = Boolean(
-    currentWorkerId &&
-      (order.assignedStaffId === currentWorkerId ||
-        (order.assignedStaffCode && order.assignedStaffCode === currentWorkerId))
-  );
 
   return (
     <div

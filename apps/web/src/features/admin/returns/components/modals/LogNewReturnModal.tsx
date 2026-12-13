@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { X, Plus } from 'lucide-react';
+import { X } from 'lucide-react';
 import { WarehouseReturnRecord } from '../../types';
 import { WarehouseProductItem } from '@/features/admin/products';
 

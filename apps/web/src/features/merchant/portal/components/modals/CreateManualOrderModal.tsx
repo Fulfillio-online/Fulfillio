@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import Image from 'next/image';
 import {
   X,
   Package,
@@ -12,18 +11,12 @@ import {
   Truck,
   CreditCard,
   AlertCircle,
-  CheckCircle2,
   Tag,
   DollarSign,
-  HelpCircle,
-  Phone,
-  MapPin,
   User,
   Layers,
   Palette,
-  Check,
   Loader2,
-  StickyNote,
   Feather,
 } from 'lucide-react';
 import { MerchantOrderItem, MerchantProductItem, ResellerMemo, OrderLineItem } from '../../types';
@@ -498,7 +491,7 @@ export function CreateManualOrderModal({
   }, [isOpen, products]);
 
   // 3. Pricing Adjustments: Delivery, Discount, Advance
-  const [deliveryArea, setDeliveryArea] = useState<'INSIDE_DHAKA' | 'SUB_DHAKA' | 'OUTSIDE_DHAKA' | 'FREE' | 'CUSTOM'>('INSIDE_DHAKA');
+  const [, setDeliveryArea] = useState<'INSIDE_DHAKA' | 'SUB_DHAKA' | 'OUTSIDE_DHAKA' | 'FREE' | 'CUSTOM'>('INSIDE_DHAKA');
   const [deliveryFee, setDeliveryFee] = useState<number>(60);
   const [discount, setDiscount] = useState<number>(0);
   const [advancePayment, setAdvancePayment] = useState<number>(0);
@@ -1206,9 +1199,6 @@ export function CreateManualOrderModal({
 
               {items.map((item, index) => {
                 const p = products.find((prod) => prod.id === item.productId);
-                const hasColors = Boolean(p && p.colors && p.colors.length > 0);
-                const availableSizes = p ? getAvailableSizesForColor(p, item.selectedColor) : [];
-                const hasSizes = availableSizes.length > 0;
                 const isMissingVariant = Boolean(
                   p?.variantsList &&
                     p.variantsList.length > 0 &&

@@ -523,16 +523,6 @@ export class OrderRepository {
     });
   }
 
-  async findPrintedOrders(orderIds: string[]) {
-    return this.prisma.order.findMany({
-      where: {
-        id: { in: orderIds },
-        isMemoPrinted: true,
-      },
-      select: { id: true, customerName: true },
-    });
-  }
-
   async lockBatchMemoPrintAndPack(
     orderIds: string[],
     packagingType: PackagingType,

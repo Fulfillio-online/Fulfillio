@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { RotateCcw, AlertTriangle, CheckCircle2, ShieldCheck, MapPin, FileText, Truck, Printer } from 'lucide-react';
+import { RotateCcw, ShieldCheck, MapPin, FileText } from 'lucide-react';
 import { Modal } from '@/components/admin/AdminModal';
 import { StockWithdrawalRequest } from '@/features/admin/products/types';
 

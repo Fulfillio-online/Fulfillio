@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Printer, Eye, Tag } from 'lucide-react';
+import { Printer, Eye } from 'lucide-react';
 import { Modal } from '@/components/admin/AdminModal';
 import { UnifiedThermalSticker } from '@/features/shared/thermal-print/UnifiedThermalSticker';
 import { MerchantRecord, MerchantMemoItem } from '../../types';

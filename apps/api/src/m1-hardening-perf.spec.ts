@@ -9,7 +9,7 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import { of, lastValueFrom } from 'rxjs';
-import { CourierProvider, MemoPaperSize, OrderStatus, UserRole } from '@fulfillio/contracts';
+import { CourierProvider, MemoPaperSize } from '@fulfillio/contracts';
 import { HealthController } from './health.controller';
 import { InventoryService } from './modules/inventory/inventory.service';
 import { OrderService } from './modules/orders/order.service';

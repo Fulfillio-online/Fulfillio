@@ -1,20 +1,14 @@
 import {
-  MerchantAsnRecord,
   MerchantOrderItem,
   MerchantProductItem,
   MerchantCategoryItem,
   MerchantProfileData,
   ResellerMemo,
 } from '@/features/merchant/portal/types';
-import { StockRequestItem } from '@/features/merchant/portal/products/types';
 import {
-  INITIAL_MERCHANT_ASNS,
-  INITIAL_MERCHANT_MEMOS,
   INITIAL_MERCHANT_ORDERS,
   INITIAL_MERCHANT_PRODUCTS,
   INITIAL_MERCHANT_PROFILE,
-  INITIAL_STOCK_REQUESTS,
-  STORAGE_KEY_MERCHANT_ASNS,
   STORAGE_KEY_MERCHANT_MEMOS,
   STORAGE_KEY_MERCHANT_ORDERS,
   STORAGE_KEY_MERCHANT_PRODUCTS,
@@ -24,8 +18,6 @@ import {
   INITIAL_MERCHANT_CATEGORIES,
 } from '@/features/merchant/portal/mockData';
 import { MerchantMemoItem } from '@/features/admin/merchants/types';
-import { ALL_MEMOS, STORAGE_KEY as STORAGE_KEY_MERCHANTS_DIRECTORY } from '@/features/admin/merchants/mockData';
-import type { ProductPendingEditInfo } from '@/lib/productRevision';
 import { clearMerchantQueryCache, clearAllPortalQueryCaches } from '@/lib/query-client';
 
 export const STORAGE_KEY_ADMIN_MEMOS = 'fulfillio_admin_memos_v1';
@@ -45,9 +37,8 @@ import {
 import { CourierPartner, OrderItem, OrderStage, WarehousePipelineOrder } from '@/features/admin/orders/types';
 import { INITIAL_PIPELINE_ORDERS, STORAGE_KEY_ORDERS } from '@/features/admin/orders/mockData';
 import { MerchantRecord } from '@/features/admin/merchants/types';
-import { MERCHANTS_DATA, STORAGE_KEY as STORAGE_KEY_MERCHANT_DIRECTORY } from '@/features/admin/merchants/mockData';
+import { STORAGE_KEY as STORAGE_KEY_MERCHANT_DIRECTORY } from '@/features/admin/merchants/mockData';
 
-export const STORAGE_KEY_MERCHANT_CREDENTIALS = 'fulfillio_merchant_credentials_v1';
 export const STORAGE_KEY_ACTIVE_MERCHANT_SESSION = 'fulfillio_active_merchant_session_v1';
 export const STORAGE_KEY_ADMIN_REFRESH_TOKEN = 'fulfillio_admin_refresh_token';
 export const STORAGE_KEY_MERCHANT_REFRESH_TOKEN = 'fulfillio_merchant_refresh_token';
@@ -56,18 +47,6 @@ export const STORAGE_KEY_WORKER_REFRESH_TOKEN = 'fulfillio_worker_refresh_token'
 export type PortalKind = 'admin' | 'merchant' | 'worker';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
-
-export interface MerchantCredentialRecord {
-  email: string;
-  password: string;
-  merchantCode: string;
-  storeName: string;
-  ownerName: string;
-  phone: string;
-  category?: string;
-  orderVolume?: string;
-  storeUrl?: string;
-}
 
 export interface ActiveMerchantSession {
   merchantCode: string;
@@ -131,13 +110,6 @@ export function getMerchantMemosKey(merchantCode = 'MC-101'): string {
   return code === 'MC-101'
     ? STORAGE_KEY_MERCHANT_MEMOS
     : `${STORAGE_KEY_MERCHANT_MEMOS}_${code}`;
-}
-
-export function getMerchantAsnsKey(merchantCode = 'MC-101'): string {
-  const code = (merchantCode || 'MC-101').trim().toUpperCase();
-  return code === 'MC-101'
-    ? STORAGE_KEY_MERCHANT_ASNS
-    : `${STORAGE_KEY_MERCHANT_ASNS}_${code}`;
 }
 
 export function getMerchantStockRequestsKey(merchantCode = 'MC-101'): string {
@@ -391,8 +363,6 @@ export function getStoredMerchantDirectory(): MerchantRecord[] {
     return [];
   }
 }
-
-export const INITIAL_MERCHANT_CREDENTIALS: MerchantCredentialRecord[] = [];
 
 export function getActiveMerchantSession(): ActiveMerchantSession {
   if (typeof window !== 'undefined') {
@@ -956,17 +926,6 @@ export function getPortalAuthToken(): string {
   }
 }
 
-export function getActorHeaders(): Record<string, string> {
-  return {};
-}
-
-export function getAuthHeaders(): Record<string, string> {
-  const token = getPortalAuthToken();
-  return {
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  };
-}
-
 export interface AuthorizedPortalFetchOptions extends RequestInit {
   portal?: PortalKind;
   skipAuthRedirect?: boolean;
@@ -1364,42 +1323,6 @@ export function getStoredMerchantMemosForCode(
   return [];
 }
 
-export function getStoredMerchantAsnsForCode(merchantCode = ''): MerchantAsnRecord[] {
-  const code = (merchantCode || '').trim().toUpperCase();
-  if (!code || typeof window === 'undefined') {
-    return [];
-  }
-  try {
-    const raw = localStorage.getItem(getMerchantAsnsKey(code));
-    if (raw !== null) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch {
-    // ignore
-  }
-  return [];
-}
-
-export function getStoredMerchantStockRequestsForCode(
-  merchantCode = ''
-): StockRequestItem[] {
-  const code = (merchantCode || '').trim().toUpperCase();
-  if (!code || typeof window === 'undefined') {
-    return [];
-  }
-  try {
-    const raw = localStorage.getItem(getMerchantStockRequestsKey(code));
-    if (raw !== null) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch {
-    // ignore
-  }
-  return [];
-}
-
 export function getStoredMerchantCategoriesForCode(
   merchantCode = 'MC-101'
 ): MerchantCategoryItem[] {
@@ -1684,114 +1607,6 @@ export function syncMerchantDirectoryToProfiles(merchants: MerchantRecord[]): vo
   }
 }
 
-/**
- * Sync Merchant Portal profile & payout account updates to the Admin Merchant Directory.
- */
-export function syncMerchantProfileToAdminDirectory(profile: MerchantProfileData): void {
-  if (typeof window === 'undefined' || !profile?.merchantCode) return;
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_MERCHANT_DIRECTORY);
-    const list: MerchantRecord[] = raw ? JSON.parse(raw) : [...MERCHANTS_DATA];
-    const codeLower = profile.merchantCode.trim().toLowerCase();
-    const emailLower = (profile.email || '').trim().toLowerCase();
-
-    const idx = list.findIndex(
-      (m) =>
-        m.merchantCode.toLowerCase() === codeLower ||
-        (emailLower && m.email.toLowerCase() === emailLower)
-    );
-
-    const hasDetails = hasPortalPayoutDetails(profile.payoutAccount);
-    const buildUpdatedPayout = (
-      existing?: MerchantRecord['payoutAccount']
-    ): MerchantRecord['payoutAccount'] => {
-      const nextStatus: MerchantRecord['payoutAccount']['status'] = hasDetails
-        ? profile.payoutAccount?.status || existing?.status || 'PENDING_REVIEW'
-        : profile.payoutAccount?.status === 'REJECTED'
-          ? 'REJECTED'
-          : existing?.status || 'UNVERIFIED';
-
-      return {
-        provider: profile.payoutAccount?.provider ?? existing?.provider ?? '',
-        accountHolder:
-          profile.payoutAccount?.accountHolder ??
-          existing?.accountHolder ??
-          profile.ownerName,
-        accountNumber: profile.payoutAccount?.accountNumber ?? existing?.accountNumber ?? '',
-        branchName: profile.payoutAccount?.branchName ?? existing?.branchName ?? '',
-        routingNumber: profile.payoutAccount?.routingNumber ?? existing?.routingNumber ?? '',
-        bkashNumber:
-          profile.payoutAccount?.bkashMerchantNumber ?? existing?.bkashNumber ?? '',
-        frequency:
-          profile.payoutAccount?.frequency ||
-          profile.payoutSchedule ||
-          existing?.frequency ||
-          'Weekly (Every Friday)',
-        status: nextStatus,
-        chequeLeafUrl: profile.payoutAccount?.chequeLeafUrl ?? existing?.chequeLeafUrl ?? '',
-        rejectionReason:
-          nextStatus === 'REJECTED'
-            ? profile.payoutAccount?.rejectionReason || existing?.rejectionReason
-            : undefined,
-        submittedAt: profile.payoutAccount?.submittedAt || existing?.submittedAt,
-        updatedAt:
-          profile.payoutAccount?.updatedAt ||
-          profile.payoutAccount?.submittedAt ||
-          existing?.updatedAt,
-        availableBalance: existing?.availableBalance ?? 0,
-        lastPayoutAmount: existing?.lastPayoutAmount ?? 0,
-      };
-    };
-
-    if (idx >= 0) {
-      const existing = list[idx];
-      list[idx] = {
-        ...existing,
-        storeName: profile.storeName || existing.storeName,
-        ownerName: profile.ownerName || existing.ownerName,
-        phone: profile.phone || existing.phone,
-        location: profile.location || existing.location,
-        avatarUrl: profile.logoUrl || existing.avatarUrl,
-        payoutAccount: buildUpdatedPayout(existing.payoutAccount),
-      };
-    } else {
-      list.unshift({
-        id: profile.id || `m-${profile.merchantCode.toLowerCase()}`,
-        merchantCode: profile.merchantCode,
-        storeName: profile.storeName || 'Merchant Store',
-        ownerName: profile.ownerName || 'Store Owner',
-        email: profile.email || '',
-        phone: profile.phone || '',
-        location: profile.location || 'Dhaka, Bangladesh',
-        deliveryArea: 'Nationwide Bangladesh',
-        status:
-          profile.status === 'Suspended' || profile.status === 'SUSPENDED'
-            ? 'Suspended'
-            : profile.status === 'Pending' || profile.status === 'PENDING'
-            ? 'Pending'
-            : 'Active',
-        verified: Boolean(profile.verified),
-        joinedDate: new Date().toLocaleDateString('en-GB', {
-          day: '2-digit',
-          month: 'short',
-          year: 'numeric',
-        }),
-        avatarInitials: (profile.storeName || 'MC').slice(0, 2).toUpperCase(),
-        avatarBg: 'from-orange-500 to-amber-600',
-        avatarUrl: profile.logoUrl,
-        payoutAccount: buildUpdatedPayout(),
-      });
-    }
-
-    localStorage.setItem(STORAGE_KEY_MERCHANT_DIRECTORY, JSON.stringify(list));
-    window.dispatchEvent(
-      new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'MerchantProfileUpdate' } })
-    );
-  } catch {
-    // ignore
-  }
-}
-
 function mapCategoryToAdmin(
   category?: string,
   productType?: string
@@ -1988,165 +1803,6 @@ export function getRealOrdersForAdminProduct(
     });
   } catch {
     return [];
-  }
-}
-
-/**
- * Merchant -> Admin: When Merchant uploads new products, add them to Admin's Pending Approval queue.
- */
-export function syncMerchantProductsAddedToAdmin(
-  newItems: MerchantProductItem[],
-  profile: MerchantProfileData = INITIAL_MERCHANT_PROFILE
-): void {
-  if (typeof window === 'undefined' || newItems.length === 0) return;
-  try {
-    const currentAdmin = getStoredAdminProducts();
-    const mappedNew = newItems
-      .filter((item) => item.status !== 'DRAFT' && !currentAdmin.some((ap) => isMatchingProduct(item, ap)))
-      .map((item) => convertMerchantProductToWarehouse(item, profile, 'PENDING_APPROVAL'));
-
-    if (mappedNew.length === 0) return;
-
-    const updatedAdmin = [...mappedNew, ...currentAdmin];
-    try {
-      localStorage.setItem(STORAGE_KEY_PRODUCTS, JSON.stringify(updatedAdmin));
-    } catch {
-      try {
-        // If quota exceeded, trim large base64 strings from older items
-        const leanAdmin = updatedAdmin.map((p, idx) => {
-          if (idx > 15 && p.imageUrl?.startsWith('data:')) {
-            return { ...p, imageUrl: '' };
-          }
-          return p;
-        });
-        localStorage.setItem(STORAGE_KEY_PRODUCTS, JSON.stringify(leanAdmin));
-      } catch {
-        // Gracefully ignore
-      }
-    }
-    window.dispatchEvent(
-      new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'MerchantContext' } })
-    );
-  } catch {
-    // ignore storage errors
-  }
-}
-
-/**
- * Merchant -> Admin: When Merchant edits or adjusts stock of a product, sync to Admin catalog.
- */
-export function syncMerchantProductUpdatedToAdmin(
-  updatedItem: MerchantProductItem,
-  profile: MerchantProfileData = INITIAL_MERCHANT_PROFILE
-): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const currentAdmin = getStoredAdminProducts();
-    let matched = false;
-    const nextAdmin = currentAdmin.map((ap) => {
-      if (!isMatchingProduct(updatedItem, ap)) return ap;
-      matched = true;
-      const { shortSku, fullSku } = normalizeFullSku(updatedItem.sku, ap.merchantCode);
-      const variantParts = (updatedItem.variantLabel || '').split('/').map((s) => s.trim());
-      const color =
-        updatedItem.colors?.[0]?.name ||
-        updatedItem.variantsList?.[0]?.color ||
-        variantParts[0] ||
-        ap.color;
-      const size =
-        updatedItem.sizes?.[0] ||
-        updatedItem.variantsList?.[0]?.size ||
-        variantParts[1] ||
-        ap.size;
-
-      const isDraftStatus = updatedItem.status === 'DRAFT';
-      const isRejectedStatus = updatedItem.status === 'REJECTED';
-      const isPendingStatus =
-        updatedItem.status === 'PENDING_APPROVAL' ||
-        (!isDraftStatus && !isRejectedStatus && ap.status === 'PENDING_APPROVAL');
-      const isStockStoredStatus =
-        updatedItem.status === 'STOCK_STORED' ||
-        ((updatedItem.status === 'PUBLISHED' || updatedItem.status === 'APPROVED') && updatedItem.stock > 0);
-      const nextAdminStatus = isDraftStatus
-        ? ('DRAFT' as const)
-        : isRejectedStatus
-          ? ('REJECTED' as const)
-          : isPendingStatus
-            ? ('PENDING_APPROVAL' as const)
-            : isStockStoredStatus
-              ? ('STOCK_STORED' as const)
-              : ('APPROVED' as const);
-
-      return {
-        ...ap,
-        title: updatedItem.title,
-        shortSku,
-        fullSku,
-        color,
-        size,
-        stock: updatedItem.stock,
-        price: updatedItem.price,
-        status: nextAdminStatus,
-        isDraft: isDraftStatus,
-        rejectionReason: isRejectedStatus
-          ? (updatedItem.rejectionReason ?? ap.rejectionReason)
-          : undefined,
-        imageUrl: updatedItem.imageUrl !== undefined ? updatedItem.imageUrl : ap.imageUrl,
-        images: updatedItem.images !== undefined ? updatedItem.images : (ap.images || []),
-        barcode: updatedItem.barcode || ap.barcode,
-        description: updatedItem.description ?? ap.description,
-        colors: updatedItem.colors ?? ap.colors,
-        sizes: updatedItem.sizes ?? ap.sizes,
-        variantsList: updatedItem.variantsList ?? ap.variantsList,
-        editState: updatedItem.editState !== undefined ? updatedItem.editState : ap.editState,
-        pendingEdit: updatedItem.pendingEdit !== undefined ? updatedItem.pendingEdit : ap.pendingEdit,
-        lastEditRejectionReason:
-          updatedItem.lastEditRejectionReason !== undefined
-            ? updatedItem.lastEditRejectionReason
-            : ap.lastEditRejectionReason,
-      };
-    });
-
-    if (!matched) {
-      const fallbackStatus = updatedItem.status === 'DRAFT'
-        ? 'DRAFT'
-        : updatedItem.status === 'REJECTED'
-          ? 'REJECTED'
-          : updatedItem.status === 'PUBLISHED'
-            ? 'APPROVED'
-            : 'PENDING_APPROVAL';
-      nextAdmin.unshift(
-        convertMerchantProductToWarehouse(updatedItem, profile, fallbackStatus)
-      );
-    }
-
-    localStorage.setItem(STORAGE_KEY_PRODUCTS, JSON.stringify(nextAdmin));
-    // Clear cached variant matrix override if merchant updated variants
-    localStorage.removeItem(`fulfillio_variants_${updatedItem.id}`);
-    window.dispatchEvent(
-      new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'MerchantContext' } })
-    );
-  } catch {
-    // ignore
-  }
-}
-
-/**
- * Merchant -> Admin: When Merchant deletes product(s), remove them from Admin catalog as well.
- */
-export function syncMerchantProductsDeletedToAdmin(deletedProducts: MerchantProductItem[]): void {
-  if (typeof window === 'undefined' || deletedProducts.length === 0) return;
-  try {
-    const currentAdmin = getStoredAdminProducts();
-    const nextAdmin = currentAdmin.filter(
-      (ap) => !deletedProducts.some((mp) => isMatchingProduct(mp, ap))
-    );
-    localStorage.setItem(STORAGE_KEY_PRODUCTS, JSON.stringify(nextAdmin));
-    window.dispatchEvent(
-      new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'MerchantContext' } })
-    );
-  } catch {
-    // ignore
   }
 }
 
@@ -2617,234 +2273,6 @@ export function convertMerchantOrderToWarehouse(
 }
 
 /**
- * Merchant -> Admin: When Merchant creates a new order, add it to Admin Orders Pipeline and deduct Admin stock.
- */
-type AdminOrderStockDeltaOp = {
-  productId?: string;
-  qty: number;
-  variantId?: string;
-  variantSku?: string;
-  color?: string;
-  size?: string;
-};
-
-function applyAdminProductsOrderStockDelta(
-  items: AdminOrderStockDeltaOp[],
-  merchantProducts: MerchantProductItem[],
-  orderId: string,
-  mode: 'WITHDRAWAL' | 'RESTOCK',
-  profile?: MerchantProfileData
-): void {
-  if (items.length === 0) return;
-  const adminProducts = getStoredAdminProducts();
-  const cleanOrderRef = orderId.replace(/^#/, '').trim();
-  const isGenericSize = (s?: string) =>
-    ['', 'standard', 'free size', 'free', 'default', 'one size'].includes(
-      (s || '').trim().toLowerCase()
-    );
-
-  const nextAdminProducts = adminProducts.map((ap) => {
-    const matchedMerchantProd = merchantProducts.find((mp) => isMatchingProduct(mp, ap));
-    const matchingEntries = items.filter(
-      (entry) =>
-        entry.productId === ap.id ||
-        (matchedMerchantProd && entry.productId === matchedMerchantProd.id) ||
-        (entry.variantId && ap.variantsList?.some((v) => v.id === entry.variantId)) ||
-        (entry.variantSku &&
-          (ap.fullSku === entry.variantSku ||
-            ap.variantsList?.some(
-              (v) => v.variantSku?.toUpperCase() === entry.variantSku?.toUpperCase()
-            )))
-    );
-    if (matchingEntries.length === 0) return ap;
-
-    const totalQty = matchingEntries.reduce((s, e) => s + (Number(e.qty) || 0), 0);
-    const prevStock = ap.stock;
-    const newStock = mode === 'WITHDRAWAL' ? Math.max(0, ap.stock - totalQty) : ap.stock + totalQty;
-    let updatedVariants = ap.variantsList;
-
-    if (ap.variantsList && ap.variantsList.length > 0) {
-      updatedVariants = ap.variantsList.map((v) => {
-        const varMatches = matchingEntries.filter((entry) => {
-          if (entry.variantId && ap.variantsList?.some((x) => x.id === entry.variantId)) {
-            return v.id === entry.variantId;
-          }
-          if (
-            entry.variantSku &&
-            ap.variantsList?.some(
-              (x) => x.variantSku?.toUpperCase() === entry.variantSku?.toUpperCase()
-            )
-          ) {
-            return v.variantSku?.toUpperCase() === entry.variantSku.toUpperCase();
-          }
-          if (entry.color) {
-            const colorMatch = (v.color || '').toLowerCase() === entry.color.toLowerCase();
-            if (!colorMatch) return false;
-            return (
-              !entry.size ||
-              (v.size || '').toLowerCase() === entry.size.toLowerCase() ||
-              (isGenericSize(entry.size) && isGenericSize(v.size))
-            );
-          }
-          return ap.variantsList?.length === 1;
-        });
-
-        if (varMatches.length === 0) return v;
-
-        const vQty = varMatches.reduce((s, e) => s + (Number(e.qty) || 0), 0);
-        const firstEntry = varMatches[0];
-        const prevVar = v.stock;
-        const newVar = mode === 'WITHDRAWAL' ? Math.max(0, v.stock - vQty) : v.stock + vQty;
-
-        appendStockLedgerRecord({
-          type: mode,
-          merchantCode: ap.merchantCode || profile?.merchantCode || 'UNKNOWN',
-          merchantName: ap.merchantName || profile?.storeName || 'Unknown Merchant',
-          productId: ap.id,
-          productTitle: `${ap.title}${
-            firstEntry.color || firstEntry.size
-              ? ` (${[firstEntry.color, firstEntry.size].filter(Boolean).join(' · ')})`
-              : ''
-          }`,
-          sku: v.variantSku || firstEntry.variantSku || ap.fullSku,
-          deltaQty: mode === 'WITHDRAWAL' ? -vQty : vQty,
-          previousStock: prevVar,
-          newStock: newVar,
-          binCode: ap.binCode || 'A-01-01',
-          referenceDocType: 'INTERNAL_AUDIT',
-          referenceNumber: cleanOrderRef,
-          notes:
-            mode === 'WITHDRAWAL'
-              ? `Order reservation: #${cleanOrderRef} (${vQty} units reserved)`
-              : `Stock released from cancelled order #${cleanOrderRef} (+${vQty} units restored)`,
-          operator:
-            mode === 'WITHDRAWAL'
-              ? 'System / Order Allocation'
-              : 'Warehouse Admin / Order Cancel',
-        });
-        return { ...v, stock: newVar };
-      });
-    } else {
-      appendStockLedgerRecord({
-        type: mode,
-        merchantCode: ap.merchantCode || profile?.merchantCode || 'UNKNOWN',
-        merchantName: ap.merchantName || profile?.storeName || 'Unknown Merchant',
-        productId: ap.id,
-        productTitle: ap.title,
-        sku: ap.fullSku,
-        deltaQty: mode === 'WITHDRAWAL' ? -totalQty : totalQty,
-        previousStock: prevStock,
-        newStock: newStock,
-        binCode: ap.binCode || 'A-01-01',
-        referenceDocType: 'INTERNAL_AUDIT',
-        referenceNumber: cleanOrderRef,
-        notes:
-          mode === 'WITHDRAWAL'
-            ? `Order reservation: #${cleanOrderRef} (${totalQty} units reserved)`
-            : `Stock released from cancelled order #${cleanOrderRef} (+${totalQty} units restored)`,
-        operator:
-          mode === 'WITHDRAWAL'
-            ? 'System / Order Allocation'
-            : 'Warehouse Admin / Order Cancel',
-      });
-    }
-
-    return {
-      ...ap,
-      stock: newStock,
-      reserved:
-        mode === 'WITHDRAWAL'
-          ? (ap.reserved || 0) + totalQty
-          : Math.max(0, (ap.reserved || 0) - totalQty),
-      variantsList: updatedVariants,
-    };
-  });
-  localStorage.setItem(STORAGE_KEY_PRODUCTS, JSON.stringify(nextAdminProducts));
-}
-
-export function syncMerchantOrderCreatedToAdmin(
-  order: MerchantOrderItem,
-  itemsToDeduct: AdminOrderStockDeltaOp[],
-  merchantProducts: MerchantProductItem[],
-  memoList: ResellerMemo[],
-  profile: MerchantProfileData = INITIAL_MERCHANT_PROFILE
-): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const adminOrders = getStoredAdminOrders();
-    const orderId = (order.id || order.orderNumber || '').replace(/^#/, '').trim();
-
-    const pipelineOrder = convertMerchantOrderToWarehouse(
-      order,
-      merchantProducts,
-      memoList,
-      profile
-    );
-
-    // Update existing or prepend new order with full items array preserved
-    const existingIndex = adminOrders.findIndex((ao) => ao.id === orderId);
-    let nextAdminOrders: WarehousePipelineOrder[];
-    if (existingIndex >= 0) {
-      nextAdminOrders = [...adminOrders];
-      nextAdminOrders[existingIndex] = pipelineOrder;
-    } else {
-      nextAdminOrders = [pipelineOrder, ...adminOrders];
-    }
-    localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(nextAdminOrders));
-
-    // Deduct stock on matching Admin products and variants (supports multiple variants per product)
-    applyAdminProductsOrderStockDelta(
-      itemsToDeduct,
-      merchantProducts,
-      orderId,
-      'WITHDRAWAL',
-      profile
-    );
-
-    window.dispatchEvent(
-      new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'MerchantContext' } })
-    );
-  } catch {
-    // ignore
-  }
-}
-
-/**
- * Merchant -> Admin: When Merchant cancels an order, mark it CANCELLED in Admin pipeline & restore stock.
- */
-export function syncMerchantOrderCancelledToAdmin(
-  orderId: string,
-  itemsToRestore: AdminOrderStockDeltaOp[],
-  merchantProducts: MerchantProductItem[]
-): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const cleanId = orderId.replace(/^#/, '').toLowerCase().trim();
-    const adminOrders = getStoredAdminOrders();
-    const nextAdminOrders = adminOrders.map((ao) => {
-      const aoClean = (ao.id || '').replace(/^#/, '').toLowerCase().trim();
-      return aoClean === cleanId || ao.id === cleanId || ao.id === orderId
-        ? { ...ao, stage: 'CANCELLED' as const, stockAvailable: ao.stockAvailable + ao.qty }
-        : ao;
-    });
-    localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(nextAdminOrders));
-
-    applyAdminProductsOrderStockDelta(
-      itemsToRestore,
-      merchantProducts,
-      cleanId,
-      'RESTOCK'
-    );
-
-    window.dispatchEvent(
-      new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'MerchantContext' } })
-    );
-  } catch {
-    // ignore
-  }
-}
-
-/**
  * Admin -> Merchant: Sync Admin pipeline order stage/courier/tracking changes back to all Merchants' orders.
  */
 export function syncAdminOrdersToMerchant(adminOrders: WarehousePipelineOrder[]): void {
@@ -3205,89 +2633,6 @@ export function getStoredAdminMemos(): SyncedAdminMemoItem[] {
   }
 }
 
-export function syncMerchantMemoToAdmin(
-  memo: ResellerMemo,
-  profile: MerchantProfileData = INITIAL_MERCHANT_PROFILE
-) {
-  if (typeof window === 'undefined') return;
-  try {
-    const merchantCode = (memo.merchantCode || profile.merchantCode || '').trim();
-    if (!merchantCode) return;
-    const merchantName = (memo.merchantName || profile.storeName || `Merchant (${merchantCode})`).trim();
-
-    const adminItem: SyncedAdminMemoItem = {
-      id: memo.id,
-      code: (memo.code || 'MEMO-DEFAULT').trim().toUpperCase(),
-      resellerName: memo.resellerName || merchantName,
-      merchantName,
-      merchantCode,
-      phone: memo.phone || profile.phone || '+880 1711-000000',
-      address: memo.address || profile.location || 'Dhaka, Bangladesh',
-      paperSize: memo.paperSize === 'POS_80MM' ? '80mm POS Slip' : '4x6 Thermal Sticker',
-      isDefault: Boolean(memo.isDefault),
-      color: memo.color || memo.accentColor || '#4f46e5',
-      note: memo.note || 'Thank you for shopping! Return within 7 days with invoice.',
-      sampleItems: memo.sampleItems && memo.sampleItems.length > 0
-        ? memo.sampleItems
-        : [{ name: 'Heavyweight Hoodie (XL)', qty: 1, price: '৳ 3,450' }],
-      created: memo.created || new Date().toISOString().slice(0, 10),
-      logoUrl: memo.logoUrl || undefined,
-    };
-
-    // Upsert into admin memos storage
-    const storedAdmin = getStoredAdminMemos();
-    const filteredAdmin = storedAdmin.filter(
-      (m) => m.id !== adminItem.id && !(m.code === adminItem.code && m.merchantCode === adminItem.merchantCode)
-    );
-    const updatedAdmin = [adminItem, ...filteredAdmin];
-    localStorage.setItem(STORAGE_KEY_ADMIN_MEMOS, JSON.stringify(updatedAdmin));
-
-    // Also update scoped merchant memos storage to ensure merchantCode and merchantName are retained
-    const merchantMemosKey = getMerchantMemosKey(merchantCode);
-    let storedMerchant: ResellerMemo[] = [];
-    try {
-      const rawMerchantMemos = localStorage.getItem(merchantMemosKey);
-      const parsed = rawMerchantMemos ? JSON.parse(rawMerchantMemos) : [];
-      if (Array.isArray(parsed)) storedMerchant = parsed;
-    } catch {
-      storedMerchant = [];
-    }
-    const filteredMerchant = storedMerchant.filter(
-      (m) => m.id !== memo.id && m.code !== memo.code
-    );
-    const memoToStore: ResellerMemo = {
-      ...memo,
-      merchantCode,
-      merchantName,
-    };
-    localStorage.setItem(merchantMemosKey, JSON.stringify([memoToStore, ...filteredMerchant]));
-
-    // Dispatch global sync events
-    window.dispatchEvent(new CustomEvent('fulfillio-warehouse-sync'));
-    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY_ADMIN_MEMOS }));
-  } catch (err) {
-    console.error('Failed to sync memo to admin:', err);
-  }
-}
-
-export function syncMerchantMemoDeletedToAdmin(memoId: string, memoCode: string) {
-  if (typeof window === 'undefined') return;
-  try {
-    const storedAdmin = getStoredAdminMemos();
-    const nextAdmin = storedAdmin.filter((m) => m.id !== memoId && m.code !== memoCode);
-    localStorage.setItem(STORAGE_KEY_ADMIN_MEMOS, JSON.stringify(nextAdmin));
-
-    const storedMerchant = getStoredMerchantMemos();
-    const nextMerchant = storedMerchant.filter((m) => m.id !== memoId && m.code !== memoCode);
-    localStorage.setItem(STORAGE_KEY_MERCHANT_MEMOS, JSON.stringify(nextMerchant));
-
-    window.dispatchEvent(new CustomEvent('fulfillio-warehouse-sync'));
-    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY_ADMIN_MEMOS }));
-  } catch (err) {
-    console.error('Failed to sync memo deletion to admin:', err);
-  }
-}
-
 export function getSyncedAdminMemos(baseMemos: SyncedAdminMemoItem[]): SyncedAdminMemoItem[] {
   if (typeof window === 'undefined') return baseMemos;
   try {
@@ -3595,81 +2940,6 @@ export function addAdminCatalogProductForMerchant(
   }
 }
 
-
-/**
- * Sync Merchant Inbound Restock or Stock Return / Recall request to Admin Storage
- */
-export function syncMerchantStockRequestToAdmin(
-  request: StockRequestItem,
-  profile: MerchantProfileData
-): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const isReturn = request.type === 'RETURN';
-    if (isReturn) {
-      const raw = localStorage.getItem(STORAGE_KEY_STOCK_WITHDRAWALS);
-      let list: StockWithdrawalRequest[] = INITIAL_STOCK_WITHDRAWALS;
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) list = parsed;
-      }
-      const existingIdx = list.findIndex((w) => w.id === request.id);
-      const withdrawalItem: StockWithdrawalRequest = {
-        id: request.id,
-        productId: request.productId,
-        productTitle: request.productTitle,
-        productSku: request.productSku,
-        merchantCode: profile.merchantCode,
-        merchantName: profile.storeName,
-        category: 'Fashion',
-        currentStock: request.currentStock,
-        withdrawQty: request.requestedQty,
-        binCode: 'A-01-04',
-        status: request.status,
-        reason: request.reason || request.note || 'Merchant requested stock return to outlet.',
-        destination: request.destination,
-        trackingRef: request.trackingRef || `RET-${Date.now().toString().slice(-6)}`,
-        submittedAt: 'Just now',
-        imageUrl: request.imageUrl || PRESET_THUMBNAILS[0]?.url || '',
-      };
-      const next = existingIdx >= 0
-        ? list.map((w, idx) => (idx === existingIdx ? withdrawalItem : w))
-        : [withdrawalItem, ...list];
-      localStorage.setItem(STORAGE_KEY_STOCK_WITHDRAWALS, JSON.stringify(next));
-    } else {
-      const raw = localStorage.getItem(STORAGE_KEY_STOCK_REQUESTS);
-      let list: InboundStockReplenishment[] = INITIAL_STOCK_REPLENISHMENTS;
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) list = parsed;
-      }
-      const existingIdx = list.findIndex((r) => r.id === request.id);
-      const replenishmentItem: InboundStockReplenishment = {
-        id: request.id,
-        productId: request.productId,
-        productTitle: request.productTitle,
-        productSku: request.productSku,
-        merchantCode: profile.merchantCode,
-        merchantName: profile.storeName,
-        category: 'Fashion',
-        currentStock: request.currentStock,
-        requestedQty: request.requestedQty,
-        binCode: 'A-01-02',
-        status: request.status,
-        note: request.note || 'Merchant inbound restock consignment',
-        trackingRef: request.trackingRef || `INB-${Date.now().toString().slice(-6)}`,
-        submittedAt: 'Just now',
-        imageUrl: request.imageUrl || PRESET_THUMBNAILS[0]?.url || '',
-      };
-      const next = existingIdx >= 0
-        ? list.map((r, idx) => (idx === existingIdx ? replenishmentItem : r))
-        : [replenishmentItem, ...list];
-      localStorage.setItem(STORAGE_KEY_STOCK_REQUESTS, JSON.stringify(next));
-    }
-    emitWarehouseSync('MerchantStockRequest');
-  } catch {}
-}
-
 /**
  * Admin approves Inbound Stock Replenishment: adds stock to warehouse catalog,
  * syncs to merchant, updates replenishment status, logs to audit ledger.
@@ -3964,42 +3234,6 @@ export async function syncProductStatusToDatabase(
   } catch (err) {
     console.warn('[Sync] Failed to update product status in PostgreSQL:', err);
     return false;
-  }
-}
-
-/**
- * Merchant -> Admin: Sync a pending product edit (or cancellation) without mutating live product fields.
- */
-export function syncMerchantProductRevisionToAdmin(
-  productId: string,
-  pendingEdit: ProductPendingEditInfo | null,
-  editState: 'EDIT_APPROVAL_PENDING' | null,
-  lastEditRejectionReason?: string
-): void {
-  if (typeof window === 'undefined' || !productId) return;
-  try {
-    const currentAdmin = getStoredAdminProducts();
-    let changed = false;
-    const nextAdmin = currentAdmin.map((ap) => {
-      if (ap.id !== productId && ap.shortSku !== productId && ap.fullSku !== productId) {
-        return ap;
-      }
-      changed = true;
-      return {
-        ...ap,
-        editState,
-        pendingEdit,
-        lastEditRejectionReason,
-      };
-    });
-    if (changed) {
-      localStorage.setItem(STORAGE_KEY_PRODUCTS, JSON.stringify(nextAdmin));
-      window.dispatchEvent(
-        new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'MerchantContext' } })
-      );
-    }
-  } catch {
-    // ignore
   }
 }
 
@@ -4793,186 +4027,5 @@ export async function fetchOrdersFromDatabase(params?: {
       throw err instanceof Error ? err : new Error('Unable to reach Fulfillio API server.');
     }
     return [];
-  }
-}
-
-/**
- * When Admin cancels an order in Orders Pipeline:
- * Restores variant & product stock and appends a RESTOCK proof movement to the Stock Ledger.
- */
-export function restoreOrderStockAndLogLedger(
-  order: WarehousePipelineOrder | { id: string; qty: number; sku?: string; productTitle?: string; color?: string; size?: string; bin?: string; items?: any[] }
-): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const cleanOrderId = (order.id || '').replace(/^#/, '').trim();
-    const adminProducts = getStoredAdminProducts();
-
-    const itemsToRestore: Array<{ sku: string; title: string; color: string; size: string; qty: number; bin: string }> = [];
-    if ('items' in order && order.items && order.items.length > 0) {
-      order.items.forEach((it) => {
-        itemsToRestore.push({
-          sku: it.sku,
-          title: it.title,
-          color: it.color || 'Standard',
-          size: it.size || 'Standard',
-          qty: it.qty || 1,
-          bin: it.bin || 'A-01-01',
-        });
-      });
-    } else {
-      itemsToRestore.push({
-        sku: order.sku || 'SKU-001',
-        title: order.productTitle || 'Product',
-        color: order.color || 'Standard',
-        size: order.size || 'Standard',
-        qty: order.qty || 1,
-        bin: order.bin || 'A-01-01',
-      });
-    }
-
-    let modifiedAdmin = false;
-    const nextAdminProducts = adminProducts.map((ap) => {
-      let prodModified = false;
-      let newApStock = ap.stock;
-      let newApReserved = ap.reserved;
-      const updatedVariants = (ap.variantsList || []).map((v) => {
-        const match = itemsToRestore.find(
-          (it) =>
-            (it.sku && v.variantSku.toUpperCase() === it.sku.toUpperCase()) ||
-            (it.color &&
-              it.size &&
-              (v.color || '').toLowerCase().includes(it.color.toLowerCase()) &&
-              (v.size || '').toLowerCase().includes(it.size.toLowerCase()))
-        );
-        if (match) {
-          prodModified = true;
-          const prevVarStock = v.stock;
-          const newVarStock = v.stock + match.qty;
-          appendStockLedgerRecord({
-            type: 'RESTOCK',
-            merchantCode: ap.merchantCode || 'UNKNOWN',
-            merchantName: ap.merchantName || 'Unknown Merchant',
-            productId: ap.id,
-            productTitle: `${ap.title} (${[match.color, match.size].filter(Boolean).join(' · ')})`,
-            sku: v.variantSku || match.sku,
-            deltaQty: match.qty,
-            previousStock: prevVarStock,
-            newStock: newVarStock,
-            binCode: ap.binCode || 'A-01-01',
-            referenceDocType: 'INTERNAL_AUDIT',
-            referenceNumber: cleanOrderId,
-            notes: `Stock released from cancelled order #${cleanOrderId} (+${match.qty} units restored to available)`,
-            operator: 'Warehouse Admin / Order Cancel',
-          });
-          return { ...v, stock: newVarStock };
-        }
-        return v;
-      });
-
-      const prodMatch = itemsToRestore.find(
-        (it) =>
-          it.sku &&
-          (ap.fullSku.toUpperCase() === it.sku.toUpperCase() ||
-            ap.shortSku.toUpperCase() === it.sku.toUpperCase() ||
-            it.sku.toUpperCase().includes(ap.fullSku.toUpperCase()))
-      );
-
-      if (prodMatch) {
-        prodModified = true;
-        newApStock = ap.stock + prodMatch.qty;
-        newApReserved = Math.max(0, (ap.reserved || 0) - prodMatch.qty);
-        if (updatedVariants.length === 0) {
-          appendStockLedgerRecord({
-            type: 'RESTOCK',
-            merchantCode: ap.merchantCode || 'UNKNOWN',
-            merchantName: ap.merchantName || 'Unknown Merchant',
-            productId: ap.id,
-            productTitle: ap.title,
-            sku: ap.fullSku,
-            deltaQty: prodMatch.qty,
-            previousStock: ap.stock,
-            newStock: newApStock,
-            binCode: ap.binCode || 'A-01-01',
-            referenceDocType: 'INTERNAL_AUDIT',
-            referenceNumber: cleanOrderId,
-            notes: `Stock released from cancelled order #${cleanOrderId} (+${prodMatch.qty} units restored to available)`,
-            operator: 'Warehouse Admin / Order Cancel',
-          });
-        }
-      }
-
-      if (prodModified) {
-        modifiedAdmin = true;
-        return {
-          ...ap,
-          stock: newApStock,
-          reserved: newApReserved,
-          variantsList: updatedVariants.length > 0 ? updatedVariants : ap.variantsList,
-        };
-      }
-      return ap;
-    });
-
-    if (modifiedAdmin) {
-      localStorage.setItem(STORAGE_KEY_PRODUCTS, JSON.stringify(nextAdminProducts));
-    }
-
-    // Also restore in Merchant products
-    const directory = getStoredMerchantDirectory();
-    const codes = ['MC-101', ...directory.map((m) => m.merchantCode.toUpperCase())];
-    for (const code of codes) {
-      const mProducts = getStoredMerchantProductsForCode(code);
-      let mModified = false;
-      const nextMProducts = mProducts.map((mp) => {
-        let pMod = false;
-        let newStock = mp.stock;
-        let newReserved = mp.reserved;
-        const nextVariants = (mp.variantsList || []).map((mv) => {
-          const match = itemsToRestore.find(
-            (it) =>
-              (it.sku && mv.variantSku.toUpperCase() === it.sku.toUpperCase()) ||
-              (it.color &&
-                it.size &&
-                (mv.color || '').toLowerCase() === it.color.toLowerCase() &&
-                (mv.size || '').toLowerCase() === it.size.toLowerCase())
-          );
-          if (match) {
-            pMod = true;
-            return { ...mv, stock: mv.stock + match.qty };
-          }
-          return mv;
-        });
-
-        const prodMatch = itemsToRestore.find(
-          (it) =>
-            it.sku &&
-            (mp.sku.toUpperCase() === it.sku.toUpperCase() ||
-              it.sku.toUpperCase().includes(mp.sku.toUpperCase()))
-        );
-        if (prodMatch) {
-          pMod = true;
-          newStock = mp.stock + prodMatch.qty;
-          newReserved = Math.max(0, (mp.reserved || 0) - prodMatch.qty);
-        }
-
-        if (pMod) {
-          mModified = true;
-          return {
-            ...mp,
-            stock: newStock,
-            reserved: newReserved,
-            variantsList: nextVariants.length > 0 ? nextVariants : mp.variantsList,
-          };
-        }
-        return mp;
-      });
-
-      if (mModified) {
-        localStorage.setItem(getMerchantProductsKey(code), JSON.stringify(nextMProducts));
-      }
-    }
-  } catch (err) {
-    console.warn('[Sync] Failed to restore stock & log ledger:', err);
   }
 }

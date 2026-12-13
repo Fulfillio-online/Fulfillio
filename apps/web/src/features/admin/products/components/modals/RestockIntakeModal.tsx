@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { CheckCircle2, ArrowRight, Minus, Plus, Truck, AlertTriangle } from 'lucide-react';
+import { CheckCircle2, ArrowRight, Minus, Plus, Truck } from 'lucide-react';
 import { Modal } from '@/components/admin/AdminModal';
 import { InboundStockReplenishment, WarehouseBin } from '../../types';
 

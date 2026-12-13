@@ -8,13 +8,10 @@ import {
   Package,
   CheckCircle2,
   XCircle,
-  Boxes,
   FileText,
   Layers,
   ArrowRight,
-  TrendingUp,
   ShieldCheck,
-  Search,
 } from 'lucide-react';
 import {
   ReturnStatus,
@@ -46,7 +43,7 @@ export function WarehouseReturnsManager({
   const [ledgerEntries, setLedgerEntries] = useState<RecoveryLedgerEntry[]>([]);
   const [availableBins, setAvailableBins] = useState<string[]>(['A-01-01']);
   const [merchantsList, setMerchantsList] = useState<Array<{ code: string; name: string }>>([]);
-  const [liveProducts, setLiveProducts] = useState<WarehouseProductItem[]>([]);
+  const [liveProducts] = useState<WarehouseProductItem[]>([]);
   const [scanInput, setScanInput] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | ReturnStatus>('ALL');
   const [merchantFilter, setMerchantFilter] = useState<string>('ALL');
@@ -249,10 +246,6 @@ export function WarehouseReturnsManager({
     } finally {
       setRestockingId(null);
     }
-  };
-
-  const persistReturns = (updated: WarehouseReturnRecord[]) => {
-    setReturnsList(updated);
   };
 
   const getLiveStockForSku = (fullSku: string, fallback: number): number => {

@@ -2,7 +2,7 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { Truck, FileText, ChevronRight, CheckCircle2, Boxes } from 'lucide-react';
+import { Truck, FileText, ChevronRight, CheckCircle2 } from 'lucide-react';
 
 export function FulfillmentHubCard() {
   return (

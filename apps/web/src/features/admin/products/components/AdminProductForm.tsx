@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
-  Package,
   UploadCloud,
   Check,
   Plus,
@@ -15,12 +14,8 @@ import {
   Sparkle,
   Apple,
   Box,
-  Building2,
-  RefreshCw,
   Copy,
   ChevronDown,
-  X,
-  Star,
 } from 'lucide-react';
 import { WarehouseBin, WarehouseProductItem } from '../types';
 import { INITIAL_BINS, INITIAL_PRODUCTS, STORAGE_KEY_BINS, STORAGE_KEY_PRODUCTS } from '../mockData';
@@ -51,7 +46,6 @@ export function AdminProductForm() {
   const [title, setTitle] = useState('');
   const [masterSku, setMasterSku] = useState('MC-101-PRD-101');
   const [category, setCategory] = useState<'Apparel' | 'Footwear' | 'Electronics' | 'Accessories' | 'Beauty' | 'Grocery'>('Apparel');
-  const [subcategory, setSubcategory] = useState('Hoodie');
   const [description, setDescription] = useState('');
   const [declaredValue, setDeclaredValue] = useState<string>('1250');
 
@@ -70,34 +64,23 @@ export function AdminProductForm() {
   ]);
 
   // Sizes
-  const [allSizes, setAllSizes] = useState<string[]>(['S', 'M', 'L', 'XL', 'XXL']);
-  const [customSizeInputs, setCustomSizeInputs] = useState<Record<string, string>>({});
+  const [allSizes] = useState<string[]>(['S', 'M', 'L', 'XL', 'XXL']);
 
   // Type-specific attributes
-  const [electronicStorages, setElectronicStorages] = useState<string[]>(['64GB', '128GB', '256GB']);
-  const [newStorageInput, setNewStorageInput] = useState('');
+  const [electronicStorages] = useState<string[]>(['64GB', '128GB', '256GB']);
 
-  const [beautyVolumes, setBeautyVolumes] = useState<string[]>(['30ml', '50ml', '100ml']);
-  const [newVolumeInput, setNewVolumeInput] = useState('');
+  const [beautyVolumes] = useState<string[]>(['30ml', '50ml', '100ml']);
 
-  const [groceryPacks, setGroceryPacks] = useState<string[]>(['500g', '1kg', '2kg']);
-  const [newPackInput, setNewPackInput] = useState('');
+  const [groceryPacks] = useState<string[]>(['500g', '1kg', '2kg']);
 
   // Bulk stock & variants
   const [bulkStockValue, setBulkStockValue] = useState<string>('20');
   const [variantStockMap, setVariantStockMap] = useState<Record<string, number>>({});
-  const [excludedVariantIds, setExcludedVariantIds] = useState<string[]>([]);
-  const [standardStock, setStandardStock] = useState('50');
+  const [excludedVariantIds] = useState<string[]>([]);
+  const [standardStock] = useState('50');
 
   // Image
   const [imageUrl, setImageUrl] = useState('');
-
-  // Features
-  const [features, setFeatures] = useState<string[]>([
-    'Verified warehouse stock',
-    'Intake QA inspected',
-  ]);
-  const [newFeatureText, setNewFeatureText] = useState('');
 
   // Toast
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -225,16 +208,6 @@ export function AdminProductForm() {
         return { ...c, sizes: nextSizes };
       })
     );
-  };
-
-  const handleAddFeature = () => {
-    if (!newFeatureText.trim()) return;
-    setFeatures([...features, newFeatureText.trim()]);
-    setNewFeatureText('');
-  };
-
-  const handleRemoveFeature = (idx: number) => {
-    setFeatures(features.filter((_, i) => i !== idx));
   };
 
   // Generate dynamic variants

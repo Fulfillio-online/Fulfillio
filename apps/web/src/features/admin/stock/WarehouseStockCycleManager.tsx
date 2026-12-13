@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { Plus, CheckCircle2, ShieldCheck, SlidersHorizontal } from 'lucide-react';
-import { StockAdjustmentType, StockAuditLogItem } from './types';
+import { StockAuditLogItem } from './types';
 import { INITIAL_AUDIT_LOG, STORAGE_KEY_STOCK_AUDIT } from './mockData';
 import {
   StockMovementRecord,

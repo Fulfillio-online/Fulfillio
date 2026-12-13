@@ -9,14 +9,10 @@ import {
   XCircle,
   MapPin,
   Clock,
-  Layers,
-  Search,
   RotateCcw,
-  SlidersHorizontal,
   ChevronLeft,
   ChevronRight,
   ShieldCheck,
-  FileText,
   AlertCircle,
   ArrowUpRight,
 } from 'lucide-react';
@@ -25,14 +21,11 @@ import {
   InboundStockReplenishment,
   StockWithdrawalRequest,
   WarehouseBin,
-  WarehouseProductItem,
 } from '@/features/admin/products/types';
 import {
-  INITIAL_PRODUCTS,
   INITIAL_BINS,
   INITIAL_STOCK_REPLENISHMENTS,
   INITIAL_STOCK_WITHDRAWALS,
-  STORAGE_KEY_PRODUCTS,
   STORAGE_KEY_BINS,
   STORAGE_KEY_STOCK_REQUESTS,
   STORAGE_KEY_STOCK_WITHDRAWALS,
@@ -65,7 +58,6 @@ export function WarehouseInboundManager() {
   const [withdrawals, setWithdrawals] = useState<StockWithdrawalRequest[]>(
     INITIAL_STOCK_WITHDRAWALS
   );
-  const [products, setProducts] = useState<WarehouseProductItem[]>(INITIAL_PRODUCTS);
   const [bins, setBins] = useState<WarehouseBin[]>(INITIAL_BINS);
 
   // Filters
@@ -74,7 +66,7 @@ export function WarehouseInboundManager() {
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED'>('ALL');
 
   // Pagination
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize] = useState(10);
   const [currentPage, setCurrentPage] = useState(1);
 
   // Modals
@@ -103,11 +95,6 @@ export function WarehouseInboundManager() {
       if (savedWiths) {
         const parsed = JSON.parse(savedWiths);
         if (Array.isArray(parsed) && parsed.length > 0) localWithdrawals = parsed;
-      }
-      const savedProds = localStorage.getItem(STORAGE_KEY_PRODUCTS);
-      if (savedProds) {
-        const parsed = JSON.parse(savedProds);
-        if (Array.isArray(parsed) && parsed.length > 0) setProducts(parsed);
       }
       const savedBins = localStorage.getItem(STORAGE_KEY_BINS);
       if (savedBins) {

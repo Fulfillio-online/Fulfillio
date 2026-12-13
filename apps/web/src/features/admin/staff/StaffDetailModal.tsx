@@ -4,7 +4,6 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   Activity,
-  Box,
   Clock,
   ExternalLink,
   Mail,
@@ -13,7 +12,6 @@ import {
   Phone,
   Printer,
   Truck,
-  UserMinus,
   Warehouse,
 } from 'lucide-react';
 import { Modal } from '@/components/admin/AdminModal';
@@ -49,7 +47,6 @@ export function StaffDetailModal({
   onClose,
   staff,
   onEdit,
-  onOrderUnassigned,
 }: StaffDetailModalProps) {
   const [detail, setDetail] = useState<StaffProfileDetailResponse | null>(null);
   const [loading, setLoading] = useState(false);

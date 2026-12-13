@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
-import { SlidersHorizontal, Package, RefreshCw, AlertCircle, Check, ArrowRight } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { RefreshCw, Check, ArrowRight } from 'lucide-react';
 import { Modal } from '@/components/admin/AdminModal';
 import { WarehouseProductItem } from '../../types';
 

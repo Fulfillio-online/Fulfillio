@@ -32,27 +32,6 @@ export function generateDigitalProofHash(seed: string): string {
 
 export const MERCHANTS: MerchantInfo[] = [];
 
-export function createProductSvgDataUri(
-  bgStart: string,
-  bgEnd: string,
-  accent: string,
-  label: string,
-  _iconType:
-    | 'hoodie'
-    | 'polo'
-    | 'jacket'
-    | 'bag'
-    | 'tee'
-    | 'cargo'
-    | 'boots'
-    | 'sneakers'
-    | 'earbuds'
-    | 'watch'
-): string {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120"><rect width="120" height="120" rx="20" fill="${bgStart}"/><text x="60" y="64" text-anchor="middle" fill="${accent}" font-family="monospace" font-weight="700" font-size="14">${label}</text></svg>`;
-  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-}
-
 export const PRESET_THUMBNAILS: ProductPresetThumbnail[] = [];
 export const INITIAL_BINS: WarehouseBin[] = [];
 export const INITIAL_PRODUCTS: WarehouseProductItem[] = [];

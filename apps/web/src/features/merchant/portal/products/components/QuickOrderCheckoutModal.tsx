@@ -9,12 +9,8 @@ import {
   Phone,
   MapPin,
   Truck,
-  CreditCard,
   FileText,
-  DollarSign,
   AlertCircle,
-  CheckCircle,
-  ChevronDown,
   Loader2,
 } from 'lucide-react';
 import { MerchantOrderItem, OrderLineItem, ResellerMemo } from '../../types';
@@ -50,7 +46,6 @@ export function QuickOrderCheckoutModal({
   cartItems,
   memos,
   merchantStoreName,
-  merchantCode,
   initialMemoCode,
   baseHandlingFee = 45,
   onUpdateItemPrice,

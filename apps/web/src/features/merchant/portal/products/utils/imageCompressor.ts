@@ -104,29 +104,6 @@ export async function compressThumbnail(file: File): Promise<string> {
 }
 
 /**
- * Safe localStorage setter that prevents unhandled QuotaExceededError
- */
-export function safeSetLocalStorage(key: string, value: string): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    localStorage.setItem(key, value);
-    return true;
-  } catch (err: any) {
-    console.warn(`[safeSetLocalStorage] Quota error on "${key}", attempting cleanup:`, err?.message);
-    try {
-      // Clear transient caches if quota exceeded
-      localStorage.removeItem('fulfillio_temp_cache');
-      localStorage.removeItem('fulfillio_draft_cache');
-      localStorage.setItem(key, value);
-      return true;
-    } catch (e2) {
-      console.error(`[safeSetLocalStorage] Failed to persist "${key}" even after cleanup:`, e2);
-      return false;
-    }
-  }
-}
-
-/**
  * High-quality preset samples for instant 1-click test photos
  */
 export const SAMPLE_PRODUCT_PRESETS = [

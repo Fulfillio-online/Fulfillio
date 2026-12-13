@@ -18,8 +18,8 @@ export class BillingService {
   private readonly financeAnalyticsService: BillingFinanceAnalyticsService;
 
   constructor(
-    private readonly repository: BillingRepository,
-    private readonly prisma: PrismaService,
+    repository: BillingRepository,
+    prisma: PrismaService,
     @Optional() earningsService?: BillingEarningsService,
     @Optional() payoutsService?: BillingPayoutsService,
     @Optional() financeAnalyticsService?: BillingFinanceAnalyticsService,

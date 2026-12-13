@@ -5,12 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { createHash } from 'crypto';
-import {
-  OrderEarningStatus,
-  PayoutRequestDto,
-  PayoutRequestStatus,
-  UserRole,
-} from '@fulfillio/contracts';
+import { UserRole } from '@fulfillio/contracts';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BillingRepository } from './billing.repository';
 import { BillingEarningsService } from './billing-earnings.service';

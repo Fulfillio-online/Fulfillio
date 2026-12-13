@@ -5,7 +5,6 @@ import Link from 'next/link';
 import {
   RotateCcw,
   XCircle,
-  Package,
   Layers,
   FileText,
   Search,
@@ -15,11 +14,9 @@ import {
   CheckCircle2,
   Clock,
   ArrowRight,
-  TrendingUp,
   AlertTriangle,
   MapPin,
   ExternalLink,
-  Hash,
   Truck,
   Boxes,
 } from 'lucide-react';
@@ -49,8 +46,6 @@ type MerchantTabMode = 'ALL' | 'CANCELLED' | 'RETURNS' | 'STOCK_LEDGER' | 'INITI
 
 export function MerchantReturnsTab({
   profile,
-  orders,
-  products,
   onTriggerToast,
 }: MerchantReturnsTabProps) {
   const [activeTab, setActiveTab] = useState<MerchantTabMode>('ALL');

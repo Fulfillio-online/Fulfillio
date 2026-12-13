@@ -14,7 +14,6 @@ import {
   User,
   X,
   LogOut,
-  ShieldCheck,
   RotateCcw,
 } from 'lucide-react';
 import { MerchantProfileData, MerchantTab } from '../types';
@@ -31,7 +30,6 @@ interface MerchantSidebarProps {
 export function MerchantSidebar({
   activeTab,
   onSelectTab,
-  profile,
   isMobileOpen,
   onCloseMobile,
 }: MerchantSidebarProps) {

@@ -1,15 +1,12 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Search, ChevronDown, ArrowUpDown, LayoutGrid, List, CheckSquare } from 'lucide-react';
+import { Search, ArrowUpDown, LayoutGrid, List, CheckSquare } from 'lucide-react';
 import { ProductToolbarProps, ProductSortOption } from '../types';
 
 export function ProductToolbar({
   searchQuery,
   onSearchChange,
-  selectedCategory,
-  onCategoryChange,
-  categories,
   sortOption,
   onSortChange,
   viewMode,

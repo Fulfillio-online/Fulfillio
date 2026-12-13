@@ -2,7 +2,7 @@
 
 import React from 'react';
 import Image from 'next/image';
-import { Trash2, X, Package, FileText, CheckCircle2 } from 'lucide-react';
+import { Trash2, X, Package, FileText } from 'lucide-react';
 import { MerchantProductItem } from '../../types';
 
 interface DeleteConfirmModalProps {

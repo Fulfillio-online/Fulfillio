@@ -1,1 +1,0 @@
-export { MerchantProfileTab } from '../../profile';

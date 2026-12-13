@@ -66,8 +66,6 @@ export function PipelineFiltersBar({
   binOptions = [],
   myAssignedBins = [],
   staffFilter = 'ALL',
-  onStaffFilterChange,
-  staffOptions = [],
   onResetFilters,
   selectedOrders,
   onPrintPickSheet,

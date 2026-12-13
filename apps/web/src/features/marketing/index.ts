@@ -1,5 +1,3 @@
-export * from './types';
-
 // Home page
 export * from './home/HomeHeader';
 export * from './home/HomeHero';

@@ -7,10 +7,6 @@ import {
   Search,
   CheckCircle2,
   Clock,
-  AlertTriangle,
-  Boxes,
-  MapPin,
-  ExternalLink,
 } from 'lucide-react';
 import { MerchantAsnRecord, MerchantProductItem } from '../../types';
 import { CreateInboundAsnModal } from '../modals/CreateInboundAsnModal';

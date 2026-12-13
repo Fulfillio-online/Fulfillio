@@ -10,7 +10,6 @@ import {
   Check,
   Copy,
   CheckCircle2,
-  ShieldCheck,
 } from 'lucide-react';
 import { StoreProfileData } from '../types';
 import { VerificationStatusBadge } from '@/components/ui';

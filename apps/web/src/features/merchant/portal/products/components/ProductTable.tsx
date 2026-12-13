@@ -9,7 +9,6 @@ import {
   Trash2,
   MoreVertical,
   Layers,
-  FileText,
   Eye,
   CheckSquare,
   Square,
@@ -90,9 +89,6 @@ export function ProductTable({
   onToggleSelectAll,
   onToggleStatus,
   onManageStock,
-  onViewDetails,
-  onEditProduct,
-  onRequestEdit,
   onViewPendingEdit,
   onCancelPendingEdit,
   onPrintBarcode,
@@ -201,11 +197,7 @@ export function ProductTable({
     const isPendingApproval =
       !isDraft && !isRejected && isPendingApprovalProductItem(p);
     const isAwaitingStock = isApprovedAwaitingStockProductItem(p);
-    const isStockStored = isStockStoredProductItem(p);
-    const isEditAllowed = (p as any).editState === "EDIT_ALLOWED";
     const isEditPending = (p as any).editState === "EDIT_APPROVAL_PENDING";
-    const isEditAccessRequested =
-      (p as any).editState === "EDIT_ACCESS_REQUESTED";
     const isSuspended = Boolean((p as any).isSuspended);
 
     const manageStockItem = !isSuspended ? (
@@ -566,8 +558,6 @@ export function ProductTable({
               !isDraft && !isRejected && isPendingApprovalProductItem(p);
             const isFirstTimePending =
               !isDraft && !isRejected && isFirstTimePendingApprovalItem(p);
-            const isPublishPendingFromDraft =
-              !isDraft && !isRejected && isPublishPendingFromDraftItem(p);
             const isAwaitingStock = isApprovedAwaitingStockProductItem(p);
             const isSuspended = Boolean((p as any).isSuspended);
             const isEditPending = (p as any).editState === "EDIT_APPROVAL_PENDING";
@@ -792,11 +782,6 @@ export function ProductTable({
               const isRejected = p.status === "REJECTED";
               const isPendingApproval =
                 !isDraft && !isRejected && isPendingApprovalProductItem(p);
-              const isFirstTimePending =
-                !isDraft && !isRejected && isFirstTimePendingApprovalItem(p);
-              const isPublishPendingFromDraft =
-                !isDraft && !isRejected && isPublishPendingFromDraftItem(p);
-              const isAwaitingStock = false;
               const isSuspended = Boolean((p as any).isSuspended);
               const isEditPending = (p as any).editState === "EDIT_APPROVAL_PENDING";
               const isOutOfStock =

@@ -11,7 +11,6 @@ export * from './components/ProductForm';
 export * from './components/ProductDetailsView';
 export * from './modals/ManageStockModal';
 export * from './modals/DeleteConfirmModal';
-export * from './modals/ProductDetailsModal';
 export * from './components/ColorPickerInput';
 export * from './components/ProductThumbnail';
 export * from './utils/imageCompressor';

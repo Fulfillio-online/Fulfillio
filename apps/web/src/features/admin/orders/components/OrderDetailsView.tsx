@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -23,12 +23,10 @@ import {
   RotateCcw,
   Boxes,
   ShieldCheck,
-  ChevronRight,
   ChevronDown,
   ChevronUp,
   Copy,
   Check,
-  ExternalLink,
   PhoneCall,
   CreditCard,
   AlertCircle,
@@ -45,7 +43,6 @@ import { staffApi, getCachedStaffDirectory } from '@/lib/api/staffApi';
 import type { StaffProfileDto } from '@fulfillio/contracts';
 import {
   CourierPartner,
-  OrderStage,
   OrderStaffActivityEntry,
   PendingConfirmationAction,
   WarehousePipelineOrder,

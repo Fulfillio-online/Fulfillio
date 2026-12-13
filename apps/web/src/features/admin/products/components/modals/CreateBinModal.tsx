@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Layers, X } from 'lucide-react';
 import { Modal } from '@/components/admin/AdminModal';
 import { WarehouseBin } from '../../types';
 

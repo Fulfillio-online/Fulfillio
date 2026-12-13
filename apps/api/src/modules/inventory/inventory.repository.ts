@@ -20,7 +20,7 @@ export class InventoryRepository {
   private readonly stockRequestRepo: StockRequestRepository;
 
   constructor(
-    private readonly prisma: PrismaService,
+    prisma: PrismaService,
     @Optional() productRepo?: ProductRepository,
     @Optional() stockReservationRepo?: StockReservationRepository,
     @Optional() lifecycleRepo?: InventoryLifecycleRepository,

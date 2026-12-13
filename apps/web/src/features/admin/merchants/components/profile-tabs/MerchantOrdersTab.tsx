@@ -3,9 +3,6 @@ import {
   Search,
   Calendar,
   RotateCcw,
-  Truck,
-  RotateCcw as ResetIcon,
-  Package,
 } from 'lucide-react';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import {

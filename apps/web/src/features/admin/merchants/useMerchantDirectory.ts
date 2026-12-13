@@ -14,7 +14,6 @@ import {
   ALL_PRODUCTS,
   ALL_ORDERS,
   ALL_MEMOS,
-  STORAGE_KEY,
 } from './mockData';
 import {
   addAdminCatalogProductForMerchant,
@@ -214,10 +213,6 @@ export function useMerchantDirectory() {
       const old = prev.find((o) => o.id === p.id);
       return old && old.barcode && p.barcode !== old.barcode ? { ...p, barcode: old.barcode } : p;
     });
-  };
-
-  const readLocalMerchants = (): MerchantRecord[] | null => {
-    return null;
   };
 
   const productsRef = useRef<MerchantProductItem[]>(ALL_PRODUCTS);
