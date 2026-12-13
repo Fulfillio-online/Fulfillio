@@ -4,7 +4,11 @@ import React, { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { AdminSidebar } from '@/components/admin/AdminSidebar';
 import { AdminHeader } from '@/components/admin/AdminHeader';
-import { ensurePortalSessionFresh, isAdminLoggedIn } from '@/lib/warehouseSync';
+import {
+  ensurePortalSessionFresh,
+  isAdminLoggedIn,
+  purgeStalePortalCachesIfNeeded,
+} from '@/lib/warehouseSync';
 
 interface AdminLayoutProps {
   children: React.ReactNode;
@@ -18,6 +22,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
   const isLoginRoute = pathname === '/admin/login' || Boolean(pathname?.startsWith('/admin/login'));
 
   useEffect(() => {
+    purgeStalePortalCachesIfNeeded();
     if (isLoginRoute) {
       setAuthChecked(true);
       return;

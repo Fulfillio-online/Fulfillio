@@ -56,7 +56,6 @@ const IsolatedPrintPortal = dynamic(
 );
 import {
   reconcileAdminOrdersWithMerchant,
-  refreshLocalOrderBinsFromCatalog,
   syncAdminOrdersToMerchant,
   fetchOrdersFromDatabase,
   updateOrderStatusInDatabase,
@@ -240,19 +239,12 @@ export function OrdersPipelineManager({
         }
         let reconciled = reconcileAdminOrdersWithMerchant(baseOrders);
 
-        // Fetch latest orders from PostgreSQL database
+        // Fetch latest orders from PostgreSQL database (authoritative when request succeeds)
         try {
-          const dbOrders = await fetchOrdersFromDatabase({ limit: 500 });
+          const dbOrders = await fetchOrdersFromDatabase({ limit: 500, throwOnError: true });
           if (isCancelled) return;
-          if (dbOrders && dbOrders.length > 0) {
-            const merged = [...dbOrders];
-            for (const r of reconciled) {
-              const rClean = (r.id || '').replace(/^#/, '');
-              if (!merged.some((m) => m.id === r.id || m.id === rClean)) {
-                merged.push(refreshLocalOrderBinsFromCatalog(r));
-              }
-            }
-            reconciled = merged;
+          if (Array.isArray(dbOrders)) {
+            reconciled = dbOrders;
             localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(reconciled));
           } else if (isBackgroundRefresh) {
             return;

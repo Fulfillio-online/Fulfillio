@@ -231,6 +231,32 @@ export function AllOrdersManager({
       const endBound = toLocalBoundaryDate(toDate, true);
 
       try {
+        const dbOrders = await fetchOrdersFromDatabase({
+          dateFrom: startBound ? startBound.toISOString() : undefined,
+          dateTo: endBound ? endBound.toISOString() : undefined,
+          limit: 500,
+          throwOnError: true,
+        });
+
+        if (isCancelled) return;
+
+        const sorted = [...(Array.isArray(dbOrders) ? dbOrders : [])].sort((a, b) => {
+          const da = parseOrderDate(a)?.getTime() || 0;
+          const db = parseOrderDate(b)?.getTime() || 0;
+          return db - da;
+        });
+
+        setOrders(sorted);
+        if (!startBound && !endBound) {
+          try {
+            localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(sorted));
+          } catch {
+            // ignore localStorage write errors
+          }
+        }
+      } catch (err) {
+        console.warn('[AllOrdersManager] DB fetch failed, falling back to local cache:', err);
+        if (isCancelled) return;
         let baseOrders = INITIAL_PIPELINE_ORDERS;
         try {
           const stored = localStorage.getItem(STORAGE_KEY_ORDERS);
@@ -244,38 +270,20 @@ export function AllOrdersManager({
           // ignore localStorage read errors
         }
         const reconciled = reconcileAdminOrdersWithMerchant(baseOrders);
-
-        const dbOrders = await fetchOrdersFromDatabase({
-          dateFrom: startBound ? startBound.toISOString() : undefined,
-          dateTo: endBound ? endBound.toISOString() : undefined,
-          limit: 500,
+        const filtered = reconciled.filter((r) => {
+          if (!startBound && !endBound) return true;
+          const parsed = parseOrderDate(r);
+          if (!parsed) return false;
+          if (startBound && parsed < startBound) return false;
+          if (endBound && parsed > endBound) return false;
+          return true;
         });
-
-        if (isCancelled) return;
-
-        const merged: WarehousePipelineOrder[] = [...dbOrders];
-        for (const r of reconciled) {
-          const rClean = (r.id || '').replace(/^#/, '');
-          if (merged.some((m) => m.id === r.id || m.id === rClean)) continue;
-
-          if (startBound || endBound) {
-            const parsed = parseOrderDate(r);
-            if (!parsed) continue;
-            if (startBound && parsed < startBound) continue;
-            if (endBound && parsed > endBound) continue;
-          }
-          merged.push(r);
-        }
-
-        merged.sort((a, b) => {
+        filtered.sort((a, b) => {
           const da = parseOrderDate(a)?.getTime() || 0;
           const db = parseOrderDate(b)?.getTime() || 0;
           return db - da;
         });
-
-        setOrders(merged);
-      } catch (err) {
-        console.warn('[AllOrdersManager] Failed to load orders:', err);
+        setOrders(filtered);
       } finally {
         if (!isCancelled) {
           setIsLoading(false);

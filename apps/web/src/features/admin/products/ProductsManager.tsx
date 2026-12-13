@@ -285,7 +285,7 @@ export function ProductsManager({
         authorizedPortalFetch(`${API_BASE}/inventory/products`, { portal: 'admin' })
           .then((res) => (res.ok ? res.json() : null))
           .then((backendProds) => {
-            if (backendProds && Array.isArray(backendProds) && backendProds.length > 0) {
+            if (Array.isArray(backendProds)) {
               const mappedBackend: WarehouseProductItem[] = backendProds.map((p: any) => {
                 const variants = p.variants || [];
                 const rawProdStatus = String(p.status || p.lifecycleStatus || '').trim().toUpperCase();

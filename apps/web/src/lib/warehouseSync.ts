@@ -43,6 +43,47 @@ export const STORAGE_KEY_ACTIVE_MERCHANT_SESSION = 'fulfillio_active_merchant_se
 export const STORAGE_KEY_ADMIN_REFRESH_TOKEN = 'fulfillio_admin_refresh_token';
 export const STORAGE_KEY_MERCHANT_REFRESH_TOKEN = 'fulfillio_merchant_refresh_token';
 export const STORAGE_KEY_WORKER_REFRESH_TOKEN = 'fulfillio_worker_refresh_token';
+export const STORAGE_KEY_DATA_CACHE_EPOCH = 'fulfillio_data_cache_epoch';
+const CURRENT_DATA_CACHE_EPOCH = '2026-12-13-clean-v1';
+
+/**
+ * One-time client cache purge for stale localStorage portal data caches
+ * (merchants, products, orders, stock, memos) while strictly preserving
+ * authentication tokens, active sessions, theme, and note designs.
+ */
+export function purgeStalePortalCachesIfNeeded(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (localStorage.getItem(STORAGE_KEY_DATA_CACHE_EPOCH) === CURRENT_DATA_CACHE_EPOCH) {
+      return false;
+    }
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (!key) continue;
+      if (!key.startsWith('fulfillio_')) continue;
+      const lower = key.toLowerCase();
+      if (
+        key === STORAGE_KEY_DATA_CACHE_EPOCH ||
+        lower.includes('token') ||
+        lower.includes('session') ||
+        lower.includes('theme') ||
+        lower.includes('note_design')
+      ) {
+        continue;
+      }
+      keysToRemove.push(key);
+    }
+    for (const key of keysToRemove) {
+      localStorage.removeItem(key);
+    }
+    localStorage.setItem(STORAGE_KEY_DATA_CACHE_EPOCH, CURRENT_DATA_CACHE_EPOCH);
+    clearAllPortalQueryCaches();
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export type PortalKind = 'admin' | 'merchant' | 'worker';
 

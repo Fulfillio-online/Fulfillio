@@ -6,7 +6,11 @@ import { AlertCircle, CheckCircle2, RefreshCw } from 'lucide-react';
 import { MerchantProvider, useMerchant } from '@/features/merchant/portal/MerchantContext';
 import { MerchantSidebar } from '@/features/merchant/portal/components/MerchantSidebar';
 import { MerchantHeader } from '@/features/merchant/portal/components/MerchantHeader';
-import { ensurePortalSessionFresh, isMerchantLoggedIn } from '@/lib/warehouseSync';
+import {
+  ensurePortalSessionFresh,
+  isMerchantLoggedIn,
+  purgeStalePortalCachesIfNeeded,
+} from '@/lib/warehouseSync';
 
 function MerchantLayoutInner({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -30,6 +34,7 @@ function MerchantLayoutInner({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     const verifySession = async () => {
       if (typeof window === 'undefined') return;
+      purgeStalePortalCachesIfNeeded();
       if (!isMerchantLoggedIn()) {
         router.replace('/login?role=merchant');
         return;
@@ -117,6 +122,10 @@ export default function MerchantLayout({ children }: { children: React.ReactNode
   const pathname = usePathname();
   const isLoginRoute =
     pathname === '/merchant/login' || Boolean(pathname?.startsWith('/merchant/login'));
+
+  useEffect(() => {
+    purgeStalePortalCachesIfNeeded();
+  }, []);
 
   if (isLoginRoute) {
     return <>{children}</>;

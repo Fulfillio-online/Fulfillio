@@ -10,7 +10,12 @@ import {
   ThermalMemoModal,
   useWms,
 } from '@/features/wms';
-import { ensurePortalSessionFresh, isAdminLoggedIn, isWorkerLoggedIn } from '@/lib/warehouseSync';
+import {
+  ensurePortalSessionFresh,
+  isAdminLoggedIn,
+  isWorkerLoggedIn,
+  purgeStalePortalCachesIfNeeded,
+} from '@/lib/warehouseSync';
 import { CheckCircle2 } from 'lucide-react';
 
 function WmsLayoutInner({ children }: { children: React.ReactNode }) {
@@ -60,6 +65,7 @@ export default function WmsRootLayout({ children }: { children: React.ReactNode 
   const isLoginRoute = pathname === '/wms/login' || Boolean(pathname?.startsWith('/wms/login'));
 
   useEffect(() => {
+    purgeStalePortalCachesIfNeeded();
     if (isLoginRoute) {
       setAuthChecked(true);
       return;

@@ -14,6 +14,7 @@ import {
   ALL_PRODUCTS,
   ALL_ORDERS,
   ALL_MEMOS,
+  STORAGE_KEY,
 } from './mockData';
 import {
   addAdminCatalogProductForMerchant,
@@ -139,8 +140,8 @@ export function useMerchantDirectory() {
   }, []);
 
   const mergeMerchants = (local: MerchantRecord[], db: MerchantRecord[] | null): MerchantRecord[] => {
-    if (!db || db.length === 0) return local;
-    const merged = db.map((dbItem) => {
+    if (db === null) return local;
+    return db.map((dbItem) => {
       const existing = local.find(
         (p) =>
           p.merchantCode === dbItem.merchantCode ||
@@ -151,34 +152,28 @@ export function useMerchantDirectory() {
       return {
         ...existing,
         ...dbItem,
-        id: existing.id || dbItem.id,
-        storeName: existing.storeName || dbItem.storeName,
+        id: dbItem.id || existing.id,
+        storeName: dbItem.storeName || existing.storeName,
         ownerName:
-          existing.ownerName && existing.ownerName !== 'Store Owner'
-            ? existing.ownerName
-            : dbItem.ownerName || existing.ownerName,
+          dbItem.ownerName && dbItem.ownerName !== 'Store Owner'
+            ? dbItem.ownerName
+            : existing.ownerName || dbItem.ownerName,
         phone:
-          existing.phone && existing.phone !== '01700-000000'
-            ? existing.phone
-            : dbItem.phone || existing.phone,
-        location: existing.location || dbItem.location,
+          dbItem.phone && dbItem.phone !== '01700-000000'
+            ? dbItem.phone
+            : existing.phone || dbItem.phone,
+        location: dbItem.location || existing.location,
         personalAddress: dbItem.personalAddress || existing.personalAddress || '',
         kycData: pickFresherAdminKyc(existing.kycData, dbItem.kycData),
-        joinedDate: existing.joinedDate || dbItem.joinedDate,
-        avatarUrl: existing.avatarUrl || dbItem.avatarUrl,
-        avatarBg: existing.avatarBg || dbItem.avatarBg,
-        avatarInitials: existing.avatarInitials || dbItem.avatarInitials,
+        joinedDate: dbItem.joinedDate || existing.joinedDate,
+        avatarUrl: dbItem.avatarUrl || existing.avatarUrl,
+        avatarBg: dbItem.avatarBg || existing.avatarBg,
+        avatarInitials: dbItem.avatarInitials || existing.avatarInitials,
         payoutAccount: pickFresherAdminPayout(existing.payoutAccount, dbItem.payoutAccount),
         status: dbItem.status || existing.status,
         verified: dbItem.verified !== undefined ? dbItem.verified : existing.verified,
       };
     });
-    for (const existing of local) {
-      if (!merged.some((m) => m.merchantCode === existing.merchantCode || m.email === existing.email)) {
-        merged.push(existing);
-      }
-    }
-    return merged;
   };
 
   const mergeProducts = (
@@ -186,28 +181,24 @@ export function useMerchantDirectory() {
     backend: MerchantProductItem[] | null,
     prev: MerchantProductItem[],
   ): MerchantProductItem[] => {
-    const combined = [...local];
-    if (backend && backend.length > 0) {
-      for (const bp of backend) {
-        const idx = combined.findIndex((cp) => cp.id === bp.id || cp.sku === bp.sku);
-        if (idx >= 0) {
-          const existing = combined[idx];
-          const isDraft =
-            bp.status === 'DRAFT' ||
-            Boolean(bp.isDraft) ||
-            existing.status === 'DRAFT' ||
-            Boolean(existing.isDraft);
-          combined[idx] = {
-            ...existing,
-            ...bp,
-            isDraft,
-            status: isDraft ? 'DRAFT' : bp.status || existing.status,
-          };
-        } else {
-          combined.unshift(bp);
-        }
-      }
-    }
+    const combined: MerchantProductItem[] =
+      backend !== null
+        ? backend.map((bp) => {
+            const existing = local.find((cp) => cp.id === bp.id || cp.sku === bp.sku);
+            if (!existing) return bp;
+            const isDraft =
+              bp.status === 'DRAFT' ||
+              Boolean(bp.isDraft) ||
+              existing.status === 'DRAFT' ||
+              Boolean(existing.isDraft);
+            return {
+              ...existing,
+              ...bp,
+              isDraft,
+              status: isDraft ? 'DRAFT' : bp.status || existing.status,
+            };
+          })
+        : [...local];
     // Keep generated barcodes stable between reloads (they are randomised when missing).
     return combined.map((p) => {
       const old = prev.find((o) => o.id === p.id);
@@ -223,10 +214,14 @@ export function useMerchantDirectory() {
   /** Apply localStorage + last backend snapshot synchronously in ONE commit. */
   const applyLocal = useCallback(() => {
     const localMerchants = getStoredMerchantDirectory();
-    if (dbMerchantsRef.current && dbMerchantsRef.current.length > 0) {
-      setIfChanged(setMerchants, mergeMerchants(localMerchants, dbMerchantsRef.current));
-    } else if (localMerchants && localMerchants.length > 0) {
-      setIfChanged(setMerchants, localMerchants);
+    if (dbMerchantsRef.current !== null) {
+      const authoritative = mergeMerchants(localMerchants, dbMerchantsRef.current);
+      setIfChanged(setMerchants, authoritative);
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(authoritative));
+      } catch {}
+    } else {
+      setIfChanged(setMerchants, localMerchants || []);
     }
 
     const { products, orders } = getSyncedMerchantDirectoryLists(ALL_PRODUCTS, ALL_ORDERS);
@@ -331,7 +326,7 @@ export function useMerchantDirectory() {
       })
         .then((res) => (res.ok ? res.json() : null))
         .then((backendProds) => {
-          if (!backendProds || !Array.isArray(backendProds) || backendProds.length === 0) return;
+          if (!Array.isArray(backendProds)) return;
           backendProductsRef.current = backendProds.map((p: any) => {
             const variants = p.variants || [];
             const rawProdStatus = String(p.status || p.lifecycleStatus || '').trim().toUpperCase();
