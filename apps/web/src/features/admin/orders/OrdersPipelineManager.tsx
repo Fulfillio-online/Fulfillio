@@ -3,7 +3,12 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { runIsolatedInvoicePrint } from '@/lib/printUtils';
+import {
+  MemoPrintFormat,
+  getSavedMemoPrintFormat,
+  runIsolatedInvoicePrint,
+  saveMemoPrintFormat,
+} from '@/lib/printUtils';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -166,6 +171,9 @@ export function OrdersPipelineManager({
   const [isNoteDesignStudioOpen, setIsNoteDesignStudioOpen] = useState<boolean>(false);
   const [printMode, setPrintMode] = useState<IsolatedPrintMode>(null);
   const [printingOrders, setPrintingOrders] = useState<WarehousePipelineOrder[]>([]);
+  const [memoPrintFormat, setMemoPrintFormat] = useState<MemoPrintFormat>(() =>
+    getSavedMemoPrintFormat()
+  );
   const [customerNotePrintOptions, setCustomerNotePrintOptions] =
     useState<CustomerNotePrintOptions | null>(null);
   const [pendingAction, setPendingAction] = useState<PendingConfirmationAction | null>(null);
@@ -369,17 +377,26 @@ export function OrdersPipelineManager({
   const triggerIsolatedPrint = (
     mode: Exclude<IsolatedPrintMode, null>,
     targetOrders: WarehousePipelineOrder[],
-    noteOptions?: CustomerNotePrintOptions | null
+    noteOptions?: CustomerNotePrintOptions | null,
+    formatOverride?: MemoPrintFormat
   ) => {
     if (targetOrders.length === 0) return;
     cancelPrintRef.current?.();
+    const effectiveFormat = formatOverride ?? memoPrintFormat;
+    if (formatOverride) {
+      setMemoPrintFormat(formatOverride);
+      saveMemoPrintFormat(formatOverride);
+    }
     setCustomerNotePrintOptions(mode === 'CUSTOMER_NOTE' ? noteOptions ?? null : null);
     setPrintMode(mode);
     setPrintingOrders(targetOrders);
-    cancelPrintRef.current = runIsolatedInvoicePrint(() => {
-      cancelPrintRef.current = null;
-      setPrintMode(null);
-    });
+    cancelPrintRef.current = runIsolatedInvoicePrint(
+      () => {
+        cancelPrintRef.current = null;
+        setPrintMode(null);
+      },
+      { memoFormat: mode === 'MEMOS' ? effectiveFormat : undefined }
+    );
   };
 
   const handlePrintCustomerNote = (
@@ -870,7 +887,8 @@ export function OrdersPipelineManager({
     action: PendingConfirmationAction,
     holdReasonInput?: string,
     courierOverride?: 'KEEP_ORDER_COURIER' | CourierPartner,
-    selectedStaffId?: string | null
+    selectedStaffId?: string | null,
+    memoFormat?: MemoPrintFormat
   ) => {
     const ids = action.orders.map((o) => o.id);
 
@@ -1007,6 +1025,9 @@ export function OrdersPipelineManager({
           showToast('Failed to update order status to PACKED in database. Please retry.', 'error');
           return;
         }
+        const effectiveFormat = memoFormat ?? memoPrintFormat;
+        const formatLabel =
+          effectiveFormat === 'POS_80MM' ? '80mm POS Receipt' : '4x6" Thermal Memo';
         const succeededOrders = action.orders.filter((o) => succeededIds.includes(o.id));
         updateOrdersAndPersist((prev) =>
           prev.map((o) =>
@@ -1020,7 +1041,7 @@ export function OrdersPipelineManager({
                     o,
                     'PACKED_AND_PRINTED',
                     'DISPATCH',
-                    '4x6" Thermal Memo printed & parcel sealed'
+                    `${formatLabel} printed & parcel sealed`
                   ),
                 }
               : o
@@ -1034,10 +1055,10 @@ export function OrdersPipelineManager({
           );
         } else {
           showToast(
-            `Printed ${succeededOrders.length} 4x6" Thermal Memo(s) & moved to 3. Courier Dispatch!`
+            `Printed ${succeededOrders.length} ${formatLabel}(s) & moved to 3. Courier Dispatch!`
           );
         }
-        triggerIsolatedPrint('MEMOS', succeededOrders);
+        triggerIsolatedPrint('MEMOS', succeededOrders, null, effectiveFormat);
         break;
       }
 
@@ -1735,19 +1756,21 @@ export function OrdersPipelineManager({
             setPreviewMemoOrder(null);
             setPreviewNoteOrder(ord);
           }}
-          onPrint={() => {
+          onPrint={(format) => {
             if (!previewMemoOrder) return;
             const targetOrder = previewMemoOrder;
+            setMemoPrintFormat(format);
+            saveMemoPrintFormat(format);
             setPreviewMemoOrder(null);
             if (targetOrder.stage === 'PACK') {
               if (!targetOrder.isCourierBooked) {
-                showToast('Please book courier first before printing 4x6" memo.', 'error');
+                showToast('Please book courier first before printing memo.', 'error');
                 return;
               }
               setPendingAction({ type: 'PRINT_AND_PACK', orders: [targetOrder] });
               return;
             }
-            triggerIsolatedPrint('MEMOS', [targetOrder]);
+            triggerIsolatedPrint('MEMOS', [targetOrder], null, format);
           }}
         />
       )}
@@ -1769,6 +1792,7 @@ export function OrdersPipelineManager({
           printMode={printMode}
           orders={printingOrders}
           customerNoteOptions={customerNotePrintOptions}
+          memoFormat={memoPrintFormat}
         />
       )}
     </div>

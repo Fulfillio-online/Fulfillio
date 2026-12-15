@@ -82,6 +82,7 @@ export interface WarehousePipelineOrder {
   // multiple items support
   items?: OrderItem[];
   memoCode: string;
+  memoNote?: string;
   resellerName: string;
   resellerPhone: string;
   resellerEmail?: string;
@@ -146,6 +147,7 @@ export interface ResellerMemoItem {
   phone: string;
   address: string;
   logoUrl?: string;
+  note?: string;
 }
 
 export type PendingConfirmationAction =

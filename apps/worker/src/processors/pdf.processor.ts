@@ -277,10 +277,7 @@ export async function processPdfJob(job: Job<PdfJobData>) {
         showUnitPrice: true,
         showTaxTotal: false,
       },
-      footer: {
-        thankYouMessage: 'Thank you for your business!',
-        terms: 'Return accepted within 7 days with original packaging.',
-      },
+      footer: {},
       paperSize: MemoPaperSize.A4,
     };
   }

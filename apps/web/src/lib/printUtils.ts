@@ -1,7 +1,33 @@
+export type MemoPrintFormat = 'THERMAL_4X6' | 'POS_80MM';
+
+export const MEMO_PRINT_FORMAT_STORAGE_KEY = 'fulfillio_memo_print_format_v1';
+
+const DYNAMIC_PAGE_SIZE_STYLE_ID = 'fulfillio-dynamic-page-size';
+
+export function getSavedMemoPrintFormat(): MemoPrintFormat {
+  if (typeof window === 'undefined') return 'THERMAL_4X6';
+  try {
+    const stored = window.localStorage.getItem(MEMO_PRINT_FORMAT_STORAGE_KEY);
+    return stored === 'POS_80MM' ? 'POS_80MM' : 'THERMAL_4X6';
+  } catch {
+    return 'THERMAL_4X6';
+  }
+}
+
+export function saveMemoPrintFormat(format: MemoPrintFormat): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(MEMO_PRINT_FORMAT_STORAGE_KEY, format);
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
 export interface IsolatedPrintOptions {
   rootId?: string;
   maxMountWaitMs?: number;
   maxImageWaitMs?: number;
+  memoFormat?: MemoPrintFormat;
 }
 
 /**
@@ -42,6 +68,9 @@ export function runIsolatedInvoicePrint(
     }
     document.documentElement.classList.remove('printing-single-invoice');
     document.body.classList.remove('printing-single-invoice');
+    if (options?.memoFormat) {
+      document.getElementById(DYNAMIC_PAGE_SIZE_STYLE_ID)?.remove();
+    }
     if (!cancelled) {
       onCleanup();
     }
@@ -94,6 +123,16 @@ export function runIsolatedInvoicePrint(
 
   const commitPrint = () => {
     if (cancelled) return;
+    if (options?.memoFormat) {
+      let styleEl = document.getElementById(DYNAMIC_PAGE_SIZE_STYLE_ID) as HTMLStyleElement | null;
+      if (!styleEl) {
+        styleEl = document.createElement('style');
+        styleEl.id = DYNAMIC_PAGE_SIZE_STYLE_ID;
+        document.head.appendChild(styleEl);
+      }
+      const pageSize = options.memoFormat === 'POS_80MM' ? '80mm auto' : '4in 6in';
+      styleEl.textContent = `@media print { @page { size: ${pageSize}; margin: 0mm; } }`;
+    }
     document.documentElement.classList.add('printing-single-invoice');
     document.body.classList.add('printing-single-invoice');
 

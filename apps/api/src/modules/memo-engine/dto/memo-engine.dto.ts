@@ -76,11 +76,16 @@ export class MemoFooterDto {
   @IsOptional()
   @IsString()
   @MaxLength(1000)
+  note?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
   terms?: string;
 
   @IsOptional()
   @IsString()
-  @MaxLength(500)
+  @MaxLength(1000)
   thankYouMessage?: string;
 }
 
@@ -107,8 +112,13 @@ export class MemoLayoutDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(500)
+  @MaxLength(1000)
   note?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  footerNote?: string;
 
   @IsOptional()
   @IsString()
@@ -168,9 +178,20 @@ export class CreateMemoDto {
   @MaxLength(3000000)
   logoUrl?: string;
 
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  note?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  footerNote?: string;
+
+  @IsOptional()
   @ValidateNested()
   @Type(() => MemoLayoutDto)
-  layout: MemoLayoutDto;
+  layout?: MemoLayoutDto;
 }
 
 export class UpdateMemoDto {
@@ -196,6 +217,16 @@ export class UpdateMemoDto {
   @IsString()
   @MaxLength(3000000)
   logoUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  note?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  footerNote?: string;
 
   @IsOptional()
   @ValidateNested()

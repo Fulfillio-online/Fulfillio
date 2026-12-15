@@ -734,6 +734,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
                 email: 'orders@examplestore.com',
                 address: 'Dhanmondi, Dhaka',
                 logoUrl: 'https://cdn.example.com/brand-logo.png',
+                note: 'Thank you for shopping! Exchange within 7 days with invoice.',
               },
               customerName: 'Tanvir Ahmed',
               customerPhone: '01711223344',
@@ -775,6 +776,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
             email: 'orders@examplestore.com',
             address: 'Dhanmondi, Dhaka',
             logoUrl: 'https://cdn.example.com/brand-logo.png',
+            note: 'Thank you for shopping! Exchange within 7 days with invoice.',
           },
           personalNote: 'Happy Birthday Tanvir! Wishing you all the best.',
           courierNote: 'Call before delivery; deliver after 4 PM',
@@ -1454,6 +1456,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
               layout: {
                 paperSize: 'THERMAL_4X6',
                 email: 'support@example.com',
+                note: 'Thank you for shopping! Exchange within 7 days with invoice.',
                 header: {
                   showLogo: true,
                   logoUrl: 'https://cdn.example.com/brand-logo.png',
@@ -1491,12 +1494,15 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
           { name: 'memoCode', in: 'body', type: 'string', required: false, description: 'Unique immutable template code (auto-generated as MEMO-XXXXXX if omitted).', example: 'MEMO-EID-PROMO' },
           { name: 'isDefault', in: 'body', type: 'boolean', required: false, description: 'Set as the default memo template for your store (unsets previous default).', example: 'false' },
           { name: 'logoUrl', in: 'body', type: 'string', required: false, description: 'Optional store/brand logo as a public https:// image URL or base64 data URI (data:image/png|jpeg|webp|gif;base64,..., max 2 MB). Automatically synced with layout.logoUrl and layout.header.logoUrl.', example: 'https://cdn.example.com/brand-logo.png' },
+          { name: 'note', in: 'body', type: 'string', required: false, description: 'Optional merchant custom bottom note printed at the bottom of the memo (max 1000 chars). Synced automatically with layout.note, layout.footer.note, and layout.footer.thankYouMessage; omitted from printed memos if blank.', example: 'Enjoy 10% off your next order with code EID10.' },
+          { name: 'footerNote', in: 'body', type: 'string', required: false, description: 'Alias for top-level note (max 1000 chars). Custom bottom note printed at the bottom of the memo; synced automatically with layout.note, layout.footer.note, and layout.footer.thankYouMessage, and omitted from printed memos if blank.', example: 'Enjoy 10% off your next order with code EID10.' },
           { name: 'layout', in: 'body', type: 'object', required: true, description: 'JSON template layout configuration (resellerName, phone, email, address, note, header, fields, footer, paperSize). Supports layout.logoUrl and layout.header.logoUrl (kept in sync automatically).' },
         ],
         requestBody: {
           memoCode: 'MEMO-EID-PROMO',
           name: 'Eid Promo Thermal Slip',
           isDefault: false,
+          note: 'Enjoy 10% off your next order with code EID10.',
           layout: {
             email: 'support@example.com',
             header: {
@@ -1529,6 +1535,7 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
           isDefault: false,
           layout: {
             email: 'support@example.com',
+            note: 'Enjoy 10% off your next order with code EID10.',
             logoUrl: 'https://cdn.example.com/brand-logo.png',
             paperSize: 'THERMAL_4X6',
             header: {
@@ -1539,10 +1546,15 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
               phone: '01700000000',
               email: 'orders@example.com',
             },
+            footer: {
+              note: 'Enjoy 10% off your next order with code EID10.',
+              thankYouMessage: 'Enjoy 10% off your next order with code EID10.',
+            },
           },
           createdAt: '2026-12-15T10:15:00.000Z',
         },
         notes: [
+          'To supply a custom memo bottom note when creating a memo via API, pass top-level note (or footerNote) or set layout.note / layout.footer.note / layout.footer.thankYouMessage (max 1000 chars). All note fields stay synced automatically, and blank notes are omitted from printed memos.',
           'Logos accept public HTTPS URLs or raster base64 data URIs (PNG, JPEG, WEBP, GIF up to 2 MB). SVG and unsafe schemes (javascript:, http:// in production, private/internal IPs) are rejected.',
           'Prefer uploading a raw image file instead of base64 JSON? Create the memo first, then call POST /api/memos/:id/logo with multipart/form-data.',
           'paperSize accepts A4, A5, THERMAL_4X6, or POS_80MM. On 4x6 thermal stickers, long product titles are compactly shortened and the store logo also renders on separate personalNote cards.',
@@ -1563,6 +1575,8 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
           { name: 'name', in: 'body', type: 'string', required: false, description: 'Updated human-readable template name.', example: 'Eid Promo Thermal Slip (v2)' },
           { name: 'isDefault', in: 'body', type: 'boolean', required: false, description: 'Promote this template as the store default (unsets previous default).', example: 'true' },
           { name: 'logoUrl', in: 'body', type: 'string', required: false, description: 'Shortcut to update or clear the template logo (https:// URL or data:image/...;base64,..., max 2 MB). Pass "" to remove the logo.', example: 'https://cdn.example.com/brand-logo-v2.png' },
+          { name: 'note', in: 'body', type: 'string', required: false, description: 'Shortcut to update or clear the merchant bottom note printed at the bottom of the memo (max 1000 chars). Synced automatically with layout.note, layout.footer.note, and layout.footer.thankYouMessage; pass "" to clear the memo bottom note.', example: 'Thank you for shopping! Exchange within 7 days with invoice.' },
+          { name: 'footerNote', in: 'body', type: 'string', required: false, description: 'Alias for top-level note (max 1000 chars). Synced automatically with layout.note, layout.footer.note, and layout.footer.thankYouMessage; pass "" to clear the memo bottom note.', example: 'Thank you for shopping! Exchange within 7 days with invoice.' },
           { name: 'layout', in: 'body', type: 'object', required: false, description: 'Partial JSON template layout to merge with existing config (resellerName, phone, email, address, note, header, fields, footer, paperSize). Updating logoUrl at any level syncs layout.logoUrl and layout.header.logoUrl; pass "" to remove.' },
         ],
         requestBody: {
@@ -1762,8 +1776,10 @@ export const API_CATEGORIES: ApiCategoryDoc[] = [
           template: {
             paperSize: 'THERMAL_4X6',
             email: 'support@example.com',
+            note: 'Thank you for shopping! Exchange within 7 days with invoice.',
             header: { showLogo: true, storeName: 'Example Store', email: 'orders@example.com' },
           },
+          footerNote: 'Thank you for shopping! Exchange within 7 days with invoice.',
           merchant: {
             name: 'Example Store',
             email: 'merchant@example.com',

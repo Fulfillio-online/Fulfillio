@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { MerchantProfileData, ResellerMemo } from '../../types';
 import { sanitizeSafeMediaSrc } from '@/lib/urlSafety';
+import { UnifiedThermalSticker } from '@/features/shared/thermal-print/UnifiedThermalSticker';
 
 interface PaperSizeSpec {
   id: string;
@@ -95,7 +96,7 @@ export function MerchantMemoDesignerTab({
   const [resellerStoreName, setResellerStoreName] = useState(profile?.storeName || '');
   const [resellerPhone, setResellerPhone] = useState(profile?.phone || '');
   const [resellerAddress, setResellerAddress] = useState(defaultAddress);
-  const [resellerNote, setResellerNote] = useState('Thank you for shopping! Return within 7 days with invoice.');
+  const [resellerNote, setResellerNote] = useState('');
   const [resellerLogo, setResellerLogo] = useState<string>(profile?.logoUrl || '');
   const [paperSize, setPaperSize] = useState('THERMAL_4X6');
   const [editingMemo, setEditingMemo] = useState<ResellerMemo | null>(null);
@@ -145,7 +146,7 @@ export function MerchantMemoDesignerTab({
     setResellerStoreName(profile?.storeName || '');
     setResellerPhone(profile?.phone || '');
     setResellerAddress(addr);
-    setResellerNote('Thank you for shopping! Return within 7 days with invoice.');
+    setResellerNote('');
     setResellerLogo(profile?.logoUrl || '');
     setPaperSize('THERMAL_4X6');
     if (logoInputRef.current) {
@@ -515,14 +516,13 @@ export function MerchantMemoDesignerTab({
 
             <div>
               <label className="text-xs font-semibold text-slate-400 block mb-1">
-                Footnote / Warranty Notice
+                Memo Bottom Note / Warranty Notice (Optional)
               </label>
               <input
                 type="text"
                 value={resellerNote}
                 onChange={(e) => setResellerNote(e.target.value)}
                 placeholder="e.g. Thank you for shopping! Return within 7 days with invoice."
-                required
                 className="w-full px-3 py-2 bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 rounded-lg text-sm text-navy-900 dark:text-white focus:outline-none focus:border-indigo-500"
               />
             </div>
@@ -669,60 +669,93 @@ export function MerchantMemoDesignerTab({
 
             {/* Dynamic Paper Size Simulation */}
             <div className="overflow-x-auto py-2">
-              <div
-                className={`mx-auto w-full ${currentSpec.previewClass} bg-white text-slate-800 rounded-2xl shadow-xl font-sans border-2 border-dashed border-slate-300 transition-all duration-200 flex flex-col justify-between`}
-              >
-                {/* Header */}
-                <div className="text-center space-y-0.5">
-                  {sanitizeSafeMediaSrc(resellerLogo) ? (
-                    <div className="flex justify-center mb-2">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={sanitizeSafeMediaSrc(resellerLogo)!}
-                        alt={resellerStoreName}
-                        className="max-h-12 max-w-[180px] object-contain"
-                      />
-                    </div>
-                  ) : null}
-                  <h4 className="text-indigo-600 font-black text-base tracking-wider uppercase">
-                    {resellerStoreName || 'STORE NAME'}
-                  </h4>
-                  <p className="text-xs text-slate-500 font-medium">{resellerPhone}</p>
-                  <p className="text-xs text-slate-500 font-medium">Return: {resellerAddress}</p>
-                </div>
-
-                <hr className="border-t border-slate-200 my-3" />
-
-                {/* Customer Details */}
-                <div className="flex justify-between items-start text-xs">
-                  <div>
-                    <p className="font-bold text-slate-800">Customer: Tariqul Islam</p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">Banani Block-D, Dhaka</p>
+              {paperSize === 'THERMAL_4X6' || paperSize === 'POS_80MM' ? (
+                <UnifiedThermalSticker
+                  orderId="ORD-9824"
+                  memoCode={editingMemo?.code || 'MEMO-PREVIEW'}
+                  resellerName={resellerStoreName || 'STORE NAME'}
+                  resellerPhone={resellerPhone}
+                  resellerEmail={profile?.email}
+                  resellerAddress={resellerAddress}
+                  logoUrl={resellerLogo || undefined}
+                  customerName="Tariqul Islam"
+                  customerPhone="01711-234567"
+                  customerAddress="Banani Block-D, Dhaka"
+                  city="Dhaka"
+                  codAmount={3450}
+                  subtotal={3350}
+                  deliveryFee={100}
+                  courierProvider="STEADFAST"
+                  packagingType="POLY_SMALL"
+                  items={[
+                    {
+                      sku: 'HD-BLK-XL',
+                      title: 'Heavyweight Hoodie',
+                      color: 'Black',
+                      size: 'XL',
+                      qty: 1,
+                      price: 3350,
+                    },
+                  ]}
+                  footerTerms={resellerNote}
+                  paperFormat={paperSize === 'POS_80MM' ? 'POS_80MM' : 'THERMAL_4X6'}
+                />
+              ) : (
+                <div
+                  className={`mx-auto w-full ${currentSpec.previewClass} bg-white text-slate-800 rounded-2xl shadow-xl font-sans border-2 border-dashed border-slate-300 transition-all duration-200 flex flex-col justify-between`}
+                >
+                  {/* Header */}
+                  <div className="text-center space-y-0.5">
+                    {sanitizeSafeMediaSrc(resellerLogo) ? (
+                      <div className="flex justify-center mb-2">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={sanitizeSafeMediaSrc(resellerLogo)!}
+                          alt={resellerStoreName}
+                          className="max-h-12 max-w-[180px] object-contain"
+                        />
+                      </div>
+                    ) : null}
+                    <h4 className="text-indigo-600 font-black text-base tracking-wider uppercase">
+                      {resellerStoreName || 'STORE NAME'}
+                    </h4>
+                    <p className="text-xs text-slate-500 font-medium">{resellerPhone}</p>
+                    <p className="text-xs text-slate-500 font-medium">Return: {resellerAddress}</p>
                   </div>
-                  <span className="font-bold text-slate-700">#ORD-9824</span>
+
+                  <hr className="border-t border-slate-200 my-3" />
+
+                  {/* Customer Details */}
+                  <div className="flex justify-between items-start text-xs">
+                    <div>
+                      <p className="font-bold text-slate-800">Customer: Tariqul Islam</p>
+                      <p className="text-[11px] text-slate-500 mt-0.5">Banani Block-D, Dhaka</p>
+                    </div>
+                    <span className="font-bold text-slate-700">#ORD-9824</span>
+                  </div>
+
+                  <hr className="border-t border-slate-200 my-3" />
+
+                  {/* Order Item */}
+                  <div className="flex justify-between items-center text-xs">
+                    <span className="font-medium text-slate-800">Heavyweight Hoodie (XL) x 1</span>
+                    <span className="font-bold text-slate-800">৳ 3,450</span>
+                  </div>
+
+                  {/* COD Highlight Box */}
+                  <div className="bg-slate-100 rounded-xl p-3 flex justify-between items-center text-xs mt-3">
+                    <span className="text-slate-600 font-semibold">Cash on Delivery (COD):</span>
+                    <span className="font-black text-slate-900 text-sm">৳ 3,450</span>
+                  </div>
+
+                  {/* Footer Note */}
+                  {resellerNote && (
+                    <p className="text-[11px] italic text-slate-400 text-center mt-3 leading-relaxed">
+                      &ldquo;{resellerNote}&rdquo;
+                    </p>
+                  )}
                 </div>
-
-                <hr className="border-t border-slate-200 my-3" />
-
-                {/* Order Item */}
-                <div className="flex justify-between items-center text-xs">
-                  <span className="font-medium text-slate-800">Heavyweight Hoodie (XL) x 1</span>
-                  <span className="font-bold text-slate-800">৳ 3,450</span>
-                </div>
-
-                {/* COD Highlight Box */}
-                <div className="bg-slate-100 rounded-xl p-3 flex justify-between items-center text-xs mt-3">
-                  <span className="text-slate-600 font-semibold">Cash on Delivery (COD):</span>
-                  <span className="font-black text-slate-900 text-sm">৳ 3,450</span>
-                </div>
-
-                {/* Footer Note */}
-                {resellerNote && (
-                  <p className="text-[11px] italic text-slate-400 text-center mt-3 leading-relaxed">
-                    &ldquo;{resellerNote}&rdquo;
-                  </p>
-                )}
-              </div>
+              )}
             </div>
 
             {/* Bottom Controls matching Screenshot_35.png */}

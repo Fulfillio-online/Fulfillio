@@ -158,7 +158,9 @@ function mapServerMemo(m: any, fallbackCode?: string): ResellerMemo {
     resellerName: cfg?.resellerName || cfg?.header?.storeName || m.name || '',
     phone: cfg?.phone || cfg?.header?.phone || '',
     address: cfg?.address || cfg?.header?.address || '',
-    note: cfg?.note || cfg?.footer?.thankYouMessage || '',
+    note: String(
+      cfg?.note || cfg?.footer?.note || cfg?.footer?.terms || cfg?.footer?.thankYouMessage || ''
+    ).trim(),
     logoUrl: cfg?.logoUrl || cfg?.header?.logoUrl || undefined,
     accentColor: cfg?.accentColor,
     paperSize: cfg?.paperSize || 'THERMAL_4X6',
@@ -626,15 +628,17 @@ export const merchantApi = {
     merchantCode?: string
   ): Promise<{ ok: boolean; data?: ResellerMemo; error?: string }> {
     const code = resolveMerchantCode(merchantCode);
+    const cleanNote = (memo.note || '').trim();
     const payload = {
       memoCode: memo.code,
       name: memo.name,
+      note: cleanNote,
       isDefault: Boolean(memo.isDefault),
       layout: {
         resellerName: memo.resellerName,
         phone: memo.phone,
         address: memo.address,
-        note: memo.note,
+        note: cleanNote,
         logoUrl: memo.logoUrl,
         accentColor: memo.accentColor,
         paperSize: memo.paperSize || 'THERMAL_4X6',
@@ -653,7 +657,8 @@ export const merchantApi = {
           showTaxTotal: false,
         },
         footer: {
-          thankYouMessage: memo.note || 'Thank you for your order!',
+          note: cleanNote,
+          thankYouMessage: cleanNote,
         },
       },
     };
@@ -679,14 +684,16 @@ export const merchantApi = {
     merchantCode?: string
   ): Promise<{ ok: boolean; data?: ResellerMemo; error?: string }> {
     const code = resolveMerchantCode(merchantCode);
+    const cleanNote = (memo.note || '').trim();
     const payload = {
       name: memo.name,
+      note: cleanNote,
       ...(typeof memo.isDefault === 'boolean' ? { isDefault: memo.isDefault } : {}),
       layout: {
         resellerName: memo.resellerName,
         phone: memo.phone,
         address: memo.address,
-        note: memo.note,
+        note: cleanNote,
         logoUrl: memo.logoUrl ?? '',
         accentColor: memo.accentColor,
         paperSize: memo.paperSize || 'THERMAL_4X6',
@@ -705,7 +712,8 @@ export const merchantApi = {
           showTaxTotal: false,
         },
         footer: {
-          thankYouMessage: memo.note || 'Thank you for your order!',
+          note: cleanNote,
+          thankYouMessage: cleanNote,
         },
       },
     };

@@ -63,6 +63,10 @@ interface BackendOrder {
     merchantCode: string;
     businessName: string;
   };
+  memoBranding?: {
+    resellerName?: string;
+    note?: string;
+  };
   items?: BackendOrderItem[];
 }
 
@@ -134,7 +138,8 @@ export function mapBackendOrderToWms(order: BackendOrder): WmsOrder {
     bin: validDefaultBin || locationBin || 'A-01-02',
     qty: firstItem?.quantity || 1,
     memoCode: order.memoCode || 'MEMO-DEFAULT',
-    reseller: order.merchant?.businessName || 'Urban Threads BD',
+    memoNote: order.memoBranding?.note?.trim() || undefined,
+    reseller: order.memoBranding?.resellerName || order.merchant?.businessName || 'Urban Threads BD',
     courier: courierFormatted,
     amount: Number(order.totalAmount || 0),
     stage,

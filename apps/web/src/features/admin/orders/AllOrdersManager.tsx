@@ -3,7 +3,12 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { runIsolatedInvoicePrint } from '@/lib/printUtils';
+import {
+  MemoPrintFormat,
+  getSavedMemoPrintFormat,
+  runIsolatedInvoicePrint,
+  saveMemoPrintFormat,
+} from '@/lib/printUtils';
 import {
   Boxes,
   CheckCircle2,
@@ -161,6 +166,9 @@ export function AllOrdersManager({
   const [previewMemoOrder, setPreviewMemoOrder] = useState<WarehousePipelineOrder | null>(null);
   const [printMode, setPrintMode] = useState<'MEMOS' | null>(null);
   const [printingOrders, setPrintingOrders] = useState<WarehousePipelineOrder[]>([]);
+  const [memoPrintFormat, setMemoPrintFormat] = useState<MemoPrintFormat>(() =>
+    getSavedMemoPrintFormat()
+  );
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
   const cancelPrintRef = useRef<(() => void) | null>(null);
@@ -171,14 +179,22 @@ export function AllOrdersManager({
     };
   }, []);
 
-  const handlePrintMemoOrder = (order: WarehousePipelineOrder) => {
+  const handlePrintMemoOrder = (order: WarehousePipelineOrder, format?: MemoPrintFormat) => {
     cancelPrintRef.current?.();
+    const effectiveFormat = format ?? memoPrintFormat;
+    if (format) {
+      setMemoPrintFormat(format);
+      saveMemoPrintFormat(format);
+    }
     setPrintMode('MEMOS');
     setPrintingOrders([order]);
-    cancelPrintRef.current = runIsolatedInvoicePrint(() => {
-      cancelPrintRef.current = null;
-      setPrintMode(null);
-    });
+    cancelPrintRef.current = runIsolatedInvoicePrint(
+      () => {
+        cancelPrintRef.current = null;
+        setPrintMode(null);
+      },
+      { memoFormat: effectiveFormat }
+    );
   };
 
   useEffect(() => {
@@ -892,14 +908,21 @@ export function AllOrdersManager({
           isOpen={Boolean(previewMemoOrder)}
           onClose={() => setPreviewMemoOrder(null)}
           order={previewMemoOrder}
-          onPrint={() => {
-            if (previewMemoOrder) handlePrintMemoOrder(previewMemoOrder);
+          onPrint={(format) => {
+            if (!previewMemoOrder) return;
+            const targetOrder = previewMemoOrder;
+            setPreviewMemoOrder(null);
+            handlePrintMemoOrder(targetOrder, format);
           }}
         />
       )}
 
       {Boolean(printMode) && printingOrders.length > 0 && (
-        <IsolatedPrintPortal printMode={printMode} orders={printingOrders} />
+        <IsolatedPrintPortal
+          printMode={printMode}
+          orders={printingOrders}
+          memoFormat={memoPrintFormat}
+        />
       )}
     </div>
   );

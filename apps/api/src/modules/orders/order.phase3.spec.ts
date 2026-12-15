@@ -282,4 +282,72 @@ describe('Phase 3 — Redis Idempotency, Real Fraud Ratio & Fail-Closed Tenant R
     assert.equal(single.memoBranding?.logoUrl, 'https://cdn.example.com/vip-memo-logo.png');
     assert.equal(single.memoBranding?.email, 'vip-orders@brand.test');
   });
+
+  it('populates memoBranding.note from layout.note, layout.footer.terms, or layout.footer.thankYouMessage', async () => {
+    const mockOrders = [
+      {
+        id: 'ORD-NOTE-TOP',
+        merchantId: 'mrc-note',
+        memoCode: 'MEMO-TOP-NOTE',
+        status: OrderStatus.PACKED,
+      },
+      {
+        id: 'ORD-NOTE-TERMS',
+        merchantId: 'mrc-note',
+        memoCode: 'MEMO-TERMS-NOTE',
+        status: OrderStatus.PACKED,
+      },
+      {
+        id: 'ORD-NOTE-TY',
+        merchantId: 'mrc-note',
+        memoCode: 'MEMO-TY-NOTE',
+        status: OrderStatus.PACKED,
+      },
+    ];
+
+    const mockOrderRepo: any = {
+      findManyWithFilters: async () => mockOrders,
+      countWithFilters: async () => mockOrders.length,
+      findById: async (id: string) => mockOrders.find((o) => o.id === id) || null,
+    };
+
+    const mockPrisma: any = {
+      memoTemplate: {
+        findMany: async () => [
+          {
+            merchantId: 'mrc-note',
+            memoCode: 'MEMO-TOP-NOTE',
+            isDefault: false,
+            layout: {
+              note: '  Top-level memo note  ',
+              footer: { terms: 'Fallback terms', thankYouMessage: 'Fallback thanks' },
+            },
+          },
+          {
+            merchantId: 'mrc-note',
+            memoCode: 'MEMO-TERMS-NOTE',
+            isDefault: false,
+            layout: {
+              footer: { terms: '  7-day return policy  ', thankYouMessage: 'Thanks!' },
+            },
+          },
+          {
+            merchantId: 'mrc-note',
+            memoCode: 'MEMO-TY-NOTE',
+            isDefault: false,
+            layout: {
+              footer: { thankYouMessage: '  Thank you for ordering!  ' },
+            },
+          },
+        ],
+      },
+    };
+
+    const service = new OrderService(mockOrderRepo, {} as any, {} as any, mockPrisma);
+    const listed = await service.listOrders({ page: 1, limit: 20 });
+
+    assert.equal(listed.items[0].memoBranding?.note, 'Top-level memo note');
+    assert.equal(listed.items[1].memoBranding?.note, '7-day return policy');
+    assert.equal(listed.items[2].memoBranding?.note, 'Thank you for ordering!');
+  });
 });

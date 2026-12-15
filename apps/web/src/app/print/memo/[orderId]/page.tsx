@@ -7,6 +7,12 @@ import {
   UnifiedThermalSticker,
   ThermalStickerItem,
 } from '@/features/shared/thermal-print/UnifiedThermalSticker';
+import { MemoFormatSelector } from '@/features/shared/thermal-print/MemoFormatSelector';
+import {
+  MemoPrintFormat,
+  getSavedMemoPrintFormat,
+  saveMemoPrintFormat,
+} from '@/lib/printUtils';
 import { CustomerNoteCard } from '@/features/shared/thermal-print/CustomerNoteCard';
 import { useCustomerNoteDesigns } from '@/features/shared/thermal-print/customerNoteDesigns';
 import { WarehousePipelineOrder } from '@/features/admin/orders/types';
@@ -74,7 +80,17 @@ export default function DedicatedThermalMemoPrintPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [authRequired, setAuthRequired] = useState(false);
   const [printTarget, setPrintTarget] = useState<'MEMO' | 'NOTE'>('MEMO');
+  const [memoFormat, setMemoFormat] = useState<MemoPrintFormat>('THERMAL_4X6');
   const { activeDesign } = useCustomerNoteDesigns();
+
+  useEffect(() => {
+    setMemoFormat(getSavedMemoPrintFormat());
+  }, []);
+
+  const handleFormatChange = (next: MemoPrintFormat) => {
+    setMemoFormat(next);
+    saveMemoPrintFormat(next);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -153,6 +169,10 @@ export default function DedicatedThermalMemoPrintPage() {
 
         // Enrich reseller memo branding directly from PostgreSQL (/api/memos/preview/:orderId),
         // with localStorage cache fallback only if backend template lookup is unavailable
+        if (resolved?.memoNote && !cancelled) {
+          setFooterTerms(resolved.memoNote);
+        }
+
         if (resolved && typeof window !== 'undefined') {
           let enrichedFromDb = false;
           try {
@@ -169,10 +189,14 @@ export default function DedicatedThermalMemoPrintPage() {
                 tpl.email || hdr.email || compiled?.merchant?.email || resolved.resellerEmail;
               const compiledLogo =
                 tpl.logoUrl || hdr.logoUrl || compiled?.merchant?.logoUrl || resolved.resellerLogo;
+              const dbTerms = String(
+                compiled?.footerNote || tpl.note || ftr.note || ftr.terms || ftr.thankYouMessage || '',
+              ).trim();
               if (compiled?.memoCode && compiled.memoCode !== 'MEMO-SYSTEM-DEFAULT') {
                 resolved = {
                   ...resolved,
                   memoCode: compiled.memoCode || resolved.memoCode,
+                  memoNote: dbTerms || undefined,
                   courierNote: compiled.courierNote || resolved.courierNote,
                   resellerName:
                     tpl.resellerName || hdr.storeName || resolved.resellerName,
@@ -183,9 +207,8 @@ export default function DedicatedThermalMemoPrintPage() {
                     tpl.address || hdr.address || resolved.resellerAddress,
                   resellerLogo: compiledLogo,
                 };
-                const dbTerms = tpl.note || ftr.thankYouMessage || ftr.terms;
-                if (dbTerms && !cancelled) {
-                  setFooterTerms(dbTerms);
+                if (!cancelled) {
+                  setFooterTerms(dbTerms || undefined);
                 }
                 enrichedFromDb = true;
               } else {
@@ -275,7 +298,7 @@ export default function DedicatedThermalMemoPrintPage() {
       <style>{`
         @media print {
           @page {
-            size: 4in 6in;
+            size: ${memoFormat === 'POS_80MM' ? '80mm auto' : '4in 6in'};
             margin: 0mm;
           }
           body {
@@ -286,8 +309,8 @@ export default function DedicatedThermalMemoPrintPage() {
         }
       `}</style>
 
-      {/* Top Controls (Hidden when printing on 4x6 Thermal Printer) */}
-      <div className="max-w-md mx-auto mb-6 flex flex-wrap items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-xl p-3 print:hidden">
+      {/* Top Controls (Hidden when printing on Thermal Printer) */}
+      <div className="max-w-lg mx-auto mb-6 flex flex-wrap items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-xl p-3 print:hidden">
         <button
           type="button"
           onClick={() => router.back()}
@@ -296,6 +319,12 @@ export default function DedicatedThermalMemoPrintPage() {
           <ArrowLeft className="w-4 h-4" /> Go Back
         </button>
         <div className="flex flex-wrap items-center gap-2">
+          <MemoFormatSelector
+            value={memoFormat}
+            onChange={handleFormatChange}
+            darkSurface
+            size="sm"
+          />
           {hasPersonalNote && (
             <button
               type="button"
@@ -312,7 +341,8 @@ export default function DedicatedThermalMemoPrintPage() {
             disabled={isLoading || !order}
             className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2 text-xs font-bold text-white shadow-lg cursor-pointer"
           >
-            <Printer className="w-4 h-4" /> Print 4x6&quot; Memo
+            <Printer className="w-4 h-4" />{' '}
+            {memoFormat === 'POS_80MM' ? 'Print 80mm Receipt' : 'Print 4×6" Memo'}
           </button>
         </div>
       </div>
@@ -371,7 +401,8 @@ export default function DedicatedThermalMemoPrintPage() {
               packagingType="POLY_SMALL"
               items={buildStickerItemsFromOrder(order)}
               courierNote={order.courierNote}
-              footerTerms={footerTerms}
+              footerTerms={footerTerms ?? order.memoNote}
+              paperFormat={memoFormat}
             />
           </div>
 

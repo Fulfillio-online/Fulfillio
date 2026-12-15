@@ -103,12 +103,21 @@ export enum MemoPaperSize {
 }
 
 export interface MemoTemplateLayout {
+  resellerName?: string;
+  phone?: string;
+  email?: string;
+  address?: string;
+  logoUrl?: string;
+  note?: string;
+  footerNote?: string;
+  accentColor?: string;
   header: {
     showLogo: boolean;
     logoUrl?: string;
     storeName: string;
     brandColor?: string;
     phone?: string;
+    email?: string;
     address?: string;
   };
   fields: {
@@ -120,6 +129,7 @@ export interface MemoTemplateLayout {
     showTaxTotal: boolean;
   };
   footer: {
+    note?: string;
     terms?: string;
     thankYouMessage?: string;
   };

@@ -3,6 +3,12 @@
 import React, { useState, useEffect } from 'react';
 import { CheckCircle2, Feather, Loader2, ShieldAlert, Truck, UserCog } from 'lucide-react';
 import { Modal } from '@/components/admin/AdminModal';
+import {
+  MemoPrintFormat,
+  getSavedMemoPrintFormat,
+  saveMemoPrintFormat,
+} from '@/lib/printUtils';
+import { MemoFormatSelector } from '@/features/shared/thermal-print/MemoFormatSelector';
 import { CourierPartner, PendingConfirmationAction, WarehousePipelineOrder } from '../../types';
 import { HOLD_REASON_PRESETS } from '../../mockData';
 import type { StaffProfileDto } from '@fulfillio/contracts';
@@ -17,7 +23,8 @@ interface ActionConfirmModalProps {
     action: PendingConfirmationAction,
     holdReason?: string,
     courierOverride?: 'KEEP_ORDER_COURIER' | CourierPartner,
-    selectedStaffId?: string | null
+    selectedStaffId?: string | null,
+    memoFormat?: MemoPrintFormat
   ) => void | Promise<void>;
 }
 
@@ -44,10 +51,14 @@ export function ActionConfirmModal({
   const [courierOverride, setCourierOverride] = useState<'KEEP_ORDER_COURIER' | CourierPartner>(
     'KEEP_ORDER_COURIER'
   );
+  const [memoFormat, setMemoFormat] = useState<MemoPrintFormat>(() => getSavedMemoPrintFormat());
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     setIsSubmitting(false);
+    if (pendingAction?.type === 'PRINT_AND_PACK') {
+      setMemoFormat(getSavedMemoPrintFormat());
+    }
     if (pendingAction?.type === 'MARK_WAITING') {
       setHoldReasonInput(HOLD_REASON_PRESETS[0]);
     }
@@ -84,7 +95,9 @@ export function ActionConfirmModal({
       case 'RESUME_PICK':
         return 'Confirm Resume to Pick List';
       case 'PRINT_AND_PACK':
-        return 'Confirm 4x6" Memo Print & Move to Dispatch';
+        return memoFormat === 'POS_80MM'
+          ? 'Confirm 80mm POS Receipt Print & Move to Dispatch'
+          : 'Confirm 4x6" Memo Print & Move to Dispatch';
       case 'BOOK_COURIER':
         return 'Confirm Courier Order Booking';
       case 'CONFIRM_HANDOVER':
@@ -105,7 +118,9 @@ export function ActionConfirmModal({
       case 'RESUME_PICK':
         return 'Confirm Resume Pick';
       case 'PRINT_AND_PACK':
-        return 'Print 4x6" Memo & Move to Dispatch';
+        return memoFormat === 'POS_80MM'
+          ? 'Print 80mm Receipt & Move to Dispatch'
+          : 'Print 4x6" Memo & Move to Dispatch';
       case 'BOOK_COURIER':
         return 'Confirm & Book Courier';
       case 'CONFIRM_HANDOVER':
@@ -131,7 +146,8 @@ export function ActionConfirmModal({
         pendingAction,
         reasonToPass,
         courierOverride,
-        pendingAction.type === 'ASSIGN_STAFF' ? selectedStaffId || null : undefined
+        pendingAction.type === 'ASSIGN_STAFF' ? selectedStaffId || null : undefined,
+        pendingAction.type === 'PRINT_AND_PACK' ? memoFormat : undefined
       );
       onClose();
     } finally {
@@ -174,7 +190,9 @@ export function ActionConfirmModal({
               {pendingAction.type === 'RESUME_PICK' &&
                 `Return ${pendingAction.orders.length} waiting order(s) back to Ready to Pick.`}
               {pendingAction.type === 'PRINT_AND_PACK' &&
-                `Print ${pendingAction.orders.length} 4x6" Thermal Memo(s) and move to 3. Courier Dispatch.`}
+                (memoFormat === 'POS_80MM'
+                  ? `Print ${pendingAction.orders.length} 80mm POS Receipt(s) and move to 3. Courier Dispatch.`
+                  : `Print ${pendingAction.orders.length} 4x6" Thermal Memo(s) and move to 3. Courier Dispatch.`)}
               {pendingAction.type === 'BOOK_COURIER' &&
                 (pendingAction.orders.some((o) => o.stage === 'PACK')
                   ? `Transmit ${pendingAction.orders.length} order(s) to Courier API, generate Tracking IDs, and unlock 4x6" Memo Printing in Packing.`
@@ -397,6 +415,32 @@ export function ActionConfirmModal({
               <option value="Pathao">Pathao Courier</option>
               <option value="RedX">RedX Logistics</option>
             </select>
+          </div>
+        )}
+
+        {/* Extra Input: Print Paper Format */}
+        {pendingAction.type === 'PRINT_AND_PACK' && (
+          <div className="rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-bold text-navy-900 dark:text-white">
+                  Print Paper Format
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {memoFormat === 'POS_80MM'
+                    ? '80mm POS Receipt Roll selected for thermal printing'
+                    : '4x6" Thermal Label selected for thermal printing'}
+                </div>
+              </div>
+              <MemoFormatSelector
+                value={memoFormat}
+                onChange={(fmt) => {
+                  setMemoFormat(fmt);
+                  saveMemoPrintFormat(fmt);
+                }}
+                size="md"
+              />
+            </div>
           </div>
         )}
 

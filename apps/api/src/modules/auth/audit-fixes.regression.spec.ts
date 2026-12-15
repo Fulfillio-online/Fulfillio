@@ -524,5 +524,118 @@ describe('Codebase Audit Fixes — Regression Suite', () => {
       assert.ok(htmlWithCourierNote.includes('Call before delivery &lt;script&gt;alert(1)&lt;/script&gt;'));
       assert.equal(htmlWithCourierNote.includes('<script>alert(1)</script>'), false);
     });
+
+    it('renders escaped template.note and omits hardcoded fallback text when no note or footer is set', () => {
+      const baseTemplate = {
+        paperSize: MemoPaperSize.A4,
+        header: { showLogo: false, storeName: 'Clean Store', phone: '01700', address: 'Dhaka' },
+        fields: {
+          showBarcode: true,
+          showCourierSlip: false,
+          showCustomerNotes: false,
+          showSKU: true,
+          showUnitPrice: true,
+          showTaxTotal: false,
+        },
+        footer: {},
+      };
+
+      const htmlEmptyNote = compileInvoiceHtml({
+        orderId: 'ORD-801',
+        memoCode: 'MEMO-CLEAN',
+        template: baseTemplate,
+        merchant: { name: 'Clean Store', phone: '01700', address: 'Dhaka' },
+        customer: { name: 'Sadia', phone: '01800', address: 'Mirpur, Dhaka' },
+        items: [{ productTitle: 'Bag', sku: 'SKU-BAG', quantity: 1, unitPrice: 700, total: 700 }],
+        financials: { totalAmount: 700, codAmount: 700 },
+        compiledAt: '2026-12-15',
+      });
+      assert.equal(htmlEmptyNote.includes('Thank you for shopping with us!'), false);
+
+      const htmlWithTemplateNote = compileInvoiceHtml({
+        orderId: 'ORD-802',
+        memoCode: 'MEMO-CLEAN',
+        template: {
+          ...baseTemplate,
+          note: 'No return after seal broken <script>alert(9)</script>',
+        },
+        merchant: { name: 'Clean Store', phone: '01700', address: 'Dhaka' },
+        customer: { name: 'Sadia', phone: '01800', address: 'Mirpur, Dhaka' },
+        items: [{ productTitle: 'Bag', sku: 'SKU-BAG', quantity: 1, unitPrice: 700, total: 700 }],
+        financials: { totalAmount: 700, codAmount: 700 },
+        compiledAt: '2026-12-15',
+      });
+      assert.ok(
+        htmlWithTemplateNote.includes(
+          'No return after seal broken &lt;script&gt;alert(9)&lt;/script&gt;',
+        ),
+      );
+      assert.equal(htmlWithTemplateNote.includes('<script>alert(9)</script>'), false);
+      assert.equal(htmlWithTemplateNote.includes('Thank you for shopping with us!'), false);
+    });
+
+    it('renders dedicated single-column POS_80MM receipt layout with 80mm auto @page, escaped template.note, and XSS escaping', () => {
+      const htmlPos80 = compileInvoiceHtml({
+        orderId: 'ORD-POS-80',
+        memoCode: 'MEMO-POS',
+        template: {
+          paperSize: MemoPaperSize.POS_80MM,
+          note: 'Exchange within 3 days <script>alert(7)</script>',
+          header: {
+            showLogo: false,
+            storeName: '<b>POS Store</b>',
+            brandColor: '#1e3a8a;}</style><script>alert(8)</script>',
+            phone: '01711223344',
+            email: 'pos@store.test',
+            address: 'Banani, Dhaka',
+          },
+          fields: {
+            showBarcode: true,
+            showCourierSlip: false,
+            showCustomerNotes: true,
+            showSKU: true,
+            showUnitPrice: true,
+            showTaxTotal: false,
+          },
+          footer: {},
+        },
+        merchant: { name: 'POS Store', phone: '01711223344', address: 'Banani, Dhaka' },
+        customer: {
+          name: 'Tariq <script>alert(10)</script>',
+          phone: '01811223344',
+          address: 'Road 11, Banani',
+          city: 'Dhaka',
+        },
+        items: [
+          {
+            productTitle: 'Linen Shirt <img src=x onerror=alert(11)>',
+            sku: 'SKU-LS-1',
+            quantity: 2,
+            unitPrice: 850,
+            total: 1700,
+          },
+        ],
+        financials: {
+          subtotal: 1700,
+          deliveryFee: 60,
+          totalAmount: 1760,
+          codAmount: 1760,
+        },
+        courierNote: 'Ring bell twice',
+        compiledAt: '2026-12-15',
+      });
+
+      assert.ok(htmlPos80.includes('size: 80mm auto;'));
+      assert.ok(htmlPos80.includes('max-width: 78mm;'));
+      assert.ok(htmlPos80.includes('pos-item-row'));
+      assert.ok(htmlPos80.includes('pos-deliver-box'));
+      assert.ok(htmlPos80.includes('Exchange within 3 days &lt;script&gt;alert(7)&lt;/script&gt;'));
+      assert.ok(htmlPos80.includes('Courier Delivery Note'));
+      assert.ok(htmlPos80.includes('&lt;b&gt;POS Store&lt;/b&gt;'));
+      assert.ok(htmlPos80.includes('#1e3a8a'));
+      assert.equal(htmlPos80.includes('<script>'), false);
+      assert.equal(htmlPos80.includes('<img src=x'), false);
+      assert.equal(htmlPos80.includes('Thank you for shopping with us!'), false);
+    });
   });
 });

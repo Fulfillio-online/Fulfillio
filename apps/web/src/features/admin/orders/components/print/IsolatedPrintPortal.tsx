@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { createPortal } from 'react-dom';
+import type { MemoPrintFormat } from '@/lib/printUtils';
 import { UnifiedThermalSticker } from '@/features/shared/thermal-print/UnifiedThermalSticker';
 import {
   CustomerNoteCard,
@@ -16,12 +17,14 @@ interface IsolatedPrintPortalProps {
   printMode: IsolatedPrintMode;
   orders: WarehousePipelineOrder[];
   customerNoteOptions?: CustomerNotePrintOptions | null;
+  memoFormat?: MemoPrintFormat;
 }
 
 export function IsolatedPrintPortal({
   printMode,
   orders,
   customerNoteOptions,
+  memoFormat = 'THERMAL_4X6',
 }: IsolatedPrintPortalProps) {
   if (!printMode || orders.length === 0 || typeof document === 'undefined') {
     return null;
@@ -63,6 +66,7 @@ export function IsolatedPrintPortal({
           return (
             <div key={ord.id} className="fulfillio-thermal-page-break">
               <UnifiedThermalSticker
+                paperFormat={memoFormat}
                 orderId={ord.id}
                 memoCode={ord.memoCode}
                 resellerName={ord.resellerName}
@@ -92,6 +96,7 @@ export function IsolatedPrintPortal({
                 trackingCode={ord.trackingCode || 'PENDING'}
                 items={stickerItems}
                 courierNote={ord.courierNote}
+                footerTerms={ord.memoNote}
               />
             </div>
           );

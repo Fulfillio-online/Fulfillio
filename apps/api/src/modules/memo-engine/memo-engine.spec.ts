@@ -571,5 +571,190 @@ describe('MemoEngine update flow', () => {
     assert.equal(compiled.merchant.logoUrl, 'https://cdn.example.com/merchant-logo.png');
     assert.equal(compiled.template.email, 'support@brand.test');
     assert.equal(compiled.template.header.email, 'orders@brand.test');
+    assert.equal(compiled.footerNote, undefined);
+  });
+
+  it('validates CreateMemoDto/UpdateMemoDto note & footerNote (minimal create without layout and >1000 char rejection)', async () => {
+    const pipe = makePipe();
+
+    const minimalCreated = await pipe.transform(
+      {
+        name: 'Minimal Note Slip',
+        note: '7-day exchange with unboxing video.',
+      },
+      { type: 'body', metatype: CreateMemoDto },
+    );
+    assert.equal(minimalCreated.name, 'Minimal Note Slip');
+    assert.equal(minimalCreated.note, '7-day exchange with unboxing video.');
+    assert.equal(minimalCreated.layout, undefined);
+
+    const withFooterNote = await pipe.transform(
+      {
+        name: 'FooterNote Slip',
+        footerNote: 'Thank you for shopping!',
+        layout: {
+          note: 'Layout note',
+          footerNote: 'Layout footerNote',
+          footer: {
+            note: 'Footer note',
+            thankYouMessage: 'A'.repeat(1000),
+          },
+        },
+      },
+      { type: 'body', metatype: CreateMemoDto },
+    );
+    assert.equal(withFooterNote.footerNote, 'Thank you for shopping!');
+    assert.equal(withFooterNote.layout?.footerNote, 'Layout footerNote');
+    assert.equal(withFooterNote.layout?.footer?.note, 'Footer note');
+
+    const updatedWithNote = await pipe.transform(
+      {
+        note: '',
+        footerNote: 'Updated footer note',
+      },
+      { type: 'body', metatype: UpdateMemoDto },
+    );
+    assert.equal(updatedWithNote.note, '');
+    assert.equal(updatedWithNote.footerNote, 'Updated footer note');
+
+    await assert.rejects(
+      () =>
+        pipe.transform(
+          { name: 'Too Long', note: 'x'.repeat(1001) },
+          { type: 'body', metatype: CreateMemoDto },
+        ),
+      (err: unknown) => err instanceof BadRequestException,
+    );
+
+    await assert.rejects(
+      () =>
+        pipe.transform(
+          { footerNote: 'x'.repeat(1001) },
+          { type: 'body', metatype: UpdateMemoDto },
+        ),
+      (err: unknown) => err instanceof BadRequestException,
+    );
+
+    await assert.rejects(
+      () =>
+        pipe.transform(
+          { layout: { footer: { thankYouMessage: 'x'.repeat(1001) } } },
+          { type: 'body', metatype: UpdateMemoDto },
+        ),
+      (err: unknown) => err instanceof BadRequestException,
+    );
+  });
+
+  it('syncs memo bottom note on create/update, preserves on unrelated PATCH, clears on note: "", and resolves footerNote in compileInvoice', async () => {
+    const stored: any = {
+      id: 'memo_note_1',
+      merchantId: 'mrc_1',
+      memoCode: 'MEMO-NOTE-1',
+      name: 'Note Slip',
+      isDefault: false,
+      layout: null,
+    };
+
+    const fakeRepo = {
+      resolveMerchantId: async () => 'mrc_1',
+      findByCode: async (_mId: string, code: string) =>
+        code === 'MEMO-NOTE-1' ? stored : null,
+      findDefault: async () => null,
+      unsetDefault: async () => ({}),
+      create: async (data: any) => {
+        stored.memoCode = data.memoCode;
+        stored.name = data.name;
+        stored.layout = data.layout;
+        return { id: 'memo_note_1', ...data };
+      },
+      findByIdForMerchant: async (merchantId: string, id: string) =>
+        merchantId === 'mrc_1' && id === 'memo_note_1' ? stored : null,
+      updateById: async (_merchantId: string, _id: string, data: any) => {
+        if (data.name !== undefined) stored.name = data.name;
+        if (data.layout !== undefined) stored.layout = data.layout;
+        return { ...stored, ...data };
+      },
+      findOrderWithItemsAndMerchant: async (orderId: string) => ({
+        id: orderId,
+        merchantId: 'mrc_1',
+        memoCode: 'MEMO-NOTE-1',
+        customerName: 'Nadia',
+        customerPhone: '01700000001',
+        customerAddress: 'Uttara, Dhaka',
+        city: 'Dhaka',
+        subtotal: 900,
+        deliveryFee: 60,
+        discount: 0,
+        totalAmount: 960,
+        advancePayment: 0,
+        codAmount: 960,
+        merchant: {
+          id: 'mrc_1',
+          businessName: 'Note Brand',
+          email: 'brand@test.com',
+          phone: '01711111111',
+          logoUrl: null,
+        },
+        items: [
+          {
+            productTitle: 'Cotton Tee',
+            sku: 'SKU-TEE-1',
+            quantity: 1,
+            unitPrice: 900,
+          },
+        ],
+      }),
+    } as any;
+
+    const service = new MemoEngineService(fakeRepo);
+
+    // 1. Create with top-level note (and layout.footerNote stripped)
+    const created = (await service.createTemplate('mrc_1', {
+      memoCode: 'MEMO-NOTE-CREATE',
+      name: 'Note Slip',
+      note: '  Check parcel before payment.  ',
+    })) as any;
+    assert.equal(created.layout.note, 'Check parcel before payment.');
+    assert.equal(created.layout.footer.note, 'Check parcel before payment.');
+    assert.equal(created.layout.footer.thankYouMessage, 'Check parcel before payment.');
+    assert.equal('footerNote' in created.layout, false);
+
+    // compileInvoice returns resolved footerNote
+    const compiled1: any = await service.compileInvoice('ord_note_1', 'mrc_1');
+    assert.equal(compiled1.footerNote, 'Check parcel before payment.');
+
+    // 2. Unrelated partial PATCH preserves existing note and footer fields
+    const afterUnrelatedPatch = (await service.updateTemplate('mrc_1', 'memo_note_1', {
+      layout: {
+        paperSize: MemoPaperSize.A5,
+        header: { storeName: 'Note Brand Updated' },
+      } as any,
+    })) as any;
+    assert.equal(afterUnrelatedPatch.layout.note, 'Check parcel before payment.');
+    assert.equal(afterUnrelatedPatch.layout.footer.note, 'Check parcel before payment.');
+    assert.equal(
+      afterUnrelatedPatch.layout.footer.thankYouMessage,
+      'Check parcel before payment.',
+    );
+
+    // 3. Update via top-level footerNote updates note and footer.note
+    const afterFooterNotePatch = (await service.updateTemplate('mrc_1', 'memo_note_1', {
+      footerNote: '  New bottom policy note  ',
+    })) as any;
+    assert.equal(afterFooterNotePatch.layout.note, 'New bottom policy note');
+    assert.equal(afterFooterNotePatch.layout.footer.note, 'New bottom policy note');
+
+    // 4. Explicit clear via note: '' clears note, footer.note, and empty/matching footer fields
+    stored.layout.footer.thankYouMessage = '';
+    const afterClear = (await service.updateTemplate('mrc_1', 'memo_note_1', {
+      note: '',
+    })) as any;
+    assert.equal(afterClear.layout.note, '');
+    assert.equal(afterClear.layout.footer.note, '');
+    assert.equal(afterClear.layout.footer.thankYouMessage, '');
+    assert.equal(afterClear.layout.footer.terms, '');
+
+    const compiledCleared: any = await service.compileInvoice('ord_note_1', 'mrc_1');
+    assert.equal(compiledCleared.footerNote, undefined);
   });
 });

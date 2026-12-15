@@ -4,4 +4,5 @@
  */
 
 export * from './thermal-print/UnifiedThermalSticker';
+export * from './thermal-print/MemoFormatSelector';
 export * from './product-revision/ProductRevisionReviewModal';

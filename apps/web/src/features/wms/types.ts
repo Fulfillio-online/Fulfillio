@@ -13,6 +13,7 @@ export interface WmsOrder {
   bin: string;
   qty: number;
   memoCode: string;
+  memoNote?: string;
   reseller: string;
   courier: 'Steadfast' | 'Pathao' | 'RedX' | string;
   amount: number;

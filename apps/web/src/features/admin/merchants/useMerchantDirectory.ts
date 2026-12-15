@@ -434,11 +434,7 @@ export function useMerchantDirectory() {
               brandColor: cfg.accentColor || header.brandColor || '#4f46e5',
               phone: cfg.phone || header.phone || m?.merchant?.phone || '',
               address: cfg.address || header.address || m?.merchant?.location || '',
-              terms:
-                cfg.note ||
-                footer.thankYouMessage ||
-                footer.terms ||
-                'Thank you for shopping! Return within 7 days with invoice.',
+              terms: String(cfg.note || footer.note || footer.terms || footer.thankYouMessage || '').trim(),
               isDefault: Boolean(m.isDefault),
               logoUrl: cfg.logoUrl || header.logoUrl || undefined,
             } as MerchantMemoItem;

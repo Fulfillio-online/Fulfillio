@@ -68,10 +68,14 @@ export class MemoEngineService {
   private sanitizeLayout(
     layout: MemoTemplateLayout | Record<string, any> | undefined,
     topLevelLogoUrl?: string,
+    topLevelNote?: string,
   ) {
     const layoutCopy: any = layout && typeof layout === 'object' ? { ...layout } : {};
     if (layoutCopy.header && typeof layoutCopy.header === 'object') {
       layoutCopy.header = { ...layoutCopy.header };
+    }
+    if (layoutCopy.footer && typeof layoutCopy.footer === 'object') {
+      layoutCopy.footer = { ...layoutCopy.footer };
     }
 
     const hasTopLevelLogo = typeof topLevelLogoUrl === 'string';
@@ -104,6 +108,61 @@ export class MemoEngineService {
       if (layoutCopy.header.showLogo === undefined) {
         layoutCopy.header.showLogo = Boolean(resolvedLogo);
       }
+    }
+
+    const hasTopNote = typeof topLevelNote === 'string';
+    const hasLayoutNote = typeof layoutCopy.note === 'string';
+    const hasLayoutFooterNote = typeof layoutCopy.footerNote === 'string';
+    const hasFooterNote =
+      Boolean(layoutCopy.footer) && typeof layoutCopy.footer.note === 'string';
+    const hasFooterTerms =
+      Boolean(layoutCopy.footer) && typeof layoutCopy.footer.terms === 'string';
+    const hasFooterThankYou =
+      Boolean(layoutCopy.footer) && typeof layoutCopy.footer.thankYouMessage === 'string';
+
+    const rawFooterNote = layoutCopy.footerNote;
+    delete layoutCopy.footerNote;
+
+    if (hasLayoutNote || hasLayoutFooterNote || hasFooterNote || hasTopNote) {
+      const resolvedNote = hasLayoutNote
+        ? layoutCopy.note.trim()
+        : hasLayoutFooterNote
+          ? rawFooterNote.trim()
+          : hasFooterNote
+            ? layoutCopy.footer.note.trim()
+            : (topLevelNote as string).trim();
+
+      layoutCopy.note = resolvedNote;
+      layoutCopy.footer = {
+        ...(layoutCopy.footer && typeof layoutCopy.footer === 'object' ? layoutCopy.footer : {}),
+        note: resolvedNote,
+      };
+
+      if (resolvedNote === '') {
+        if (!hasFooterThankYou || !layoutCopy.footer.thankYouMessage.trim()) {
+          layoutCopy.footer.thankYouMessage = '';
+        }
+        if (!hasFooterTerms || !layoutCopy.footer.terms.trim()) {
+          layoutCopy.footer.terms = '';
+        }
+      } else {
+        if (!hasFooterThankYou) {
+          layoutCopy.footer.thankYouMessage = resolvedNote;
+        }
+      }
+    } else if (hasFooterTerms || hasFooterThankYou) {
+      if (hasFooterTerms) {
+        layoutCopy.footer.terms = layoutCopy.footer.terms.trim();
+      }
+      if (hasFooterThankYou) {
+        layoutCopy.footer.thankYouMessage = layoutCopy.footer.thankYouMessage.trim();
+      }
+      const derivedNote =
+        (hasFooterTerms && layoutCopy.footer.terms) ||
+        (hasFooterThankYou && layoutCopy.footer.thankYouMessage) ||
+        '';
+      layoutCopy.note = derivedNote;
+      layoutCopy.footer.note = derivedNote;
     }
 
     return layoutCopy;
@@ -149,10 +208,16 @@ export class MemoEngineService {
       name: string;
       isDefault?: boolean;
       logoUrl?: string;
-      layout: MemoTemplateLayout;
+      note?: string;
+      footerNote?: string;
+      layout?: MemoTemplateLayout;
     },
   ) {
-    const layoutCopy = this.sanitizeLayout(data.layout, data.logoUrl);
+    const layoutCopy = this.sanitizeLayout(
+      data.layout,
+      data.logoUrl,
+      data.note ?? data.footerNote,
+    );
 
     const merchantId =
       (await this.memoRepo.resolveMerchantId(merchantIdOrCode)) || merchantIdOrCode;
@@ -186,6 +251,8 @@ export class MemoEngineService {
       name?: string;
       isDefault?: boolean;
       logoUrl?: string;
+      note?: string;
+      footerNote?: string;
       layout?: MemoTemplateLayout;
     },
   ) {
@@ -205,8 +272,17 @@ export class MemoEngineService {
     }
 
     let mergedLayout: MemoTemplateLayout | undefined;
-    if (data.layout !== undefined || data.logoUrl !== undefined) {
-      const sanitizedIncoming = this.sanitizeLayout(data.layout, data.logoUrl);
+    if (
+      data.layout !== undefined ||
+      data.logoUrl !== undefined ||
+      data.note !== undefined ||
+      data.footerNote !== undefined
+    ) {
+      const sanitizedIncoming = this.sanitizeLayout(
+        data.layout,
+        data.logoUrl,
+        data.note ?? data.footerNote,
+      );
       mergedLayout = this.mergeLayouts(existing.layout, sanitizedIncoming);
     }
 
@@ -374,9 +450,7 @@ export class MemoEngineService {
           showUnitPrice: true,
           showTaxTotal: false,
         },
-        footer: {
-          thankYouMessage: 'Thank you for your order!',
-        },
+        footer: {},
         paperSize: MemoPaperSize.A4,
       },
     };
@@ -393,11 +467,24 @@ export class MemoEngineService {
     }
 
     const template = await this.resolveTemplate(order.merchantId, order.memoCode ?? undefined);
+    const layoutObj =
+      template.layout && typeof template.layout === 'object'
+        ? (template.layout as Record<string, any>)
+        : {};
+    const footerObj =
+      layoutObj.footer && typeof layoutObj.footer === 'object'
+        ? (layoutObj.footer as Record<string, any>)
+        : {};
+    const footerNote =
+      [layoutObj.note, footerObj.note, footerObj.terms, footerObj.thankYouMessage]
+        .find((v) => typeof v === 'string' && v.trim().length > 0)
+        ?.trim() || undefined;
 
     return {
       orderId: order.id,
       memoCode: template.memoCode,
       template: template.layout,
+      footerNote,
       merchant: {
         name: order.merchant.businessName,
         email: order.merchant.email ?? null,

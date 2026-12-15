@@ -4,7 +4,12 @@ import React, { useState, useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { runIsolatedInvoicePrint } from '@/lib/printUtils';
+import {
+  MemoPrintFormat,
+  getSavedMemoPrintFormat,
+  runIsolatedInvoicePrint,
+  saveMemoPrintFormat,
+} from '@/lib/printUtils';
 import {
   ArrowLeft,
   Printer,
@@ -112,6 +117,9 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
   const [previewNote, setPreviewNote] = useState<WarehousePipelineOrder | null>(null);
   const [pendingAction, setPendingAction] = useState<PendingConfirmationAction | null>(null);
   const [activePrintMode, setActivePrintMode] = useState<IsolatedPrintMode>(null);
+  const [memoPrintFormat, setMemoPrintFormat] = useState<MemoPrintFormat>(() =>
+    getSavedMemoPrintFormat()
+  );
   const [customerNoteOptions, setCustomerNoteOptions] =
     useState<CustomerNotePrintOptions | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -414,7 +422,9 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
   const handleConfirmAction = async (
     action: PendingConfirmationAction,
     reasonInput?: string,
-    courierOverride?: 'KEEP_ORDER_COURIER' | CourierPartner
+    courierOverride?: 'KEEP_ORDER_COURIER' | CourierPartner,
+    _selectedStaffId?: string | null,
+    memoFormat?: MemoPrintFormat
   ) => {
     if (!order) return;
 
@@ -471,7 +481,7 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
 
       case 'PRINT_AND_PACK': {
         if (!order.isCourierBooked) {
-          showToast('Please book courier first before printing 4x6" memo.', 'error');
+          showToast('Please book courier first before printing memo.', 'error');
           return;
         }
         const ok = await updateOrderStatusInDatabase(order.dbId || order.id, 'PACKED', {
@@ -481,6 +491,9 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
           showToast('Failed to update order status to PACKED in database. Please retry.', 'error');
           return;
         }
+        const effectiveFormat = memoFormat ?? memoPrintFormat;
+        const formatLabel =
+          effectiveFormat === 'POS_80MM' ? '80mm POS Receipt' : '4x6" Thermal Memo';
         const updated: WarehousePipelineOrder = {
           ...order,
           stage: 'DISPATCH',
@@ -490,12 +503,12 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
             order,
             'PACKED_AND_PRINTED',
             'DISPATCH',
-            '4x6" Thermal Memo printed & parcel sealed'
+            `${formatLabel} printed & parcel sealed`
           ),
         };
         persistUpdatedOrder(updated);
-        showToast(`Printed 4x6" Thermal Memo for ${order.id} & moved to 3. Courier Dispatch!`);
-        handlePrint();
+        showToast(`Printed ${formatLabel} for ${order.id} & moved to 3. Courier Dispatch!`);
+        handlePrint(effectiveFormat);
         break;
       }
 
@@ -599,15 +612,23 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
     };
   }, []);
 
-  const handlePrint = () => {
+  const handlePrint = (format?: MemoPrintFormat) => {
     if (!order) return;
     cancelPrintRef.current?.();
+    const effectiveFormat = format ?? memoPrintFormat;
+    if (format) {
+      setMemoPrintFormat(format);
+      saveMemoPrintFormat(format);
+    }
     setCustomerNoteOptions(null);
     setActivePrintMode('MEMOS');
-    cancelPrintRef.current = runIsolatedInvoicePrint(() => {
-      cancelPrintRef.current = null;
-      setActivePrintMode(null);
-    });
+    cancelPrintRef.current = runIsolatedInvoicePrint(
+      () => {
+        cancelPrintRef.current = null;
+        setActivePrintMode(null);
+      },
+      { memoFormat: effectiveFormat }
+    );
   };
 
   const handlePrintCustomerNote = (
@@ -1122,11 +1143,11 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
 
           <button
             type="button"
-            onClick={handlePrint}
+            onClick={() => handlePrint()}
             className="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-orange-500/20 transition-all cursor-pointer active:scale-95 min-h-[38px]"
           >
             <Printer className="w-4 h-4" />
-            <span>Print 4x6&quot; Memo</span>
+            <span>{memoPrintFormat === 'POS_80MM' ? 'Print 80mm Receipt' : 'Print 4x6" Memo'}</span>
           </button>
 
           {/* 3-dots dropdown */}
@@ -2033,18 +2054,20 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
             setPreviewMemo(null);
             setPreviewNote(ord);
           }}
-          onPrint={() => {
+          onPrint={(format) => {
             const target = previewMemo;
+            setMemoPrintFormat(format);
+            saveMemoPrintFormat(format);
             setPreviewMemo(null);
             if (target?.stage === 'PACK') {
               if (!target.isCourierBooked) {
-                showToast('Please book courier first before printing 4x6" memo.', 'error');
+                showToast('Please book courier first before printing memo.', 'error');
                 return;
               }
               setPendingAction({ type: 'PRINT_AND_PACK', orders: [target] });
               return;
             }
-            handlePrint();
+            handlePrint(format);
           }}
         />
       )}
@@ -2063,6 +2086,7 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
           printMode={activePrintMode}
           orders={[order]}
           customerNoteOptions={customerNoteOptions}
+          memoFormat={memoPrintFormat}
         />
       )}
     </div>

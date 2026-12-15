@@ -1,9 +1,16 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Copy, Printer, RefreshCw, Loader2 } from 'lucide-react';
 import { UnifiedThermalSticker } from '@/features/shared/thermal-print/UnifiedThermalSticker';
+import { MemoFormatSelector } from '@/features/shared/thermal-print/MemoFormatSelector';
+import {
+  MemoPrintFormat,
+  getSavedMemoPrintFormat,
+  saveMemoPrintFormat,
+  runIsolatedInvoicePrint,
+} from '@/lib/printUtils';
 import { authorizedPortalFetch, SyncedAdminMemoItem } from '@/lib/warehouseSync';
 import { sanitizeSafeMediaSrc } from '@/lib/urlSafety';
 
@@ -42,11 +49,7 @@ function mapApiMemoToAdminItem(m: any): AdminMemoItemWithEmail {
     paperSize: formatPaperSizeLabel(cfg.paperSize),
     isDefault: Boolean(m.isDefault),
     color: cfg.accentColor || header.brandColor || '#4f46e5',
-    note:
-      cfg.note ||
-      footer.thankYouMessage ||
-      footer.terms ||
-      'Thank you for shopping! Return within 7 days with invoice.',
+    note: String(cfg.note || footer.note || footer.terms || footer.thankYouMessage || '').trim(),
     sampleItems: [{ name: 'Sample Warehouse Item (XL)', qty: 1, price: '৳ 1,500' }],
     created,
   };
@@ -58,6 +61,20 @@ export default function AdminMemosPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [memoFilter, setMemoFilter] = useState<string>('ALL');
   const [printingMemo, setPrintingMemo] = useState<any | null>(null);
+  const [memoFormat, setMemoFormat] = useState<MemoPrintFormat>('THERMAL_4X6');
+  const cancelPrintRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    setMemoFormat(getSavedMemoPrintFormat());
+    return () => {
+      cancelPrintRef.current?.();
+    };
+  }, []);
+
+  const handleFormatChange = (next: MemoPrintFormat) => {
+    setMemoFormat(next);
+    saveMemoPrintFormat(next);
+  };
 
   // Load canonical memos & merchants directly from PostgreSQL API
   const syncMemosFromDatabase = useCallback(async () => {
@@ -99,14 +116,15 @@ export default function AdminMemosPage() {
   }, [syncMemosFromDatabase]);
 
   const handlePrintSingleMemo = (memo: any) => {
+    cancelPrintRef.current?.();
     setPrintingMemo(memo);
-    if (typeof document !== 'undefined') {
-      document.body.classList.add('printing-single-invoice');
-      setTimeout(() => {
-        window.print();
-        document.body.classList.remove('printing-single-invoice');
-      }, 80);
-    }
+    cancelPrintRef.current = runIsolatedInvoicePrint(
+      () => {
+        cancelPrintRef.current = null;
+        setPrintingMemo(null);
+      },
+      { memoFormat },
+    );
   };
 
   // Dynamically extract all available merchants from merchant directory and current memos
@@ -139,7 +157,12 @@ export default function AdminMemosPage() {
             All custom branded 4x6&quot; invoice &amp; memo slips designed by merchants. Click Print Test to print only the selected 4x6&quot; invoice.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <MemoFormatSelector
+            value={memoFormat}
+            onChange={handleFormatChange}
+            size="sm"
+          />
           <button
             type="button"
             onClick={() => void syncMemosFromDatabase()}
@@ -278,9 +301,11 @@ export default function AdminMemosPage() {
                 </div>
 
                 {/* Reseller Policy Footer */}
-                <div className="text-[11px] text-center text-slate-500 dark:text-slate-400 italic pt-1">
-                  &quot;{memo.note}&quot;
-                </div>
+                {memo.note ? (
+                  <div className="text-[11px] text-center text-slate-500 dark:text-slate-400 italic pt-1">
+                    &quot;{memo.note}&quot;
+                  </div>
+                ) : null}
               </div>
             </div>
 
@@ -313,42 +338,45 @@ export default function AdminMemosPage() {
         )))}
       </div>
 
-      {/* Isolated 4x6" Print Portal for Memo Section */}
+      {/* Isolated Thermal Print Portal for Memo Section */}
       {printingMemo &&
         typeof document !== 'undefined' &&
         createPortal(
-          <div id="fulfillio-print-invoice-root" className="hidden">
-            <UnifiedThermalSticker
-              orderId="ORD-9824"
-              memoCode={printingMemo.code}
-              resellerName={printingMemo.resellerName}
-              resellerPhone={printingMemo.phone}
-              resellerEmail={
-                printingMemo.email ||
-                merchantsList.find((mc) => mc.merchantCode === printingMemo.merchantCode)?.email
-              }
-              resellerAddress={printingMemo.address}
-              brandColor={printingMemo.color}
-              logoUrl={printingMemo.logoUrl}
-              footerTerms={printingMemo.note}
-              customerName="Tariqul Islam"
-              customerPhone="01711-234567"
-              customerAddress="Banani Block-D, Dhaka"
-              city="Dhaka"
-              codAmount={3450}
-              courierProvider="STEADFAST"
-              consignmentId="CN-982401"
-              trackingCode="TRK-STE-982401"
-              packagingType="POLY_SMALL"
-              items={printingMemo.sampleItems.map((it: any, idx: number) => ({
-                sku: `${printingMemo.merchantCode}-ITEM-0${idx + 1}`,
-                title: it.name,
-                color: 'STD',
-                size: 'XL',
-                qty: it.qty,
-                price: Number(String(it.price).replace(/[^\d]/g, '')) || 1800,
-              }))}
-            />
+          <div id="fulfillio-print-invoice-root" className="hidden print:block bg-white text-black">
+            <div className="fulfillio-thermal-page-break">
+              <UnifiedThermalSticker
+                orderId="ORD-9824"
+                memoCode={printingMemo.code}
+                resellerName={printingMemo.resellerName}
+                resellerPhone={printingMemo.phone}
+                resellerEmail={
+                  printingMemo.email ||
+                  merchantsList.find((mc) => mc.merchantCode === printingMemo.merchantCode)?.email
+                }
+                resellerAddress={printingMemo.address}
+                brandColor={printingMemo.color}
+                logoUrl={printingMemo.logoUrl}
+                footerTerms={printingMemo.note}
+                paperFormat={memoFormat}
+                customerName="Tariqul Islam"
+                customerPhone="01711-234567"
+                customerAddress="Banani Block-D, Dhaka"
+                city="Dhaka"
+                codAmount={3450}
+                courierProvider="STEADFAST"
+                consignmentId="CN-982401"
+                trackingCode="TRK-STE-982401"
+                packagingType="POLY_SMALL"
+                items={printingMemo.sampleItems.map((it: any, idx: number) => ({
+                  sku: `${printingMemo.merchantCode}-ITEM-0${idx + 1}`,
+                  title: it.name,
+                  color: 'STD',
+                  size: 'XL',
+                  qty: it.qty,
+                  price: Number(String(it.price).replace(/[^\d]/g, '')) || 1800,
+                }))}
+              />
+            </div>
           </div>,
           document.body,
         )}

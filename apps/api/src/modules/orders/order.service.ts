@@ -146,11 +146,14 @@ export class OrderService {
     email?: string;
     address?: string;
     logoUrl?: string;
+    note?: string;
   } | null {
     if (!layout || typeof layout !== 'object') return null;
     const raw = layout as Record<string, any>;
     const header =
       raw.header && typeof raw.header === 'object' ? (raw.header as Record<string, any>) : {};
+    const footer =
+      raw.footer && typeof raw.footer === 'object' ? (raw.footer as Record<string, any>) : {};
 
     const pickNonEmpty = (...values: unknown[]): string | undefined => {
       for (const val of values) {
@@ -168,8 +171,9 @@ export class OrderService {
     const phone = pickNonEmpty(header.phone, raw.phone);
     const email = pickNonEmpty(header.email, raw.email);
     const address = pickNonEmpty(header.address, raw.address);
+    const note = pickNonEmpty(raw.note, footer.note, footer.terms, footer.thankYouMessage);
 
-    if (!resellerName && !phone && !email && !address && !logoUrl) {
+    if (!resellerName && !phone && !email && !address && !logoUrl && !note) {
       return null;
     }
 
@@ -179,6 +183,7 @@ export class OrderService {
       ...(email ? { email } : {}),
       ...(address ? { address } : {}),
       ...(logoUrl ? { logoUrl } : {}),
+      ...(note ? { note } : {}),
     };
   }
 
@@ -195,6 +200,7 @@ export class OrderService {
           email?: string;
           address?: string;
           logoUrl?: string;
+          note?: string;
         };
       }
     >
