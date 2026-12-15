@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Truck, ShieldCheck, PackageCheck } from 'lucide-react';
+import { ShieldCheck, PackageCheck } from 'lucide-react';
 import { sanitizeSafeMediaSrc } from '@/lib/urlSafety';
 
 export interface ThermalStickerItem {
@@ -19,6 +19,7 @@ export interface UnifiedThermalStickerProps {
   memoCode: string;
   resellerName: string;
   resellerPhone: string;
+  resellerEmail?: string;
   resellerAddress: string;
   brandColor?: string;
   logoUrl?: string;
@@ -51,11 +52,44 @@ function formatTaka(value: number): string {
   return `৳${Math.round(safe).toLocaleString()}`;
 }
 
+export function shortenProductTitle(title: string, maxLen = 30): string {
+  let clean = String(title || 'Ordered Product')
+    .replace(/\s*\(\+\d+\s*more\)/gi, '')
+    .replace(/\s*\+\s*\d+\s*more/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!clean) return 'Ordered Product';
+  if (clean.length <= maxLen) return clean;
+
+  // Strip trailing parenthetical or dash/pipe variant descriptors when title is verbose
+  const strippedParen = clean.replace(/\s*\([^)]*\)\s*$/, '').trim();
+  if (strippedParen.length >= 10 && strippedParen.length < clean.length) {
+    clean = strippedParen;
+  }
+  if (clean.length > maxLen) {
+    const dashIdx = clean.search(/\s+[-–—|]\s+/);
+    if (dashIdx >= 10) {
+      clean = clean.slice(0, dashIdx).trim();
+    }
+  }
+
+  if (clean.length <= maxLen) return clean;
+
+  const limit = Math.max(1, maxLen - 1);
+  const sliced = clean.slice(0, limit);
+  const lastSpace = sliced.lastIndexOf(' ');
+  const compact =
+    lastSpace >= Math.floor(limit * 0.6) ? sliced.slice(0, lastSpace) : sliced;
+  return `${compact.replace(/[,;:\-–—/|]+$/, '').trim()}…`;
+}
+
 export function UnifiedThermalSticker({
   orderId,
   memoCode,
   resellerName,
   resellerPhone,
+  resellerEmail,
   resellerAddress,
   brandColor = '#111827',
   logoUrl,
@@ -72,9 +106,6 @@ export function UnifiedThermalSticker({
   advancePaymentMethod,
   paymentStatus,
   orderDate,
-  courierProvider = 'STEADFAST',
-  consignmentId = 'CN-849210',
-  trackingCode = 'TRK-STE-202699',
   packagingType = 'POLY_SMALL',
   items,
   courierNote,
@@ -107,11 +138,12 @@ export function UnifiedThermalSticker({
     paymentStatus === 'Paid' || (resolvedCod === 0 && resolvedTotal > 0);
   const displayDate = orderDate || new Date().toLocaleDateString('en-GB');
   const safeLogoSrc = sanitizeSafeMediaSrc(logoUrl);
+  const cleanEmail = (resellerEmail || '').trim();
 
   return (
     <div
-      className="bg-white text-black mx-auto shadow-2xl border-2 border-black overflow-hidden font-sans select-none print:shadow-none print:border-black print:!min-h-0 print:!h-auto print:w-[4in] print:max-w-full print:mx-0"
-      style={{ width: '384px', minHeight: '560px', padding: '12px', boxSizing: 'border-box' }}
+      className="bg-white text-black mx-auto shadow-2xl border-2 border-black overflow-hidden font-sans select-none flex flex-col print:shadow-none print:border-black print:!min-h-0 print:!h-auto print:w-[4in] print:max-w-full print:mx-0"
+      style={{ width: '384px', minHeight: '440px', padding: '12px', boxSizing: 'border-box' }}
     >
       {/* TOP SECTION: WHITE-LABEL RESELLER BRANDED MEMO (ZERO 3PL LEAKAGE) */}
       <div
@@ -139,7 +171,12 @@ export function UnifiedThermalSticker({
               </p>
             ) : null}
             {resellerPhone ? (
-              <p className="text-[10px] font-bold text-black">Hotline: {resellerPhone}</p>
+              <p className="text-[10px] font-bold text-black leading-tight">Hotline: {resellerPhone}</p>
+            ) : null}
+            {cleanEmail ? (
+              <p className="text-[9px] font-semibold text-neutral-700 leading-tight truncate">
+                {cleanEmail}
+              </p>
             ) : null}
           </div>
         </div>
@@ -179,7 +216,7 @@ export function UnifiedThermalSticker({
 
       {/* ORDER LINE ITEMS TABLE (PRODUCT, VARIANT, QTY, UNIT COST, LINE TOTAL) */}
       <div className="py-2 border-b border-dashed border-black">
-        <table className="w-full text-left border-collapse">
+        <table className="w-full table-fixed text-left border-collapse">
           <thead>
             <tr className="border-b border-black text-[8px] font-black uppercase text-neutral-700">
               <th className="pb-1 pr-1">Product / SKU</th>
@@ -197,11 +234,14 @@ export function UnifiedThermalSticker({
                 const variantParts = [item.color, item.size]
                   .filter((v) => v && v !== 'Standard' && v !== 'STD' && v !== 'FREE')
                   .join(' / ');
+                const compactTitle = shortenProductTitle(item.title, 30);
                 return (
                   <tr key={`${item.sku || 'item'}-${idx}`}>
-                    <td className="py-1 pr-1 align-top">
-                      <p className="font-bold text-black leading-tight">{item.title}</p>
-                      <p className="text-[8px] font-mono text-neutral-700 leading-tight mt-0.5">
+                    <td className="py-1 pr-1 align-top overflow-hidden">
+                      <p className="font-bold text-black leading-tight truncate" title={item.title}>
+                        {compactTitle}
+                      </p>
+                      <p className="text-[8px] font-mono text-neutral-700 leading-tight mt-0.5 truncate">
                         {item.sku || 'SKU'}
                         {variantParts ? ` · ${variantParts}` : ''}
                       </p>
@@ -276,47 +316,18 @@ export function UnifiedThermalSticker({
       ) : null}
 
       {/* RESELLER RETURN TERMS */}
-      <div className="py-1.5 border-b-2 border-black text-[8.5px] font-medium text-neutral-800 leading-tight">
+      <div className="py-2 text-[8.5px] font-medium text-neutral-800 leading-tight">
         <strong>Note:</strong> {footerTerms}
       </div>
 
-      {/* BOTTOM SECTION: 2-IN-1 COURIER DISPATCH SLIP & BARCODE */}
-      <div className="pt-2 flex flex-col justify-between">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5">
-            <Truck className="w-3.5 h-3.5 text-black" />
-            <span className="text-[11px] font-black uppercase tracking-wider text-black">
-              {courierProvider || 'STANDARD'} EXPRESS
-            </span>
-          </div>
-          <span className="text-[9px] font-mono font-bold border border-black px-1.5 py-0.5 rounded">
-            CN: {consignmentId}
-          </span>
-        </div>
-
-        {/* VISUAL CODE-128 THERMAL BARCODE */}
-        <div className="my-1.5 py-1 px-2 bg-white border border-neutral-400 rounded text-center">
-          <div
-            className="h-8 w-full mx-auto"
-            style={{
-              backgroundImage:
-                'repeating-linear-gradient(90deg, #000 0px, #000 2px, transparent 2px, transparent 4px, #000 4px, #000 5px, transparent 5px, transparent 8px, #000 8px, #000 11px, transparent 11px, transparent 13px)',
-            }}
-          />
-          <p className="text-[9px] font-mono font-black tracking-widest mt-0.5 text-black">
-            *{trackingCode}*
-          </p>
-        </div>
-
-        {/* PACKING VERIFICATION & DOUBLE-PRINT GUARD FOOTER */}
-        <div className="flex items-center justify-between text-[8px] font-mono font-bold text-neutral-600 pt-0.5">
-          <span className="flex items-center gap-1">
-            <PackageCheck className="w-3 h-3 text-black" /> PKG: {packagingType}
-          </span>
-          <span className="flex items-center gap-1">
-            <ShieldCheck className="w-3 h-3 text-black" /> 4x6 THERMAL VERIFIED
-          </span>
-        </div>
+      {/* COMPACT THERMAL VERIFICATION FOOTER (Courier slip/barcode placed separately on parcel) */}
+      <div className="mt-auto pt-1.5 border-t border-dashed border-black flex items-center justify-between text-[8px] font-mono font-bold text-neutral-600">
+        <span className="flex items-center gap-1">
+          <PackageCheck className="w-3 h-3 text-black" /> PKG: {packagingType}
+        </span>
+        <span className="flex items-center gap-1">
+          <ShieldCheck className="w-3 h-3 text-black" /> 4x6 THERMAL VERIFIED
+        </span>
       </div>
     </div>
   );

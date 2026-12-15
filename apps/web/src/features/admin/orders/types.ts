@@ -84,6 +84,7 @@ export interface WarehousePipelineOrder {
   memoCode: string;
   resellerName: string;
   resellerPhone: string;
+  resellerEmail?: string;
   resellerAddress: string;
   resellerLogo?: string;
   codAmount: number;

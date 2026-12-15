@@ -140,6 +140,116 @@ export class OrderService {
     };
   }
 
+  private extractMemoBrandingFromLayout(layout: unknown): {
+    resellerName?: string;
+    phone?: string;
+    email?: string;
+    address?: string;
+    logoUrl?: string;
+  } | null {
+    if (!layout || typeof layout !== 'object') return null;
+    const raw = layout as Record<string, any>;
+    const header =
+      raw.header && typeof raw.header === 'object' ? (raw.header as Record<string, any>) : {};
+
+    const pickNonEmpty = (...values: unknown[]): string | undefined => {
+      for (const val of values) {
+        if (typeof val === 'string') {
+          const trimmed = val.trim();
+          if (trimmed) return trimmed;
+        }
+      }
+      return undefined;
+    };
+
+    const logoUrl =
+      header.showLogo === false ? undefined : pickNonEmpty(header.logoUrl, raw.logoUrl);
+    const resellerName = pickNonEmpty(header.storeName, raw.resellerName);
+    const phone = pickNonEmpty(header.phone, raw.phone);
+    const email = pickNonEmpty(header.email, raw.email);
+    const address = pickNonEmpty(header.address, raw.address);
+
+    if (!resellerName && !phone && !email && !address && !logoUrl) {
+      return null;
+    }
+
+    return {
+      ...(resellerName ? { resellerName } : {}),
+      ...(phone ? { phone } : {}),
+      ...(email ? { email } : {}),
+      ...(address ? { address } : {}),
+      ...(logoUrl ? { logoUrl } : {}),
+    };
+  }
+
+  private async enrichOrdersWithMemoBranding<
+    T extends { merchantId?: string; memoCode?: string | null },
+  >(
+    orders: T[],
+  ): Promise<
+    Array<
+      T & {
+        memoBranding?: {
+          resellerName?: string;
+          phone?: string;
+          email?: string;
+          address?: string;
+          logoUrl?: string;
+        };
+      }
+    >
+  > {
+    if (!Array.isArray(orders) || orders.length === 0) return orders;
+    if (typeof this.prisma?.memoTemplate?.findMany !== 'function') {
+      return orders;
+    }
+
+    const merchantIds = Array.from(
+      new Set(orders.map((o) => o?.merchantId).filter((id): id is string => Boolean(id))),
+    );
+    if (merchantIds.length === 0) return orders;
+
+    const templates = await this.prisma.memoTemplate
+      .findMany({
+        where: { merchantId: { in: merchantIds } },
+        select: {
+          merchantId: true,
+          memoCode: true,
+          isDefault: true,
+          layout: true,
+        },
+      })
+      .catch(() => []);
+
+    if (!Array.isArray(templates) || templates.length === 0) {
+      return orders;
+    }
+
+    const byMerchantAndCode = new Map<string, (typeof templates)[number]>();
+    const defaultByMerchant = new Map<string, (typeof templates)[number]>();
+    for (const tpl of templates) {
+      if (!tpl?.merchantId) continue;
+      if (tpl.memoCode) {
+        byMerchantAndCode.set(`${tpl.merchantId}:${tpl.memoCode.trim().toUpperCase()}`, tpl);
+      }
+      if (tpl.isDefault && !defaultByMerchant.has(tpl.merchantId)) {
+        defaultByMerchant.set(tpl.merchantId, tpl);
+      }
+    }
+
+    return orders.map((order) => {
+      if (!order?.merchantId) return order;
+      const codeKey = order.memoCode
+        ? `${order.merchantId}:${order.memoCode.trim().toUpperCase()}`
+        : null;
+      const matched =
+        (codeKey ? byMerchantAndCode.get(codeKey) : undefined) ||
+        defaultByMerchant.get(order.merchantId);
+      const memoBranding = matched ? this.extractMemoBrandingFromLayout(matched.layout) : null;
+      return memoBranding ? { ...order, memoBranding } : order;
+    });
+  }
+
   /**
    * List orders with filtering, pagination, and multi-tenant security
    */
@@ -184,8 +294,10 @@ export class OrderService {
       }),
     ]);
 
+    const enrichedItems = await this.enrichOrdersWithMemoBranding(items);
+
     return {
-      items,
+      items: enrichedItems,
       total,
       page,
       limit,
@@ -201,7 +313,8 @@ export class OrderService {
     if (!order) {
       throw new NotFoundException(`Order with ID '${id}' not found`);
     }
-    return order;
+    const [enriched] = await this.enrichOrdersWithMemoBranding([order]);
+    return enriched;
   }
 
   private async resolveActor(actor?: {

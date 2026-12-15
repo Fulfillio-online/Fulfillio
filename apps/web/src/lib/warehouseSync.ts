@@ -2296,6 +2296,7 @@ export function convertMerchantOrderToWarehouse(
     memoCode: order.memoCode || 'MEMO-DEFAULT',
     resellerName: matchedMemo?.resellerName || merchantName,
     resellerPhone: matchedMemo?.phone || profile.phone || '01712-345678',
+    resellerEmail: (matchedMemo as { email?: string } | undefined)?.email || profile.email || undefined,
     resellerAddress: matchedMemo?.address || profile.location || 'Dhaka, Bangladesh',
     resellerLogo: matchedMemo?.logoUrl || profile.logoUrl,
     codAmount: calculatedCod,
@@ -3908,10 +3909,11 @@ export function mapDbOrderToWarehouseOrder(o: any): WarehousePipelineOrder {
     stockAvailable: 15,
     items: mappedItems.length > 0 ? mappedItems : undefined,
     memoCode: o.memoCode || 'MEMO-DEFAULT',
-    resellerName: o.merchant?.businessName || 'Merchant',
-    resellerPhone: o.merchant?.phone || '',
-    resellerAddress: o.merchant?.location || 'Dhaka, Bangladesh',
-    resellerLogo: o.merchant?.logoUrl || undefined,
+    resellerName: o.memoBranding?.resellerName || o.merchant?.businessName || 'Merchant',
+    resellerPhone: o.memoBranding?.phone || o.merchant?.phone || '',
+    resellerEmail: o.memoBranding?.email || o.merchant?.email || undefined,
+    resellerAddress: o.memoBranding?.address || o.merchant?.location || 'Dhaka, Bangladesh',
+    resellerLogo: o.memoBranding?.logoUrl || o.merchant?.logoUrl || undefined,
     codAmount: resolvedCodAmount,
     totalAmount: resolvedTotalAmount,
     subtotal: resolvedSubtotal,
@@ -3935,7 +3937,7 @@ export function mapDbOrderToWarehouseOrder(o: any): WarehousePipelineOrder {
     trackingCode: o.trackingCode || undefined,
     consignmentId: o.consignmentId || undefined,
     stage:
-      o.status === 'PACKED' && (o.isMemoPrinted || o.consignmentId || o.trackingCode)
+      o.status === 'PACKED' && o.isMemoPrinted
         ? 'DISPATCH'
         : o.status === 'DISPATCHED' && !o.consignmentId && !o.trackingCode
         ? 'DISPATCH'

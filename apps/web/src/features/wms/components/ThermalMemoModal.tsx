@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Printer } from 'lucide-react';
 import { runIsolatedInvoicePrint } from '@/lib/printUtils';
+import { shortenProductTitle } from '@/features/shared/thermal-print/UnifiedThermalSticker';
 import { WmsOrder } from '../types';
 
 interface ThermalMemoModalProps {
@@ -26,42 +27,8 @@ function ThermalSlipContent({ order }: { order: WmsOrder }) {
           {order.reseller}
         </h2>
         <div className="text-[10px] text-slate-600 font-mono">
-          Memo Ref: {order.memoCode} &bull; Station: PACK-01
+          Order: {order.id} &bull; Memo Ref: {order.memoCode} &bull; Station: PACK-01
         </div>
-      </div>
-
-      {/* Courier & Barcode Header */}
-      <div className="bg-black text-white p-2 rounded flex items-center justify-between mb-2">
-        <div>
-          <span className="text-[9px] uppercase font-bold tracking-wider block text-slate-300">
-            Delivery Partner
-          </span>
-          <span className="text-sm font-black tracking-wide">{order.courier} Express</span>
-        </div>
-        <div className="text-right">
-          <span className="text-[9px] uppercase font-bold tracking-wider block text-slate-300">
-            Order ID
-          </span>
-          <span className="font-mono text-xs font-bold">{order.id}</span>
-        </div>
-      </div>
-
-      {/* Barcode Mock Graphic */}
-      <div className="border border-slate-300 p-2 text-center rounded mb-2">
-        <div className="flex justify-center items-center gap-0.5 h-10 w-full bg-slate-100 p-1">
-          {Array.from({ length: 42 }).map((_, i) => (
-            <div
-              key={i}
-              className="bg-black h-full"
-              style={{
-                width: i % 4 === 0 ? '3px' : i % 2 === 0 ? '1px' : '2px',
-              }}
-            />
-          ))}
-        </div>
-        <span className="font-mono text-[10px] font-bold tracking-widest block mt-0.5">
-          *{order.id}*
-        </span>
       </div>
 
       {/* Customer Details */}
@@ -80,14 +47,16 @@ function ThermalSlipContent({ order }: { order: WmsOrder }) {
           <span>Item / SKU</span>
           <span className="text-right">Qty</span>
         </div>
-        <div className="flex justify-between items-start text-[11px] mb-1">
-          <div>
-            <div className="font-bold">{order.itemTitle}</div>
-            <div className="text-[10px] text-slate-600 font-mono">
+        <div className="flex justify-between items-start text-[11px] mb-1 gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="font-bold truncate" title={order.itemTitle}>
+              {shortenProductTitle(order.itemTitle, 30)}
+            </div>
+            <div className="text-[10px] text-slate-600 font-mono truncate">
               {order.variant} &bull; {order.sku}
             </div>
           </div>
-          <div className="font-black text-xs">{order.qty}x</div>
+          <div className="font-black text-xs shrink-0">{order.qty}x</div>
         </div>
       </div>
 

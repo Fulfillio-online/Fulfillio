@@ -416,7 +416,7 @@ export function OrdersPipelineManager({
     }
     triggerIsolatedPrint('CUSTOMER_NOTE', ordersWithPersonalNotes, null);
     showToast(
-      `Auto-printing ${ordersWithPersonalNotes.length} personal note card(s) with your active design.`
+      `Printing ${ordersWithPersonalNotes.length} separate personal note card(s) with your active design.`
     );
   };
 
@@ -660,6 +660,9 @@ export function OrdersPipelineManager({
       pickReady: scopedPipelineOrders.filter((o) => o.stage === 'PICK').length,
       pickWaiting: scopedPipelineOrders.filter((o) => o.stage === 'WAITING').length,
       pack: scopedPipelineOrders.filter((o) => o.stage === 'PACK').length,
+      packBooked: scopedPipelineOrders.filter(
+        (o) => o.stage === 'PACK' && o.isCourierBooked
+      ).length,
       dispatch: scopedPipelineOrders.filter((o) => o.stage === 'DISPATCH').length,
       dispatchBooked: scopedPipelineOrders.filter(
         (o) => o.stage === 'DISPATCH' && o.isCourierBooked
@@ -982,12 +985,20 @@ export function OrdersPipelineManager({
       }
 
       case 'PRINT_AND_PACK': {
+        const unbookedOrders = action.orders.filter((o) => !o.isCourierBooked);
+        if (unbookedOrders.length > 0) {
+          showToast(
+            'Please book courier first before printing 4x6" memo.',
+            'error'
+          );
+          return;
+        }
         const packResults = await Promise.all(
-          ids.map(async (id) => ({
-            id,
-            ok: await updateOrderStatusInDatabase(id, 'PACKED', { isMemoPrinted: true }).catch(
-              () => false
-            ),
+          action.orders.map(async (ord) => ({
+            id: ord.id,
+            ok: await updateOrderStatusInDatabase(ord.dbId || ord.id, 'PACKED', {
+              isMemoPrinted: true,
+            }).catch(() => false),
           }))
         );
         const succeededIds = packResults.filter((r) => r.ok).map((r) => r.id);
@@ -1016,9 +1027,6 @@ export function OrdersPipelineManager({
           )
         );
         setSelectedIds([]);
-        const autoNoteCount = succeededOrders.filter(
-          (o) => o.personalNote && o.personalNote.trim().length > 0
-        ).length;
         if (failedCount > 0) {
           showToast(
             `Packed ${succeededIds.length} order(s), but ${failedCount} failed to update in database.`,
@@ -1026,9 +1034,7 @@ export function OrdersPipelineManager({
           );
         } else {
           showToast(
-            autoNoteCount > 0
-              ? `Printed ${succeededOrders.length} 4x6" Invoice(s) + ${autoNoteCount} auto Personal Note card(s) & moved to 3. Courier Dispatch!`
-              : `Printed ${succeededOrders.length} 4x6" Thermal Invoice(s) & moved to 3. Courier Dispatch!`
+            `Printed ${succeededOrders.length} 4x6" Thermal Memo(s) & moved to 3. Courier Dispatch!`
           );
         }
         triggerIsolatedPrint('MEMOS', succeededOrders);
@@ -1126,17 +1132,18 @@ export function OrdersPipelineManager({
             prev.map((o) => {
               const booked = bookedMap.get(o.id);
               if (!booked) return o;
+              const nextStage = o.isMemoPrinted ? 'DISPATCH' : o.stage;
               return {
                 ...o,
                 courier: booked.courier,
-                stage: 'DISPATCH',
+                stage: nextStage,
                 isCourierBooked: true,
                 trackingCode: booked.trackingCode,
                 consignmentId: booked.consignmentId,
                 ...stampOrderWithActor(
                   o,
                   'COURIER_BOOKED',
-                  'DISPATCH',
+                  nextStage,
                   `Booked with ${booked.courier} (Tracking: ${booked.trackingCode})`
                 ),
               };
@@ -1145,9 +1152,15 @@ export function OrdersPipelineManager({
           setSelectedIds([]);
         }
 
+        const bookedInPack = action.orders.some(
+          (o) => bookedMap.has(o.id) && o.stage === 'PACK' && !o.isMemoPrinted
+        );
+
         if (bookedMap.size > 0 && errors.length === 0) {
           showToast(
-            `Booked ${bookedMap.size} parcel(s) via Courier API with live Tracking ID!`,
+            bookedInPack
+              ? `Booked ${bookedMap.size} parcel(s) via Courier API! Ready to print 4x6" Memo & Move to Dispatch.`
+              : `Booked ${bookedMap.size} parcel(s) via Courier API with live Tracking ID!`,
             'success'
           );
         } else if (bookedMap.size > 0 && errors.length > 0) {
@@ -1365,7 +1378,7 @@ export function OrdersPipelineManager({
               Order Pipeline
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Active warehouse workflow: 1. Pick List (Bin Verified) → 2. Pack &amp; 4x6&quot; Print → 3. Courier Dispatch.
+              Active warehouse workflow: 1. Pick List (Bin Verified) → 2. Book Courier &amp; Pack (4x6&quot; Print) → 3. Courier Dispatch.
             </p>
           </div>
 
@@ -1526,7 +1539,13 @@ export function OrdersPipelineManager({
         onMarkWaiting={() => setPendingAction({ type: 'MARK_WAITING', orders: selectedOrders })}
         onMarkPicked={() => setPendingAction({ type: 'MARK_PICKED', orders: selectedOrders })}
         onResumePick={() => setPendingAction({ type: 'RESUME_PICK', orders: selectedOrders })}
-        onPrintAndPack={() => setPendingAction({ type: 'PRINT_AND_PACK', orders: selectedOrders })}
+        onPrintAndPack={() => {
+          if (selectedOrders.some((o) => !o.isCourierBooked)) {
+            showToast('Please book courier first before printing 4x6" memo.', 'error');
+            return;
+          }
+          setPendingAction({ type: 'PRINT_AND_PACK', orders: selectedOrders });
+        }}
         onPrintManifest={() =>
           triggerIsolatedPrint('MANIFEST', selectedOrders.length > 0 ? selectedOrders : filteredOrders)
         }
@@ -1721,6 +1740,10 @@ export function OrdersPipelineManager({
             const targetOrder = previewMemoOrder;
             setPreviewMemoOrder(null);
             if (targetOrder.stage === 'PACK') {
+              if (!targetOrder.isCourierBooked) {
+                showToast('Please book courier first before printing 4x6" memo.', 'error');
+                return;
+              }
               setPendingAction({ type: 'PRINT_AND_PACK', orders: [targetOrder] });
               return;
             }

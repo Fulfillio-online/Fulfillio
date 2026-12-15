@@ -178,4 +178,108 @@ describe('Phase 3 — Redis Idempotency, Real Fraud Ratio & Fail-Closed Tenant R
     await assert.rejects(() => service.resolveMerchant(undefined), ForbiddenException);
     await assert.rejects(() => service.resolveMerchant('MC-NONEXISTENT'), NotFoundException);
   });
+
+  it('batch-enriches listOrders and getOrderById with memoBranding (logoUrl, email, resellerName, phone, address) from matched MemoTemplate', async () => {
+    let findManyCalls = 0;
+    const mockOrders = [
+      {
+        id: 'ORD-MEMO-1',
+        merchantId: 'mrc-1',
+        memoCode: 'memo-vip', // lowercase to verify case-insensitive match
+        status: OrderStatus.PACKED,
+        merchant: {
+          businessName: 'Fallback Store',
+          email: 'merchant@fallback.test',
+          logoUrl: 'https://cdn.example.com/merchant-fallback.png',
+        },
+      },
+      {
+        id: 'ORD-MEMO-2',
+        merchantId: 'mrc-1',
+        memoCode: 'MEMO-UNKNOWN', // falls back to merchant default template
+        status: OrderStatus.PACKED,
+        merchant: {
+          businessName: 'Fallback Store',
+          email: 'merchant@fallback.test',
+          logoUrl: 'https://cdn.example.com/merchant-fallback.png',
+        },
+      },
+    ];
+
+    const mockOrderRepo: any = {
+      findManyWithFilters: async () => mockOrders,
+      countWithFilters: async () => mockOrders.length,
+      findById: async (id: string) => mockOrders.find((o) => o.id === id) || null,
+    };
+
+    const mockPrisma: any = {
+      memoTemplate: {
+        findMany: async ({ where }: any) => {
+          findManyCalls += 1;
+          assert.deepEqual(where, { merchantId: { in: ['mrc-1'] } });
+          return [
+            {
+              merchantId: 'mrc-1',
+              memoCode: 'MEMO-VIP',
+              isDefault: false,
+              layout: {
+                resellerName: 'VIP Brand Top',
+                email: 'top-vip@brand.test',
+                logoUrl: 'https://cdn.example.com/top-logo.png',
+                header: {
+                  showLogo: true,
+                  storeName: 'VIP Brand Header',
+                  phone: '01799000111',
+                  email: 'vip-orders@brand.test',
+                  address: 'Gulshan 2, Dhaka',
+                  logoUrl: 'https://cdn.example.com/vip-memo-logo.png',
+                },
+              },
+            },
+            {
+              merchantId: 'mrc-1',
+              memoCode: 'MEMO-DEFAULT',
+              isDefault: true,
+              layout: {
+                resellerName: 'Default Memo Brand',
+                phone: '01788000222',
+                email: 'default-memo@brand.test',
+                address: 'Banani, Dhaka',
+                logoUrl: 'https://cdn.example.com/default-memo-logo.png',
+              },
+            },
+          ];
+        },
+      },
+    };
+
+    const service = new OrderService(mockOrderRepo, {} as any, {} as any, mockPrisma);
+
+    const listed = await service.listOrders({ page: 1, limit: 20 });
+    assert.equal(findManyCalls, 1);
+    assert.equal(listed.items.length, 2);
+
+    // Order 1 matched MEMO-VIP case-insensitively (prefers header fields over top-level layout)
+    assert.deepEqual(listed.items[0].memoBranding, {
+      resellerName: 'VIP Brand Header',
+      phone: '01799000111',
+      email: 'vip-orders@brand.test',
+      address: 'Gulshan 2, Dhaka',
+      logoUrl: 'https://cdn.example.com/vip-memo-logo.png',
+    });
+
+    // Order 2 fell back to merchant's isDefault template
+    assert.deepEqual(listed.items[1].memoBranding, {
+      resellerName: 'Default Memo Brand',
+      phone: '01788000222',
+      email: 'default-memo@brand.test',
+      address: 'Banani, Dhaka',
+      logoUrl: 'https://cdn.example.com/default-memo-logo.png',
+    });
+
+    // getOrderById also attaches memoBranding
+    const single: any = await service.getOrderById('ORD-MEMO-1');
+    assert.equal(single.memoBranding?.logoUrl, 'https://cdn.example.com/vip-memo-logo.png');
+    assert.equal(single.memoBranding?.email, 'vip-orders@brand.test');
+  });
 });

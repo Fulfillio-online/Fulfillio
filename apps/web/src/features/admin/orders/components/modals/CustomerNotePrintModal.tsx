@@ -241,24 +241,24 @@ export function CustomerNotePrintModal({
       onClose={handleClose}
       title={
         order
-          ? `Personal Note Auto-Print · ${order.id}`
+          ? `Personal Note Print & Design · ${order.id}`
           : 'Customer Personal Note Card Designs'
       }
-      subtitle="Personal notes print automatically with every 4x6&quot; invoice — choose or add a custom card design only if you want"
+      subtitle="Print 4x6&quot; personal note cards separately from thermal memos — choose or add a custom card design"
       size="xl"
     >
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 text-xs">
-        {/* LEFT: Auto-Print Status + Design Picker / Add Custom Design */}
+        {/* LEFT: Separate Print Info + Design Picker / Add Custom Design */}
         <div className="lg:col-span-6 space-y-4">
-          {/* Auto-Print Info Banner */}
+          {/* Separate Personal Note Print Info Banner */}
           <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-500/30 p-3 flex items-start gap-2.5">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
             <div className="space-y-0.5">
               <div className="font-bold text-emerald-800 dark:text-emerald-200">
-                100% Automatic Printing Active
+                Separate Personal Note Card Printing
               </div>
               <p className="text-[11px] text-emerald-700/90 dark:text-emerald-300/90 leading-relaxed">
-                Whenever an order has a Personal Note, its 4×6&quot; card prints automatically on Page 2 right after the invoice with the active design below — zero manual steps required.
+                Personal notes print separately from the 4×6&quot; thermal memo so you can place a branded note card inside the parcel using the active design below.
               </p>
             </div>
           </div>
@@ -707,7 +707,7 @@ export function CustomerNotePrintModal({
                   className="px-5 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-bold flex items-center gap-1.5 shadow-lg shadow-orange-600/25 cursor-pointer active:scale-[0.98] transition-all"
                 >
                   <Check className="w-4 h-4" />
-                  <span>Save &amp; Set as Auto-Print Design</span>
+                  <span>Save &amp; Set as Default Design</span>
                 </button>
               </div>
             </div>
@@ -719,7 +719,7 @@ export function CustomerNotePrintModal({
           <div className="w-full flex items-center justify-between mb-3 px-1">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               <Sparkles className="w-3.5 h-3.5 text-orange-500" />
-              Live 4×6&quot; Auto-Print Preview
+              Live 4×6&quot; Note Card Preview
             </span>
             <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
               {previewDesign.name}
@@ -736,6 +736,7 @@ export function CustomerNotePrintModal({
                 senderName={previewSender}
                 showSender={previewDesign.showSender}
                 storeName={previewSender}
+                logoUrl={order?.resellerLogo}
                 showOrderRef={previewDesign.showOrderRef}
                 orderDate={previewOrderDate}
                 design={previewDesign}

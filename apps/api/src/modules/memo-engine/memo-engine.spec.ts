@@ -475,4 +475,101 @@ describe('MemoEngine update flow', () => {
     assert.equal(calls[1].op, 'remove');
     assert.equal(calls[1].merchantId, 'mrc_verified');
   });
+
+  it('validates template-level email in CreateMemoDto/UpdateMemoDto and includes merchant.email + merchant.logoUrl in compileInvoice', async () => {
+    const pipe = makePipe();
+
+    const createPayload = await pipe.transform(
+      {
+        name: 'Branded Slip',
+        layout: {
+          email: 'support@brand.test',
+          paperSize: MemoPaperSize.THERMAL_4X6,
+          header: {
+            storeName: 'Brand Store',
+            email: 'orders@brand.test',
+          },
+        },
+      },
+      { type: 'body', metatype: CreateMemoDto },
+    );
+    assert.equal(createPayload.layout.email, 'support@brand.test');
+    assert.equal(createPayload.layout.header?.email, 'orders@brand.test');
+
+    const updatePayload = await pipe.transform(
+      {
+        layout: {
+          email: 'billing@brand.test',
+          header: { email: 'desk@brand.test' },
+        },
+      },
+      { type: 'body', metatype: UpdateMemoDto },
+    );
+    assert.equal(updatePayload.layout?.email, 'billing@brand.test');
+    assert.equal(updatePayload.layout?.header?.email, 'desk@brand.test');
+
+    const fakeRepo = {
+      findOrderWithItemsAndMerchant: async (orderId: string) => ({
+        id: orderId,
+        merchantId: 'mrc_1',
+        memoCode: 'MEMO-EMAIL',
+        customerName: 'Ayesha',
+        customerPhone: '01700000000',
+        customerAddress: 'Dhanmondi, Dhaka',
+        city: 'Dhaka',
+        courierNote: 'Call before arrival',
+        subtotal: 1200,
+        deliveryFee: 60,
+        discount: 0,
+        totalAmount: 1260,
+        advancePayment: 0,
+        codAmount: 1260,
+        paymentMethod: 'COD',
+        paymentStatus: 'Unpaid',
+        merchant: {
+          id: 'mrc_1',
+          merchantCode: 'MC-101',
+          businessName: 'Brand Store',
+          email: 'merchant@brand.test',
+          phone: '01711111111',
+          location: 'Dhaka',
+          logoUrl: 'https://cdn.example.com/merchant-logo.png',
+        },
+        items: [
+          {
+            productTitle: 'Premium Hoodie',
+            variantLabel: 'Black / L',
+            sku: 'SKU-HD-1',
+            quantity: 1,
+            unitPrice: 1200,
+          },
+        ],
+      }),
+      findByCode: async () => ({
+        memoCode: 'MEMO-EMAIL',
+        name: 'Branded Slip',
+        layout: {
+          email: 'support@brand.test',
+          paperSize: MemoPaperSize.THERMAL_4X6,
+          header: {
+            showLogo: true,
+            logoUrl: 'https://cdn.example.com/memo-logo.png',
+            storeName: 'Brand Store',
+            email: 'orders@brand.test',
+          },
+        },
+      }),
+      findDefault: async () => null,
+    } as any;
+
+    const service = new MemoEngineService(fakeRepo);
+    const compiled: any = await service.compileInvoice('ord_1', 'mrc_1');
+
+    assert.equal(compiled.merchant.name, 'Brand Store');
+    assert.equal(compiled.merchant.email, 'merchant@brand.test');
+    assert.equal(compiled.merchant.phone, '01711111111');
+    assert.equal(compiled.merchant.logoUrl, 'https://cdn.example.com/merchant-logo.png');
+    assert.equal(compiled.template.email, 'support@brand.test');
+    assert.equal(compiled.template.header.email, 'orders@brand.test');
+  });
 });

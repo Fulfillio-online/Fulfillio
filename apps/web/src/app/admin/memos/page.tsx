@@ -17,7 +17,9 @@ function formatPaperSizeLabel(raw?: string): string {
   return '4x6 Thermal Sticker';
 }
 
-function mapApiMemoToAdminItem(m: any): SyncedAdminMemoItem {
+type AdminMemoItemWithEmail = SyncedAdminMemoItem & { email?: string };
+
+function mapApiMemoToAdminItem(m: any): AdminMemoItemWithEmail {
   const cfg = m?.layout || m?.designConfig || {};
   const header = cfg?.header || {};
   const footer = cfg?.footer || {};
@@ -34,6 +36,7 @@ function mapApiMemoToAdminItem(m: any): SyncedAdminMemoItem {
     merchantName,
     merchantCode,
     phone: cfg.phone || header.phone || m?.merchant?.phone || '',
+    email: cfg.email || header.email || m?.merchant?.email || '',
     address: cfg.address || header.address || m?.merchant?.location || '',
     logoUrl: cfg.logoUrl || header.logoUrl || undefined,
     paperSize: formatPaperSizeLabel(cfg.paperSize),
@@ -50,7 +53,7 @@ function mapApiMemoToAdminItem(m: any): SyncedAdminMemoItem {
 }
 
 export default function AdminMemosPage() {
-  const [memos, setMemos] = useState<SyncedAdminMemoItem[]>([]);
+  const [memos, setMemos] = useState<AdminMemoItemWithEmail[]>([]);
   const [merchantsList, setMerchantsList] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [memoFilter, setMemoFilter] = useState<string>('ALL');
@@ -239,6 +242,11 @@ export default function AdminMemosPage() {
                     {memo.resellerName}
                   </div>
                   <div className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">{memo.phone}</div>
+                  {memo.email ? (
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {memo.email}
+                    </div>
+                  ) : null}
                   <div className="text-[11px] text-slate-500 dark:text-slate-400">{memo.address}</div>
                 </div>
 
@@ -315,6 +323,10 @@ export default function AdminMemosPage() {
               memoCode={printingMemo.code}
               resellerName={printingMemo.resellerName}
               resellerPhone={printingMemo.phone}
+              resellerEmail={
+                printingMemo.email ||
+                merchantsList.find((mc) => mc.merchantCode === printingMemo.merchantCode)?.email
+              }
               resellerAddress={printingMemo.address}
               brandColor={printingMemo.color}
               logoUrl={printingMemo.logoUrl}

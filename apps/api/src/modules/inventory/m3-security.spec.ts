@@ -442,6 +442,7 @@ describe('M3 Security & Integrity Regression Suite', () => {
           id: true,
           merchantCode: true,
           businessName: true,
+          email: true,
           phone: true,
           location: true,
           logoUrl: true,

@@ -13,6 +13,8 @@ import { CourierAdapterRegistry } from './adapters/courier-adapter.registry';
 import { PathaoAdapter } from './adapters/pathao.adapter';
 import { RedxAdapter } from './adapters/redx.adapter';
 import { ShippingService } from './shipping.service';
+import { ShippingRepository } from './shipping.repository';
+import { OrderService } from '../orders/order.service';
 
 describe('Steadfast Sandbox Connection & Real Consignment Simulator Lifecycle', () => {
   it('allows Steadfast SANDBOX testConnection without live API/Secret keys while keeping Live mode strict', async () => {
@@ -252,5 +254,174 @@ describe('Steadfast Sandbox Connection & Real Consignment Simulator Lifecycle', 
       () => service.updateOrderCourierStatusFromSimulator('ord-sim-1', { courierStatus: 'delivered' }),
       BadRequestException,
     );
+  });
+
+  it('supports booking courier on PACKED unprinted orders first, keeping status=PACKED & isMemoPrinted=false until memo print lock/status update', async () => {
+    const orderRows: Record<string, any> = {
+      'ord-pack-1': {
+        id: 'ord-pack-1',
+        externalOrderId: 'EXT-PACK-1',
+        merchantId: 'mrc-1',
+        status: OrderStatus.PACKED,
+        isMemoPrinted: false,
+        memoPrintedAt: null,
+        courierProvider: CourierProvider.STEADFAST,
+        consignmentId: null,
+        trackingCode: null,
+        dispatchedAt: null,
+        dispatchedByStaffId: null,
+        dispatchedByStaffName: null,
+        timeline: [],
+        items: [{ variantId: 'var-1', quantity: 1, productTitle: 'Tee' }],
+      },
+      'ord-pack-2': {
+        id: 'ord-pack-2',
+        externalOrderId: 'EXT-PACK-2',
+        merchantId: 'mrc-1',
+        status: OrderStatus.PACKED,
+        isMemoPrinted: false,
+        memoPrintedAt: null,
+        courierProvider: CourierProvider.STEADFAST,
+        consignmentId: null,
+        trackingCode: null,
+        dispatchedAt: null,
+        dispatchedByStaffId: null,
+        dispatchedByStaffName: null,
+        timeline: [],
+        items: [{ variantId: 'var-1', quantity: 2, productTitle: 'Hoodie' }],
+      },
+    };
+
+    const sandboxIntegration = {
+      id: 'int-sf',
+      provider: CourierProvider.STEADFAST,
+      displayName: 'Steadfast Courier',
+      baseUrl: 'https://portal.packzy.com/api/v1',
+      status: CourierConnectionStatus.SANDBOX,
+      isSandbox: true,
+      encryptedCredentials: null,
+      webhookSecret: null,
+    };
+
+    const mockPrisma: any = {
+      courierIntegration: {
+        upsert: async () => sandboxIntegration,
+        findUnique: async () => sandboxIntegration,
+      },
+      user: {
+        findUnique: async ({ where }: any) =>
+          where.id === 'stf-1' ? { id: 'stf-1' } : null,
+      },
+      orderStaffActivity: {
+        create: async ({ data }: any) => data,
+      },
+      order: {
+        findFirst: async ({ where }: any) => {
+          const candidates = (where?.OR || []).flatMap((c: any) => [c.id, c.externalOrderId]).filter(Boolean);
+          return Object.values(orderRows).find((o) => candidates.includes(o.id) || candidates.includes(o.externalOrderId)) || null;
+        },
+        findUnique: async ({ where }: any) => orderRows[where.id] || null,
+        findMany: async ({ where }: any) => {
+          const ids =
+            where?.id?.in ||
+            (where?.OR || []).flatMap((c: any) => c.id?.in || c.externalOrderId?.in || []);
+          return Object.values(orderRows).filter(
+            (o) => ids.includes(o.id) || ids.includes(o.externalOrderId),
+          );
+        },
+        update: async ({ where, data }: any) => {
+          orderRows[where.id] = { ...orderRows[where.id], ...data };
+          return orderRows[where.id];
+        },
+        updateMany: async ({ where, data }: any) => {
+          const ids: string[] = where?.id?.in || [];
+          const allowedStatuses: string[] = where?.status?.in || [];
+          let count = 0;
+          for (const id of ids) {
+            const row = orderRows[id];
+            if (!row) continue;
+            if (where?.memoPrintedAt === null && row.memoPrintedAt !== null) continue;
+            if (allowedStatuses.length > 0 && !allowedStatuses.includes(row.status)) continue;
+            orderRows[id] = { ...row, ...data };
+            count += 1;
+          }
+          return { count };
+        },
+      },
+      $transaction: async (fn: (tx: any) => Promise<any>) => fn(mockPrisma),
+    };
+
+    const shippingRepo = new ShippingRepository(mockPrisma);
+    const registry = new CourierAdapterRegistry(
+      new SteadfastAdapter(),
+      new PathaoAdapter(),
+      new RedxAdapter(),
+    );
+    const shippingService = new ShippingService(shippingRepo, registry, {} as any);
+
+    // 1. Single booking on PACKED + isMemoPrinted=false keeps status=PACKED, isMemoPrinted=false, dispatchedAt=null
+    const singleBooked = await shippingService.bookConsignment('ord-pack-1', CourierProvider.STEADFAST, {
+      actor: { staffId: 'stf-1', staffCode: 'STF-001', staffName: 'Packer A' },
+    });
+    assert.ok(singleBooked.consignmentId);
+    assert.ok(singleBooked.trackingCode);
+    assert.equal(orderRows['ord-pack-1'].status, OrderStatus.PACKED);
+    assert.equal(orderRows['ord-pack-1'].isMemoPrinted, false);
+    assert.equal(orderRows['ord-pack-1'].memoPrintedAt, null);
+    assert.equal(orderRows['ord-pack-1'].dispatchedAt, null);
+    assert.equal(orderRows['ord-pack-1'].consignmentId, singleBooked.consignmentId);
+    assert.equal(orderRows['ord-pack-1'].trackingCode, singleBooked.trackingCode);
+
+    // 2. Bulk booking on PACKED + isMemoPrinted=false also preserves PACKED & isMemoPrinted=false
+    const bulkBooked = await shippingService.bookBulkConsignments(
+      ['ord-pack-2'],
+      CourierProvider.STEADFAST,
+      { staffId: 'stf-1', staffCode: 'STF-001', staffName: 'Packer A' },
+    );
+    assert.equal(bulkBooked.succeeded, 1);
+    assert.equal(orderRows['ord-pack-2'].status, OrderStatus.PACKED);
+    assert.equal(orderRows['ord-pack-2'].isMemoPrinted, false);
+    assert.equal(orderRows['ord-pack-2'].memoPrintedAt, null);
+    assert.equal(orderRows['ord-pack-2'].dispatchedAt, null);
+
+    // 3. After booking, setting isMemoPrinted=true via updateOrderStatus(PACKED, { isMemoPrinted: true }) succeeds
+    const mockOrderRepo: any = {
+      findById: async (id: string) => orderRows[id] || null,
+      findStaffByIdOrCode: async () => null,
+      updateStatus: async (id: string, status: OrderStatus, opts?: any) => {
+        const next: any = { ...orderRows[id], status, ...(opts?.extraData || {}) };
+        if (opts?.isMemoPrinted === true) {
+          next.isMemoPrinted = true;
+          next.memoPrintedAt = new Date();
+        }
+        orderRows[id] = next;
+        return next;
+      },
+      recordStaffActivity: async () => ({}),
+    };
+    const orderService = new OrderService(
+      mockOrderRepo,
+      {} as any,
+      { recordCompletedOrderEarning: async () => {}, reverseOrderEarning: async () => {} } as any,
+      mockPrisma,
+    );
+
+    const printedViaPatch = await orderService.updateOrderStatus(
+      'ord-pack-1',
+      OrderStatus.PACKED,
+      undefined,
+      { isMemoPrinted: true, actor: { name: 'Packer A' } },
+    );
+    assert.equal(printedViaPatch.status, OrderStatus.PACKED);
+    assert.equal(printedViaPatch.isMemoPrinted, true);
+    assert.ok(printedViaPatch.memoPrintedAt);
+    assert.equal(printedViaPatch.consignmentId, singleBooked.consignmentId);
+
+    // 4. And lockBatchMemoPrintAndPack succeeds on booked PACKED + isMemoPrinted=false order
+    const batchLocked = await orderService.lockBatchMemoPrintAndPack(['ord-pack-2']);
+    assert.equal(batchLocked.packedCount, 1);
+    assert.equal(orderRows['ord-pack-2'].status, OrderStatus.PACKED);
+    assert.equal(orderRows['ord-pack-2'].isMemoPrinted, true);
+    assert.ok(orderRows['ord-pack-2'].memoPrintedAt);
   });
 });

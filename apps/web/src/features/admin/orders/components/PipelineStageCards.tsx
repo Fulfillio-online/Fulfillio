@@ -11,6 +11,7 @@ interface PipelineStageCardsProps {
     pickReady: number;
     pickWaiting: number;
     pack: number;
+    packBooked?: number;
     dispatch: number;
     dispatchBooked: number;
   };
@@ -48,9 +49,12 @@ export function PipelineStageCards({
     },
     {
       id: 'pack',
-      label: '2. Pack & 4x6" Print',
+      label: '2. Book Courier & Pack',
       count: counts.pack,
-      subtitle: 'Verified & ready for memo slip',
+      subtitle:
+        counts.pack > 0 && typeof counts.packBooked === 'number'
+          ? `${counts.packBooked} Booked · ${counts.pack - counts.packBooked} To Book`
+          : 'Book courier first, then print 4x6" memo',
       icon: PackageCheck,
       containerClass:
         'border-purple-500/25 bg-gradient-to-br from-purple-500/10 via-white dark:via-navy-900 to-transparent',
@@ -62,7 +66,7 @@ export function PipelineStageCards({
       id: 'dispatch',
       label: '3. Courier Dispatch',
       count: counts.dispatch,
-      subtitle: `${counts.dispatchBooked} booked · Ready handover`,
+      subtitle: `${counts.dispatchBooked} booked · Packed & ready for handover`,
       icon: Truck,
       containerClass:
         'border-emerald-500/25 bg-gradient-to-br from-emerald-500/10 via-white dark:via-navy-900 to-transparent',

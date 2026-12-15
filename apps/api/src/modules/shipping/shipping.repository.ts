@@ -286,6 +286,7 @@ export class ShippingRepository {
     }
 
     const now = new Date();
+    const isAlreadyDispatched = existing?.status === OrderStatus.DISPATCHED;
     const updated = await this.prisma.order.update({
       where: { id: orderId },
       data: {
@@ -300,9 +301,13 @@ export class ShippingRepository {
           ? {
               ...(validStaffId ? { lastHandledByStaffId: validStaffId } : {}),
               lastHandledAt: now,
-              ...(validStaffId ? { dispatchedByStaffId: validStaffId } : {}),
-              dispatchedByStaffName: actor.staffName,
-              dispatchedAt: existing?.dispatchedAt ?? now,
+              ...(isAlreadyDispatched
+                ? {
+                    ...(validStaffId ? { dispatchedByStaffId: validStaffId } : {}),
+                    dispatchedByStaffName: actor.staffName,
+                    dispatchedAt: existing?.dispatchedAt ?? now,
+                  }
+                : {}),
             }
           : {}),
       },

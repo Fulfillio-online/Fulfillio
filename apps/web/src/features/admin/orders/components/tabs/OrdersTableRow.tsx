@@ -230,7 +230,7 @@ export function OrdersTableRow({
                 type="button"
                 onClick={() => onPreviewNote(order)}
                 className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-orange-500/15 hover:bg-orange-500/25 text-orange-700 dark:text-orange-300 border border-orange-500/35 transition-colors cursor-pointer shadow-2xs max-w-[130px]"
-                title={`Personal Note (Auto-prints with invoice · Inside Parcel): ${order.personalNote}`}
+                title={`Personal Note (Print Separately · Inside Parcel): ${order.personalNote}`}
               >
                 <Feather className="w-2.5 h-2.5 shrink-0" />
                 <span className="truncate">Personal Note</span>
@@ -238,7 +238,7 @@ export function OrdersTableRow({
             ) : (
               <span
                 className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-orange-500/10 text-orange-700 dark:text-orange-300 border border-orange-500/25 select-none max-w-[130px]"
-                title={`Personal Note (Auto-prints with invoice · Inside Parcel): ${order.personalNote}`}
+                title={`Personal Note (Print Separately · Inside Parcel): ${order.personalNote}`}
               >
                 <Feather className="w-2.5 h-2.5 shrink-0" />
                 <span className="truncate">Personal Note</span>
@@ -326,9 +326,10 @@ export function OrdersTableRow({
           <select
             value={order.courier}
             onChange={(e) => onInlineCourierChange(order.id, e.target.value as CourierPartner)}
-            disabled={order.stage === 'CANCELLED'}
+            disabled={order.stage === 'CANCELLED' || Boolean(order.isCourierBooked)}
+            title={order.isCourierBooked ? 'Courier already booked' : 'Change Courier Partner'}
             aria-label="Change Courier Partner"
-            className="text-xs font-bold px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-navy-950 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-white/15 hover:border-orange-500/60 focus:outline-none focus:border-orange-500 cursor-pointer shadow-2xs"
+            className="text-xs font-bold px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-navy-950 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-white/15 hover:border-orange-500/60 focus:outline-none focus:border-orange-500 cursor-pointer shadow-2xs disabled:opacity-75 disabled:cursor-not-allowed"
           >
             <option value="">Unassigned</option>
             <option value="Steadfast">Steadfast</option>
@@ -366,7 +367,9 @@ export function OrdersTableRow({
                 : order.stage === 'WAITING'
                 ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/40'
                 : order.stage === 'PACK'
-                ? 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/30'
+                ? order.isCourierBooked
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/40'
+                  : 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/30'
                 : order.stage === 'DISPATCH'
                 ? order.isCourierBooked
                   ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/40'
@@ -379,7 +382,9 @@ export function OrdersTableRow({
               : order.stage === 'WAITING'
               ? 'ON HOLD'
               : order.stage === 'PACK'
-              ? 'TO PACK'
+              ? order.isCourierBooked
+                ? 'BOOKED · PRINT MEMO'
+                : 'BOOK COURIER'
               : order.stage === 'DISPATCH'
               ? order.isCourierBooked
                 ? 'COURIER BOOKED'
@@ -457,7 +462,7 @@ export function OrdersTableRow({
                       <span className="truncate">Print Personal Note</span>
                     </span>
                     <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded-full bg-orange-500/15 text-orange-700 dark:text-orange-300 border border-orange-500/30 shrink-0">
-                      Parcel
+                      Separate
                     </span>
                   </button>
                 )}
@@ -508,17 +513,31 @@ export function OrdersTableRow({
 
                 {order.stage === 'PACK' && (
                   <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsMenuOpen(false);
-                        onPrintAndPack(order);
-                      }}
-                      className="w-full px-3 py-2 text-left text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 font-semibold flex items-center gap-2 transition-colors cursor-pointer"
-                    >
-                      <Truck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      <span>Print 4x6&quot; &amp; Move to Dispatch</span>
-                    </button>
+                    {!order.isCourierBooked ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsMenuOpen(false);
+                          onBookCourier(order);
+                        }}
+                        className="w-full px-3 py-2 text-left text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 font-semibold flex items-center gap-2 transition-colors cursor-pointer"
+                      >
+                        <Truck className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                        <span>Book Courier</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsMenuOpen(false);
+                          onPrintAndPack(order);
+                        }}
+                        className="w-full px-3 py-2 text-left text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 font-semibold flex items-center gap-2 transition-colors cursor-pointer"
+                      >
+                        <Printer className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <span>Print 4x6&quot; Memo &amp; Move to Dispatch</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {

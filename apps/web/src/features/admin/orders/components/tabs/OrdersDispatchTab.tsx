@@ -87,7 +87,7 @@ export function OrdersDispatchTab({
           <div className="flex items-center gap-2">
             <Truck className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" />
             <span>
-              Courier Handover Hub: Assign tracking IDs, generate courier manifest sheets, and confirm parcels to driver.
+              Courier Handover Hub: Booked &amp; packed parcels ready for driver pickup. Generate courier manifest sheets and confirm handover.
             </span>
           </div>
         </div>

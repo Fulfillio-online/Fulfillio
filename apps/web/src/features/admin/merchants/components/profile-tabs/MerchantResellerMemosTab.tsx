@@ -146,6 +146,7 @@ export function MerchantResellerMemosTab({
                 memoCode={previewMemo.code}
                 resellerName={previewMemo.resellerName}
                 resellerPhone={previewMemo.phone}
+                resellerEmail={merchant.email}
                 resellerAddress={previewMemo.address}
                 brandColor={previewMemo.brandColor}
                 logoUrl={previewMemo.logoUrl}
@@ -185,6 +186,7 @@ export function MerchantResellerMemosTab({
               memoCode={previewMemo.code}
               resellerName={previewMemo.resellerName}
               resellerPhone={previewMemo.phone}
+              resellerEmail={merchant.email}
               resellerAddress={previewMemo.address}
               brandColor={previewMemo.brandColor}
               logoUrl={previewMemo.logoUrl}

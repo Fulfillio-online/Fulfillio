@@ -37,6 +37,11 @@ export class MemoHeaderDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(200)
+  email?: string;
+
+  @IsOptional()
+  @IsString()
   @MaxLength(500)
   address?: string;
 }
@@ -89,6 +94,11 @@ export class MemoLayoutDto {
   @IsString()
   @MaxLength(40)
   phone?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  email?: string;
 
   @IsOptional()
   @IsString()

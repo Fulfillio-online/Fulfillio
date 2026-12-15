@@ -111,7 +111,7 @@ export function PipelineFiltersBar({
 
   const isWorker = portalMode === 'worker';
   const showMerchantFilter = !isWorker;
-  const showCourierFilter = !isWorker || activeTab === 'dispatch';
+  const showCourierFilter = !isWorker || activeTab === 'pack' || activeTab === 'dispatch';
 
   const hasActiveFilters = Boolean(
     searchQuery ||
@@ -139,18 +139,19 @@ export function PipelineFiltersBar({
 
     if (activeTab === 'pack') {
       return [
-        { value: 'PRINT_AND_PACK', label: 'Print 4x6" & Move to Dispatch' },
+        { value: 'BOOK_COURIER', label: '1. Book Courier API' },
+        { value: 'PRINT_AND_PACK', label: '2. Print 4x6" Memo & Move to Dispatch' },
         { value: 'PRINT_MEMOS', label: 'Print 4x6" Memos Only' },
-        { value: 'PRINT_CUSTOMER_NOTES', label: 'Print Personal Notes (Inside Parcel)' },
+        { value: 'PRINT_CUSTOMER_NOTES', label: 'Print Personal Notes Only' },
         { value: 'MARK_WAITING', label: 'Put on Hold' },
         { value: 'CANCEL', label: 'Cancel Orders' },
       ];
     }
 
     return [
-      { value: 'BOOK_COURIER', label: 'Book Courier API' },
       { value: 'PRINT_MANIFEST', label: 'Print Handover Sheet' },
       { value: 'CONFIRM_HANDOVER', label: 'Confirm Handover to Driver' },
+      { value: 'BOOK_COURIER', label: 'Book Courier API' },
       { value: 'CANCEL', label: 'Cancel Orders' },
     ];
   }, [activeTab, pickSubFilter]);

@@ -6,8 +6,10 @@ const MERCHANT_SELECT = {
   id: true,
   merchantCode: true,
   businessName: true,
+  email: true,
   phone: true,
   location: true,
+  logoUrl: true,
 } as const;
 
 @Injectable()
@@ -159,6 +161,7 @@ export class MemoEngineRepository {
             id: true,
             merchantCode: true,
             businessName: true,
+            email: true,
             phone: true,
             location: true,
             logoUrl: true,

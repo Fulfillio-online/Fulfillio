@@ -28,6 +28,7 @@ export interface CustomerNoteCardProps {
   senderName?: string;
   showSender?: boolean;
   storeName?: string;
+  logoUrl?: string;
   showOrderRef?: boolean;
   orderDate?: string;
   theme?: CustomerNoteTheme;
@@ -185,6 +186,7 @@ export function CustomerNoteCard({
   senderName,
   showSender,
   storeName,
+  logoUrl,
   showOrderRef,
   orderDate,
   theme = 'botanical',
@@ -279,6 +281,7 @@ export function CustomerNoteCard({
   const headingLabel = design?.headingText?.trim() || 'A Note For You';
   const signoffLabel = design?.signoffLabel?.trim() || 'Warmly,';
   const backgroundImageUrl = sanitizeSafeMediaSrc(design?.backgroundImageUrl);
+  const safeLogoSrc = sanitizeSafeMediaSrc(logoUrl);
 
   const resolvedSender = (senderName || storeName || '').trim();
   const monogram = getInitials(resolvedSender || recipientName);
@@ -409,7 +412,7 @@ export function CustomerNoteCard({
               : isThermal
               ? `1px dashed ${palette.innerBorder}`
               : `1px solid ${palette.innerBorder}`,
-            padding: '22px 24px 18px',
+            padding: safeLogoSrc ? '16px 24px 16px' : '22px 24px 18px',
             boxSizing: 'border-box',
             display: 'flex',
             flexDirection: 'column',
@@ -439,7 +442,25 @@ export function CustomerNoteCard({
           )}
 
           {/* TOP HEADER */}
-          <div className="text-center space-y-1.5 relative z-10 pt-1">
+          <div className="text-center space-y-1.5 relative z-10 pt-0.5">
+            {safeLogoSrc && (
+              <div className="flex justify-center pb-0.5">
+                <div
+                  className="h-9 max-w-[128px] px-2 py-1 rounded-md flex items-center justify-center overflow-hidden"
+                  style={{
+                    backgroundColor: isThermal ? '#FFFFFF' : 'rgba(255, 255, 255, 0.88)',
+                    border: `${isThermal ? '1.5px' : '1px'} solid ${palette.innerBorder}`,
+                  }}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={safeLogoSrc}
+                    alt={resolvedSender || 'Store logo'}
+                    className="max-h-full max-w-full object-contain"
+                  />
+                </div>
+              </div>
+            )}
             <p
               style={{
                 fontFamily: SERIF_FONT,

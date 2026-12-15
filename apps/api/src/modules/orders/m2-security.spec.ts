@@ -216,6 +216,7 @@ describe('Milestone M2 Security Hardening Suite', () => {
       assert.notEqual(capturedOrderInclude.merchant, true);
       assert.deepEqual(Object.keys(capturedOrderInclude.merchant.select).sort(), [
         'businessName',
+        'email',
         'id',
         'location',
         'logoUrl',

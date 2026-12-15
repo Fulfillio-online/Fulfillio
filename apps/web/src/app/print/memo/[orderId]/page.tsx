@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { Printer, ArrowLeft, Loader2, ShieldAlert } from 'lucide-react';
+import { Printer, ArrowLeft, Loader2, ShieldAlert, Feather } from 'lucide-react';
 import {
   UnifiedThermalSticker,
   ThermalStickerItem,
@@ -73,6 +73,7 @@ export default function DedicatedThermalMemoPrintPage() {
   const [footerTerms, setFooterTerms] = useState<string | undefined>(undefined);
   const [isLoading, setIsLoading] = useState(true);
   const [authRequired, setAuthRequired] = useState(false);
+  const [printTarget, setPrintTarget] = useState<'MEMO' | 'NOTE'>('MEMO');
   const { activeDesign } = useCustomerNoteDesigns();
 
   useEffect(() => {
@@ -164,6 +165,10 @@ export default function DedicatedThermalMemoPrintPage() {
               const tpl = compiled?.template || {};
               const hdr = tpl?.header || {};
               const ftr = tpl?.footer || {};
+              const compiledEmail =
+                tpl.email || hdr.email || compiled?.merchant?.email || resolved.resellerEmail;
+              const compiledLogo =
+                tpl.logoUrl || hdr.logoUrl || compiled?.merchant?.logoUrl || resolved.resellerLogo;
               if (compiled?.memoCode && compiled.memoCode !== 'MEMO-SYSTEM-DEFAULT') {
                 resolved = {
                   ...resolved,
@@ -173,16 +178,22 @@ export default function DedicatedThermalMemoPrintPage() {
                     tpl.resellerName || hdr.storeName || resolved.resellerName,
                   resellerPhone:
                     tpl.phone || hdr.phone || compiled?.merchant?.phone || resolved.resellerPhone,
+                  resellerEmail: compiledEmail,
                   resellerAddress:
                     tpl.address || hdr.address || resolved.resellerAddress,
-                  resellerLogo:
-                    tpl.logoUrl || hdr.logoUrl || resolved.resellerLogo,
+                  resellerLogo: compiledLogo,
                 };
                 const dbTerms = tpl.note || ftr.thankYouMessage || ftr.terms;
                 if (dbTerms && !cancelled) {
                   setFooterTerms(dbTerms);
                 }
                 enrichedFromDb = true;
+              } else {
+                resolved = {
+                  ...resolved,
+                  resellerEmail: compiledEmail,
+                  resellerLogo: compiledLogo,
+                };
               }
             }
           } catch {
@@ -202,12 +213,21 @@ export default function DedicatedThermalMemoPrintPage() {
                 ...resolved,
                 resellerName: matchedMemo.resellerName || resolved.resellerName,
                 resellerPhone: matchedMemo.phone || resolved.resellerPhone,
+                resellerEmail:
+                  (matchedMemo as { email?: string }).email ||
+                  mProf?.email ||
+                  resolved.resellerEmail,
                 resellerAddress: matchedMemo.address || resolved.resellerAddress,
                 resellerLogo: matchedMemo.logoUrl || resolved.resellerLogo,
               };
               if (matchedMemo.note && !cancelled) {
                 setFooterTerms(matchedMemo.note);
               }
+            } else if (mProf?.email && !resolved.resellerEmail) {
+              resolved = {
+                ...resolved,
+                resellerEmail: mProf.email,
+              };
             }
           }
         }
@@ -237,6 +257,18 @@ export default function DedicatedThermalMemoPrintPage() {
 
   const courierLabel = (order?.courier || 'STANDARD').toUpperCase();
   const displayOrderId = order?.id || cleanOrderId || 'ORD';
+  const hasPersonalNote = Boolean(order?.personalNote && order.personalNote.trim());
+
+  const handlePrintTarget = (target: 'MEMO' | 'NOTE') => {
+    setPrintTarget(target);
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          window.print();
+        });
+      });
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 py-8 px-4 print:bg-white print:p-0 print:m-0">
@@ -255,7 +287,7 @@ export default function DedicatedThermalMemoPrintPage() {
       `}</style>
 
       {/* Top Controls (Hidden when printing on 4x6 Thermal Printer) */}
-      <div className="max-w-md mx-auto mb-6 flex items-center justify-between bg-slate-900 border border-slate-800 rounded-xl p-3 print:hidden">
+      <div className="max-w-md mx-auto mb-6 flex flex-wrap items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-xl p-3 print:hidden">
         <button
           type="button"
           onClick={() => router.back()}
@@ -263,14 +295,26 @@ export default function DedicatedThermalMemoPrintPage() {
         >
           <ArrowLeft className="w-4 h-4" /> Go Back
         </button>
-        <button
-          type="button"
-          onClick={() => window.print()}
-          disabled={isLoading || !order}
-          className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2 text-xs font-bold text-white shadow-lg cursor-pointer"
-        >
-          <Printer className="w-4 h-4" /> Print 4x6&quot; Thermal Invoice
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {hasPersonalNote && (
+            <button
+              type="button"
+              onClick={() => handlePrintTarget('NOTE')}
+              disabled={isLoading || !order}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 disabled:opacity-50 px-3 py-2 text-xs font-bold text-white shadow-lg cursor-pointer"
+            >
+              <Feather className="w-3.5 h-3.5" /> Print Personal Note
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => handlePrintTarget('MEMO')}
+            disabled={isLoading || !order}
+            className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2 text-xs font-bold text-white shadow-lg cursor-pointer"
+          >
+            <Printer className="w-4 h-4" /> Print 4x6&quot; Memo
+          </button>
+        </div>
       </div>
 
       {isLoading ? (
@@ -295,12 +339,13 @@ export default function DedicatedThermalMemoPrintPage() {
         </div>
       ) : order ? (
         <div className="space-y-6 print:space-y-0">
-          <div className="fulfillio-thermal-page-break">
+          <div className={printTarget === 'MEMO' ? 'fulfillio-thermal-page-break' : 'print:hidden'}>
             <UnifiedThermalSticker
               orderId={displayOrderId}
               memoCode={order.memoCode || 'MEMO-DEFAULT'}
               resellerName={order.resellerName || order.merchantName || 'Merchant Store'}
               resellerPhone={order.resellerPhone || ''}
+              resellerEmail={order.resellerEmail}
               resellerAddress={order.resellerAddress || ''}
               logoUrl={order.resellerLogo}
               customerName={order.customerName}
@@ -330,19 +375,20 @@ export default function DedicatedThermalMemoPrintPage() {
             />
           </div>
 
-          {order.personalNote && order.personalNote.trim() && (
-            <div className="fulfillio-thermal-page-break">
+          {hasPersonalNote && (
+            <div className={printTarget === 'NOTE' ? 'fulfillio-thermal-page-break' : 'print:hidden'}>
               <div className="max-w-sm mx-auto mb-2 text-center text-[11px] font-semibold text-amber-300 print:hidden">
-                Auto-Attached Page 2 · Personal Note Card (Inside Parcel)
+                Separate Personal Note Card (Inside Parcel — Prints Only via &quot;Print Personal Note&quot;)
               </div>
               <CustomerNoteCard
                 orderId={displayOrderId}
-                noteText={order.personalNote.trim()}
+                noteText={order.personalNote!.trim()}
                 recipientName={order.customerName}
                 showRecipient={activeDesign.showRecipient && Boolean(order.customerName)}
                 senderName={order.resellerName || order.merchantName}
                 showSender={activeDesign.showSender}
                 storeName={order.resellerName || order.merchantName}
+                logoUrl={order.resellerLogo}
                 showOrderRef={activeDesign.showOrderRef}
                 orderDate={
                   order.createdAtIso

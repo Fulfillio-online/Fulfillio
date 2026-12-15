@@ -7,8 +7,6 @@ import {
   UnifiedThermalSticker,
   ThermalStickerItem,
 } from '@/features/shared/thermal-print/UnifiedThermalSticker';
-import { CustomerNoteCard } from '@/features/shared/thermal-print/CustomerNoteCard';
-import { useCustomerNoteDesigns } from '@/features/shared/thermal-print/customerNoteDesigns';
 import { WarehousePipelineOrder } from '../../types';
 
 interface MemoPreviewModalProps {
@@ -59,18 +57,13 @@ export function MemoPreviewModal({
   onPrint,
   onCustomizeNoteDesign,
 }: MemoPreviewModalProps) {
-  const { activeDesign } = useCustomerNoteDesigns();
   if (!order) return null;
 
   const stickerItems = resolveStickerItems(order);
   const courierLabel = (order.courier || 'STANDARD').toUpperCase();
   const hasPersonalNote = Boolean(order.personalNote && order.personalNote.trim());
   const orderDate = order.createdAtIso
-    ? new Date(order.createdAtIso).toLocaleDateString('en-GB', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-      })
+    ? new Date(order.createdAtIso).toLocaleDateString('en-GB')
     : undefined;
 
   return (
@@ -78,11 +71,7 @@ export function MemoPreviewModal({
       isOpen={isOpen}
       onClose={onClose}
       title={`4x6" Invoice Preview · ${order.id} (${order.memoCode})`}
-      subtitle={
-        hasPersonalNote
-          ? `${order.resellerName} — 2 Pages (Invoice + Auto Personal Note Card)`
-          : `${order.resellerName} — Ready for 4x6" Thermal Printer`
-      }
+      subtitle={`${order.resellerName} — Ready for 4x6" Thermal Printer`}
       size="lg"
     >
       <div className="space-y-4">
@@ -100,7 +89,7 @@ export function MemoPreviewModal({
                 className="px-3 py-1.5 rounded-lg bg-orange-500/10 hover:bg-orange-500/20 text-orange-700 dark:text-orange-300 border border-orange-500/30 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
               >
                 <Feather className="w-3.5 h-3.5" />
-                <span>Note Design</span>
+                <span>Print / Design Note</span>
               </button>
             )}
             <button
@@ -109,17 +98,18 @@ export function MemoPreviewModal({
               className="px-4 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer shadow-md"
             >
               <Printer className="w-3.5 h-3.5" />
-              <span>{hasPersonalNote ? 'Print Invoice + Note' : 'Print 4x6" Invoice'}</span>
+              <span>Print 4x6&quot; Invoice</span>
             </button>
           </div>
         </div>
 
-        <div className="max-h-[65vh] overflow-y-auto py-2 space-y-5">
+        <div className="max-h-[65vh] overflow-y-auto py-2">
           <UnifiedThermalSticker
             orderId={order.id}
             memoCode={order.memoCode}
             resellerName={order.resellerName}
             resellerPhone={order.resellerPhone}
+            resellerEmail={order.resellerEmail}
             resellerAddress={order.resellerAddress}
             logoUrl={order.resellerLogo}
             customerName={order.customerName}
@@ -134,38 +124,13 @@ export function MemoPreviewModal({
             advancePayment={order.advancePayment}
             advancePaymentMethod={order.advancePaymentMethod}
             paymentStatus={order.paymentStatus}
+            orderDate={orderDate}
             courierProvider={courierLabel}
-            consignmentId={`CN-${order.id.replace(/\D/g, '') || order.id.slice(-6)}`}
-            trackingCode={
-              order.trackingCode ||
-              `TRK-${courierLabel.slice(0, 3)}-${order.id.replace(/\D/g, '') || order.id.slice(-6)}`
-            }
+            consignmentId={order.consignmentId || 'PENDING'}
+            trackingCode={order.trackingCode || 'PENDING'}
             items={stickerItems}
             courierNote={order.courierNote}
           />
-
-          {hasPersonalNote && (
-            <div className="pt-4 border-t border-dashed border-slate-300 dark:border-white/15 space-y-2.5">
-              <div className="flex items-center justify-center gap-2 text-[11px] font-bold text-orange-600 dark:text-orange-400">
-                <Feather className="w-3.5 h-3.5" />
-                <span>
-                  Page 2 · Auto-Printed Personal Note Card ({activeDesign.name})
-                </span>
-              </div>
-              <CustomerNoteCard
-                orderId={order.id}
-                noteText={order.personalNote!.trim()}
-                recipientName={order.customerName}
-                showRecipient={activeDesign.showRecipient && Boolean(order.customerName)}
-                senderName={order.resellerName || order.merchantName}
-                showSender={activeDesign.showSender}
-                storeName={order.resellerName || order.merchantName}
-                showOrderRef={activeDesign.showOrderRef}
-                orderDate={orderDate}
-                design={activeDesign}
-              />
-            </div>
-          )}
         </div>
       </div>
     </Modal>

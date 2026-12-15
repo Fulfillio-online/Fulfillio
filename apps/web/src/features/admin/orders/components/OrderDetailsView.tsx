@@ -470,6 +470,17 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
       }
 
       case 'PRINT_AND_PACK': {
+        if (!order.isCourierBooked) {
+          showToast('Please book courier first before printing 4x6" memo.', 'error');
+          return;
+        }
+        const ok = await updateOrderStatusInDatabase(order.dbId || order.id, 'PACKED', {
+          isMemoPrinted: true,
+        }).catch(() => false);
+        if (!ok) {
+          showToast('Failed to update order status to PACKED in database. Please retry.', 'error');
+          return;
+        }
         const updated: WarehousePipelineOrder = {
           ...order,
           stage: 'DISPATCH',
@@ -483,10 +494,7 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
           ),
         };
         persistUpdatedOrder(updated);
-        updateOrderStatusInDatabase(order.dbId || order.id, 'PACKED', {
-          isMemoPrinted: true,
-        }).catch(() => {});
-        showToast(`Order ${order.id} packed & moved to Ready to Dispatch!`);
+        showToast(`Printed 4x6" Thermal Memo for ${order.id} & moved to 3. Courier Dispatch!`);
         handlePrint();
         break;
       }
@@ -511,22 +519,27 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
             orderId: order.dbId || order.id,
             provider: providerCode,
           });
+          const nextStage = order.isMemoPrinted ? 'DISPATCH' : order.stage;
           const updated: WarehousePipelineOrder = {
             ...order,
             courier: finalCourier,
-            stage: 'DISPATCH',
+            stage: nextStage,
             isCourierBooked: true,
             trackingCode: res.trackingCode,
             consignmentId: res.consignmentId,
             ...buildActorStamp(
               order,
               'COURIER_BOOKED',
-              'DISPATCH',
+              nextStage,
               `Booked with ${finalCourier} (Tracking: ${res.trackingCode})`
             ),
           };
           persistUpdatedOrder(updated);
-          showToast(`Booked ${order.id} with ${finalCourier} (Tracking: ${res.trackingCode})!`);
+          showToast(
+            nextStage === 'PACK'
+              ? `Booked ${order.id} via Courier API! Ready to print 4x6" Memo & Move to Dispatch.`
+              : `Booked ${order.id} with ${finalCourier} (Tracking: ${res.trackingCode})!`
+          );
         } catch (err: any) {
           showToast(`Courier booking failed: ${err?.message || 'Check courier settings.'}`, 'error');
         }
@@ -698,7 +711,7 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
       : 'CU';
 
   // Tracking code
-  const trackingCode = order.trackingCode || `TRK-${order.courier.slice(0, 3).toUpperCase()}-${order.id.slice(-4)}`;
+  const trackingCode = order.trackingCode || '';
 
   // Stage Badge style
   const getStageBadge = (targetOrder: WarehousePipelineOrder) => {
@@ -741,10 +754,15 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
           </span>
         );
       case 'PACK':
-        return (
+        return targetOrder.isCourierBooked ? (
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+            Booked · Print Memo
+          </span>
+        ) : (
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30">
             <span className="h-1.5 w-1.5 rounded-full bg-indigo-500 animate-pulse" />
-            Packing Station
+            Packing · Book Courier
           </span>
         );
       case 'WAITING':
@@ -877,22 +895,11 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
       badgeTone: 'amber',
     },
     {
-      title: 'Packed & Memo Verified',
-      description: 'Parcel packed and thermal 4x6" shipping memo verified.',
-      timestamp: isPackedDone
-        ? formatTimelineDate(order.packedAt || packActivity?.createdAt, 'Completed')
-        : 'Pending pack',
-      isCompleted: isPackedDone,
-      staffName: packedActor,
-      staffCode: packedCode,
-      staffRoleLabel: 'Packed by',
-      badgeTone: 'indigo',
-    },
-    {
-      title: 'Courier Booked & Manifest Generated',
-      description: order.courier
-        ? `${order.courier} consignment created with tracking ${trackingCode}.`
-        : 'Awaiting courier booking & tracking assignment.',
+      title: 'Courier Booked & Tracking Assigned',
+      description:
+        order.isCourierBooked && trackingCode
+          ? `${order.courier || 'Courier'} consignment created with tracking ${trackingCode}.`
+          : 'Awaiting courier booking & live tracking assignment.',
       timestamp: isCourierBookedDone
         ? formatTimelineDate(bookActivity?.createdAt || order.dispatchedAt, 'Booked')
         : 'Pending booking',
@@ -901,6 +908,18 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
       staffCode: bookedCode,
       staffRoleLabel: 'Booked by',
       badgeTone: 'sky',
+    },
+    {
+      title: 'Packed & 4x6" Memo Printed',
+      description: 'Parcel sealed and 4x6" thermal shipping memo printed.',
+      timestamp: isPackedDone
+        ? formatTimelineDate(order.packedAt || packActivity?.createdAt, 'Completed')
+        : 'Pending memo print',
+      isCompleted: isPackedDone,
+      staffName: packedActor,
+      staffCode: packedCode,
+      staffRoleLabel: 'Packed by',
+      badgeTone: 'indigo',
     },
     {
       title: 'Courier Handover Completed',
@@ -1037,14 +1056,25 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
             </button>
           )}
 
-          {order.stage === 'PACK' && (
+          {order.stage === 'PACK' && !order.isCourierBooked && (
+            <button
+              type="button"
+              onClick={() => setPendingAction({ type: 'BOOK_COURIER', orders: [order] })}
+              className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-amber-500/20 transition-all cursor-pointer"
+            >
+              <Truck className="w-4 h-4" />
+              <span>Book Courier</span>
+            </button>
+          )}
+
+          {order.stage === 'PACK' && order.isCourierBooked && (
             <button
               type="button"
               onClick={() => setPendingAction({ type: 'PRINT_AND_PACK', orders: [order] })}
-              className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-sky-500/20 transition-all cursor-pointer"
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-emerald-500/20 transition-all cursor-pointer"
             >
-              <Truck className="w-4 h-4" />
-              <span>Print &amp; Ready to Dispatch</span>
+              <Printer className="w-4 h-4" />
+              <span>Print 4x6&quot; Memo &amp; Move to Dispatch</span>
             </button>
           )}
 
@@ -1130,6 +1160,10 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
                     type="button"
                     onClick={() => {
                       setIsDropdownOpen(false);
+                      if (!trackingCode) {
+                        showToast('No tracking code yet — book courier first.', 'error');
+                        return;
+                      }
                       handleCopyTracking(trackingCode);
                     }}
                     className="w-full flex items-center gap-2.5 px-3 py-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800 rounded-lg transition-colors text-left cursor-pointer"
@@ -1230,7 +1264,7 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
             {order.courier}
           </div>
           <span className="text-xs font-mono text-amber-600 dark:text-amber-400 font-bold mt-1 inline-block truncate max-w-full">
-            {trackingCode}
+            {trackingCode || 'Pending booking'}
           </span>
         </div>
 
@@ -1663,21 +1697,23 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
                 <div>
                   <span className="text-[10px] text-slate-400 block">Tracking ID</span>
                   <span className="font-mono font-bold text-navy-900 dark:text-slate-200">
-                    {trackingCode}
+                    {trackingCode || 'Pending booking'}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleCopyTracking(trackingCode)}
-                  className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-navy-800 text-slate-500 hover:text-navy-900 dark:hover:text-white transition-colors cursor-pointer"
-                  title="Copy Tracking ID"
-                >
-                  {copiedTracking ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-500" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                </button>
+                {trackingCode && (
+                  <button
+                    type="button"
+                    onClick={() => handleCopyTracking(trackingCode)}
+                    className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-navy-800 text-slate-500 hover:text-navy-900 dark:hover:text-white transition-colors cursor-pointer"
+                    title="Copy Tracking ID"
+                  >
+                    {copiedTracking ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                )}
               </div>
 
               {liveCourierStatus && (
@@ -1758,6 +1794,14 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
                   {order.resellerPhone}
                 </span>
               </div>
+              {order.resellerEmail && (
+                <div className="flex items-start gap-2">
+                  <span className="text-slate-400 w-24 shrink-0 font-medium">Email:</span>
+                  <span className="text-slate-700 dark:text-slate-200 break-all">
+                    {order.resellerEmail}
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* WMS Guarantee */}
@@ -1993,6 +2037,10 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
             const target = previewMemo;
             setPreviewMemo(null);
             if (target?.stage === 'PACK') {
+              if (!target.isCourierBooked) {
+                showToast('Please book courier first before printing 4x6" memo.', 'error');
+                return;
+              }
               setPendingAction({ type: 'PRINT_AND_PACK', orders: [target] });
               return;
             }

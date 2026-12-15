@@ -89,7 +89,7 @@ export function OrdersPackTab({
           <div className="flex items-center gap-2 min-w-0">
             <PackageCheck className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" />
             <span>
-              Orders ready at Packing Station. Print 4x6&quot; thermal invoices — any order with a customer Personal Note automatically prints its 4x6&quot; note card right after the invoice (no manual steps needed).
+              Packing Station: 1) Book Courier API first to generate a live Tracking ID, then 2) Print the 4x6&quot; Thermal Memo &amp; move to Dispatch. Personal Note cards print separately.
             </span>
           </div>
           {onOpenNoteDesignStudio && (

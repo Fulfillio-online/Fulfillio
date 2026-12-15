@@ -60,66 +60,40 @@ export function IsolatedPrintPortal({
                         : Math.round((ord.totalAmount ?? ord.codAmount) / (ord.qty || 1)),
                   },
                 ];
-          const trimmedPersonalNote = (ord.personalNote || '').trim();
-          const orderDate = ord.createdAtIso
-            ? new Date(ord.createdAtIso).toLocaleDateString('en-GB', {
-                day: '2-digit',
-                month: 'short',
-                year: 'numeric',
-              })
-            : undefined;
-
           return (
-            <React.Fragment key={ord.id}>
-              <div className="fulfillio-thermal-page-break">
-                <UnifiedThermalSticker
-                  orderId={ord.id}
-                  memoCode={ord.memoCode}
-                  resellerName={ord.resellerName}
-                  resellerPhone={ord.resellerPhone}
-                  resellerAddress={ord.resellerAddress}
-                  logoUrl={ord.resellerLogo}
-                  customerName={ord.customerName}
-                  customerPhone={ord.customerPhone}
-                  customerAddress={ord.customerAddress}
-                  city={ord.city}
-                  codAmount={ord.codAmount}
-                  subtotal={ord.subtotal}
-                  deliveryFee={ord.deliveryFee}
-                  discount={ord.discount}
-                  totalAmount={ord.totalAmount}
-                  advancePayment={ord.advancePayment}
-                  advancePaymentMethod={ord.advancePaymentMethod}
-                  paymentStatus={ord.paymentStatus}
-                  courierProvider={courierLabel}
-                  consignmentId={`CN-${ord.id.replace(/\D/g, '') || ord.id.slice(-6)}`}
-                  trackingCode={
-                    ord.trackingCode ||
-                    `TRK-${courierLabel.slice(0, 3)}-${ord.id.replace(/\D/g, '') || ord.id.slice(-6)}`
-                  }
-                  items={stickerItems}
-                  courierNote={ord.courierNote}
-                />
-              </div>
-
-              {/* Automatically print separate 4x6" Personal Note Card on page 2 when customer note exists */}
-              {trimmedPersonalNote && (
-                <div className="fulfillio-thermal-page-break">
-                  <CustomerNoteCard
-                    orderId={ord.id}
-                    noteText={trimmedPersonalNote}
-                    recipientName={ord.customerName}
-                    showRecipient={activeNoteDesign.showRecipient && Boolean(ord.customerName)}
-                    senderName={ord.resellerName || ord.merchantName}
-                    showSender={activeNoteDesign.showSender}
-                    storeName={ord.resellerName || ord.merchantName}
-                    showOrderRef={activeNoteDesign.showOrderRef}
-                    orderDate={orderDate}
-                    design={activeNoteDesign}
-                  />
-                </div>
-              )}
-            </React.Fragment>
+            <div key={ord.id} className="fulfillio-thermal-page-break">
+              <UnifiedThermalSticker
+                orderId={ord.id}
+                memoCode={ord.memoCode}
+                resellerName={ord.resellerName}
+                resellerPhone={ord.resellerPhone}
+                resellerEmail={ord.resellerEmail}
+                resellerAddress={ord.resellerAddress}
+                logoUrl={ord.resellerLogo}
+                customerName={ord.customerName}
+                customerPhone={ord.customerPhone}
+                customerAddress={ord.customerAddress}
+                city={ord.city}
+                codAmount={ord.codAmount}
+                subtotal={ord.subtotal}
+                deliveryFee={ord.deliveryFee}
+                discount={ord.discount}
+                totalAmount={ord.totalAmount}
+                advancePayment={ord.advancePayment}
+                advancePaymentMethod={ord.advancePaymentMethod}
+                paymentStatus={ord.paymentStatus}
+                orderDate={
+                  ord.createdAtIso
+                    ? new Date(ord.createdAtIso).toLocaleDateString('en-GB')
+                    : undefined
+                }
+                courierProvider={courierLabel}
+                consignmentId={ord.consignmentId || 'PENDING'}
+                trackingCode={ord.trackingCode || 'PENDING'}
+                items={stickerItems}
+                courierNote={ord.courierNote}
+              />
+            </div>
           );
         })}
 
@@ -194,6 +168,7 @@ export function IsolatedPrintPortal({
                   isSingleCustom ? customerNoteOptions!.showSender : resolvedDesign.showSender
                 }
                 storeName={ord.resellerName || ord.merchantName}
+                logoUrl={ord.resellerLogo}
                 showOrderRef={
                   isSingleCustom ? customerNoteOptions!.showOrderRef : resolvedDesign.showOrderRef
                 }

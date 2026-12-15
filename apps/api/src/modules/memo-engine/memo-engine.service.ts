@@ -400,7 +400,9 @@ export class MemoEngineService {
       template: template.layout,
       merchant: {
         name: order.merchant.businessName,
+        email: order.merchant.email ?? null,
         phone: order.merchant.phone,
+        logoUrl: order.merchant.logoUrl ?? null,
       },
       customer: {
         name: order.customerName,

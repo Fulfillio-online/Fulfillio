@@ -132,6 +132,11 @@ export function OrdersMobileCard({
               <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-orange-500/10 text-orange-600 dark:text-orange-400 border border-orange-500/20 tabular-nums">
                 ×{order.qty}
               </span>
+              {order.trackingCode && (
+                <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 truncate max-w-[130px]">
+                  {order.trackingCode}
+                </span>
+              )}
               {hasPersonalNote && (
                 <span
                   className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-orange-500/10 text-orange-700 dark:text-orange-300 border border-orange-500/25"
@@ -173,7 +178,9 @@ export function OrdersMobileCard({
                 : order.stage === 'WAITING'
                 ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/40'
                 : order.stage === 'PACK'
-                ? 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/30'
+                ? order.isCourierBooked
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/40'
+                  : 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/30'
                 : order.stage === 'DISPATCH'
                 ? order.isCourierBooked
                   ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/40'
@@ -186,7 +193,9 @@ export function OrdersMobileCard({
               : order.stage === 'WAITING'
               ? 'ON HOLD'
               : order.stage === 'PACK'
-              ? 'TO PACK'
+              ? order.isCourierBooked
+                ? 'BOOKED · PRINT MEMO'
+                : 'BOOK COURIER'
               : order.stage === 'DISPATCH'
               ? order.isCourierBooked
                 ? 'COURIER BOOKED'
@@ -226,14 +235,25 @@ export function OrdersMobileCard({
           )}
           {order.stage === 'PACK' && (
             <>
-              <button
-                type="button"
-                onClick={() => onPrintAndPack(order)}
-                className="flex-1 h-9 px-3 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition-all cursor-pointer"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Print 4x6&quot; &amp; Pack</span>
-              </button>
+              {!order.isCourierBooked ? (
+                <button
+                  type="button"
+                  onClick={() => onBookCourier(order)}
+                  className="flex-1 h-9 px-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition-all cursor-pointer"
+                >
+                  <Truck className="w-3.5 h-3.5" />
+                  <span>Book Courier</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onPrintAndPack(order)}
+                  className="flex-1 h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition-all cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print 4x6&quot; &amp; Dispatch</span>
+                </button>
+              )}
               {onPreviewNote && hasPersonalNote && (
                 <button
                   type="button"
@@ -349,8 +369,9 @@ export function OrdersMobileCard({
               <select
                 value={order.courier}
                 onChange={(e) => onInlineCourierChange(order.id, e.target.value as CourierPartner)}
+                disabled={order.stage === 'CANCELLED' || Boolean(order.isCourierBooked)}
                 aria-label="Change Courier"
-                className="mt-1 text-xs font-bold px-2 py-1 rounded-lg bg-white dark:bg-navy-900 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-white/10"
+                className="mt-1 text-xs font-bold px-2 py-1 rounded-lg bg-white dark:bg-navy-900 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-white/10 disabled:opacity-75 disabled:cursor-not-allowed"
               >
                 <option value="">Unassigned</option>
                 <option value="Steadfast">Steadfast</option>
@@ -415,14 +436,25 @@ export function OrdersMobileCard({
 
             {order.stage === 'PACK' && (
               <>
-                <button
-                  type="button"
-                  onClick={() => onPrintAndPack(order)}
-                  className="px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                >
-                  <Truck className="w-3 h-3" />
-                  <span>Print &amp; Dispatch</span>
-                </button>
+                {!order.isCourierBooked ? (
+                  <button
+                    type="button"
+                    onClick={() => onBookCourier(order)}
+                    className="px-2.5 py-1 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Truck className="w-3 h-3" />
+                    <span>Book Courier</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onPrintAndPack(order)}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Printer className="w-3 h-3" />
+                    <span>Print 4x6&quot; Memo &amp; Move to Dispatch</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onMarkWaiting(order)}
