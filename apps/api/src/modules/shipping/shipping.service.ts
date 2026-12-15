@@ -45,6 +45,7 @@ const NON_BOOKABLE_ORDER_STATUSES = new Set<OrderStatus>([
 ]);
 
 const WEBHOOK_DISALLOWED_SOURCE_FOR_DELIVERY = new Set<OrderStatus>([
+  OrderStatus.PENDING,
   OrderStatus.CANCELLED,
   OrderStatus.RETURNED,
   OrderStatus.ON_HOLD_STOCK,
@@ -1389,8 +1390,18 @@ export class ShippingService {
       let canTransition = Boolean(targetStatus) && targetStatus !== currentStatus;
 
       if (canTransition && targetStatus) {
-        // Prevent webhooks from resurrecting cancelled/returned/hold orders into delivered/dispatched
+        // Prevent stale webhooks from a voided booking from advancing an unbooked PENDING order
         if (
+          currentStatus === OrderStatus.PENDING &&
+          !(order as any).consignmentId &&
+          !(order as any).trackingCode
+        ) {
+          canTransition = false;
+          rejectionNote = `Blocked stale webhook transition ${currentStatus} -> ${targetStatus} (no active courier booking)`;
+        }
+        // Prevent webhooks from resurrecting pending/cancelled/returned/hold orders into delivered/dispatched
+        if (
+          canTransition &&
           WEBHOOK_DISALLOWED_SOURCE_FOR_DELIVERY.has(currentStatus) &&
           (targetStatus === OrderStatus.DISPATCHED ||
             targetStatus === OrderStatus.DELIVERED ||
@@ -1401,6 +1412,7 @@ export class ShippingService {
         }
         // Prevent downgrading already-delivered orders back to dispatched
         if (
+          canTransition &&
           (currentStatus === OrderStatus.DELIVERED ||
             currentStatus === OrderStatus.PARTIAL_DELIVERED) &&
           targetStatus === OrderStatus.DISPATCHED
@@ -1453,7 +1465,14 @@ export class ShippingService {
         nextReturnStatus = OrderReturnStatus.IN_RETURN_TRANSIT;
       }
 
+      const canCreateOrAdvanceReturn = !(
+        currentStatus === OrderStatus.PENDING &&
+        !(order as any).consignmentId &&
+        !(order as any).trackingCode &&
+        !existingReturn
+      );
       if (
+        canCreateOrAdvanceReturn &&
         nextReturnStatus &&
         !finalizedReturnStatuses.has(String(existingReturn?.status || '')) &&
         typeof (this.repository as any).syncOrderReturnFromCourierEvent === 'function'

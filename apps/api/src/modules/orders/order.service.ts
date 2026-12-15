@@ -370,11 +370,19 @@ export class OrderService {
     const order = await this.getOrderById(id, merchantId);
     const prevStatus = order.status as OrderStatus;
 
-    if (prevStatus === status && options?.isMemoPrinted === undefined) {
+    if (
+      prevStatus === status &&
+      options?.isMemoPrinted === undefined &&
+      !(
+        status === OrderStatus.PENDING &&
+        ((order as any).consignmentId || (order as any).trackingCode)
+      )
+    ) {
       return order;
     }
 
     const fulfillmentTargetStatuses: OrderStatus[] = [
+      OrderStatus.PENDING,
       OrderStatus.ALLOCATED,
       OrderStatus.PICKING,
       OrderStatus.PACKED,
@@ -468,6 +476,15 @@ export class OrderService {
       ) {
         await this.inventoryService.reserveStockForOrder(itemsToReserve, order.merchantId, order.id);
       }
+    }
+
+    if (status === OrderStatus.PENDING) {
+      return this.revertOrderToPending(
+        order.id,
+        options?.notes,
+        merchantId,
+        options?.actor,
+      );
     }
 
     if (status === OrderStatus.CANCELLED) {
@@ -1476,6 +1493,168 @@ export class OrderService {
   }
 
   /**
+   * Revert any pre-handover order back to PENDING (releases reserved stock & clears active courier booking/pack locks)
+   */
+  async revertOrderToPending(
+    orderId: string,
+    reason?: string,
+    merchantId?: string,
+    actor?: {
+      userId?: string | null;
+      staffId?: string | null;
+      staffCode?: string | null;
+      name?: string | null;
+      role?: string | null;
+    },
+  ) {
+    const cleanId = orderId.replace(/^#/, '').trim();
+    const order = await this.orderRepository.findById(cleanId, merchantId);
+
+    if (!order) {
+      throw new NotFoundException(`Order '${orderId}' not found.`);
+    }
+
+    if (
+      order.status === OrderStatus.CANCELLED ||
+      order.status === OrderStatus.RETURNED
+    ) {
+      throw new BadRequestException(
+        `Cannot revert terminal order '${order.externalOrderId || order.id}' (Status: ${order.status}) back to PENDING.`,
+      );
+    }
+
+    const postHandoverStatuses: OrderStatus[] = [
+      OrderStatus.DISPATCHED,
+      OrderStatus.DELIVERED,
+      OrderStatus.PARTIAL_DELIVERED,
+    ];
+    if (postHandoverStatuses.includes(order.status as OrderStatus)) {
+      throw new BadRequestException(
+        `Cannot revert order '${order.externalOrderId || order.id}' to PENDING: Parcel has already been handed over to courier or completed (Status: ${order.status}).`,
+      );
+    }
+
+    if (
+      order.status === OrderStatus.PENDING &&
+      !(order as any).consignmentId &&
+      !(order as any).trackingCode
+    ) {
+      return {
+        ...order,
+        stockReleased: false,
+        clearedCourierBooking: null,
+      };
+    }
+
+    const reservedStatuses: OrderStatus[] = [
+      OrderStatus.ALLOCATED,
+      OrderStatus.PICKING,
+      OrderStatus.PACKED,
+      OrderStatus.ON_HOLD_FRAUD,
+    ];
+    let stockReleased = false;
+    if (reservedStatuses.includes(order.status as OrderStatus)) {
+      const itemsToRelease = (order.items || [])
+        .filter((it: any) => Boolean(it?.variantId))
+        .map((it: any) => ({
+          variantId: String(it.variantId),
+          quantity: Math.max(1, Number(it.quantity) || 1),
+        }));
+
+      if (
+        itemsToRelease.length > 0 &&
+        typeof (this.inventoryService as any)?.releaseReservedStock === 'function'
+      ) {
+        await this.inventoryService.releaseReservedStock(
+          itemsToRelease,
+          order.merchantId,
+          order.id,
+        );
+        stockReleased = true;
+      }
+    }
+
+    const resolvedActor = await this.resolveActor(actor);
+    const now = new Date();
+    const finalReason = (reason || '').trim() || 'Reverted to PENDING before handover';
+    const previousCourierBooking =
+      (order as any).consignmentId || (order as any).trackingCode
+        ? {
+            provider: (order as any).courierProvider ?? null,
+            consignmentId: (order as any).consignmentId ?? null,
+            trackingCode: (order as any).trackingCode ?? null,
+          }
+        : null;
+
+    const existingTimeline = Array.isArray((order as any).timeline)
+      ? (order as any).timeline
+      : [];
+    const nextTimeline = [
+      ...existingTimeline,
+      {
+        stage: 'PENDING',
+        timestamp: now.toISOString(),
+        note: finalReason,
+        actor: resolvedActor?.staffName || undefined,
+        ...(previousCourierBooking
+          ? { clearedCourierBooking: previousCourierBooking }
+          : {}),
+      },
+    ];
+
+    const updated = await this.prisma.order.update({
+      where: { id: order.id },
+      data: {
+        status: OrderStatus.PENDING,
+        consignmentId: null,
+        trackingCode: null,
+        courierTrackingLink: null,
+        courierDeliveryStatus: null,
+        courierSyncedAt: null,
+        isMemoPrinted: false,
+        memoPrintedAt: null,
+        pickedByStaffId: null,
+        pickedByStaffName: null,
+        pickedAt: null,
+        packedByStaffId: null,
+        packedByStaffName: null,
+        packedAt: null,
+        timeline: nextTimeline,
+        ...(resolvedActor
+          ? {
+              lastHandledByStaffId: resolvedActor.staffId || undefined,
+              lastHandledAt: now,
+            }
+          : {}),
+      },
+    });
+
+    if (
+      resolvedActor &&
+      typeof (this.orderRepository as any)?.recordStaffActivity === 'function'
+    ) {
+      await this.orderRepository
+        .recordStaffActivity({
+          orderId: order.id,
+          staffId: resolvedActor.staffId,
+          staffCode: resolvedActor.staffCode,
+          staffName: resolvedActor.staffName,
+          action: 'REVERTED_TO_PENDING',
+          fromStage: order.status,
+          toStage: OrderStatus.PENDING,
+          notes: finalReason,
+        })
+        .catch(() => {});
+    }
+
+    return {
+      ...updated,
+      stockReleased,
+      clearedCourierBooking: previousCourierBooking,
+    };
+  }
+
+  /**
    * Cancel order (Manual Restock workflow: moves to Returns & Cancellations as Pending Restock)
    */
   async cancelOrder(
@@ -1520,6 +1699,14 @@ export class OrderService {
     const now = new Date();
     const isRestockedFlag = hadNoReservedStock;
     const restockedBinValue = hadNoReservedStock ? 'N/A (No Stock Reserved)' : null;
+    const previousCourierBooking =
+      (order as any).consignmentId || (order as any).trackingCode
+        ? {
+            provider: (order as any).courierProvider ?? null,
+            consignmentId: (order as any).consignmentId ?? null,
+            trackingCode: (order as any).trackingCode ?? null,
+          }
+        : null;
     const existingTimeline = Array.isArray((order as any).timeline) ? (order as any).timeline : [];
     const nextTimeline = [
       ...existingTimeline,
@@ -1528,6 +1715,9 @@ export class OrderService {
         timestamp: now.toISOString(),
         note: finalReason,
         actor: resolvedActor?.staffName || undefined,
+        ...(previousCourierBooking
+          ? { clearedCourierBooking: previousCourierBooking }
+          : {}),
       },
     ];
 
@@ -1541,6 +1731,15 @@ export class OrderService {
         isRestocked: isRestockedFlag,
         restockedAt: isRestockedFlag ? now : null,
         restockedBin: restockedBinValue,
+        ...(previousCourierBooking
+          ? {
+              consignmentId: null,
+              trackingCode: null,
+              courierTrackingLink: null,
+              courierDeliveryStatus: 'cancelled_before_handover',
+              courierSyncedAt: now,
+            }
+          : {}),
         ...(resolvedActor
           ? {
               lastHandledByStaffId: resolvedActor.staffId || undefined,
@@ -1550,7 +1749,10 @@ export class OrderService {
       },
     });
 
-    if (resolvedActor) {
+    if (
+      resolvedActor &&
+      typeof (this.orderRepository as any)?.recordStaffActivity === 'function'
+    ) {
       await this.orderRepository
         .recordStaffActivity({
           orderId: order.id,
@@ -1578,6 +1780,7 @@ export class OrderService {
       isRestocked: isRestockedFlag,
       restockedAt: isRestockedFlag ? now.toISOString() : null,
       restockedBin: restockedBinValue,
+      clearedCourierBooking: previousCourierBooking,
     };
   }
 

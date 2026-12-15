@@ -33,6 +33,7 @@ import {
   DEFAULT_API_BASE_URL,
   ERROR_CODES,
   ORDER_STATUS_LIFECYCLE,
+  WEBHOOK_EVENTS,
 } from './docsData';
 import { ApiEndpointDoc, CodeLang } from './types';
 import { EndpointCard } from './EndpointCard';
@@ -386,7 +387,7 @@ export function DocsPortal() {
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3">
                   {[
                     { k: `${totalEndpoints}+`, v: 'REST Endpoints' },
-                    { k: '8 Events', v: 'HMAC-SHA256 Webhooks' },
+                    { k: `${WEBHOOK_EVENTS.length} Events`, v: 'HMAC-SHA256 Webhooks' },
                     { k: '500 / req', v: 'Bulk Order Import' },
                     { k: '< 200ms', v: 'Avg API Response' },
                   ].map((item) => (
@@ -422,7 +423,7 @@ export function DocsPortal() {
                 {
                   step: '03',
                   title: 'Listen to Live Webhooks',
-                  desc: 'Receive real-time POST callbacks for order.dispatched, order.delivered, order.returned, and payout.paid.',
+                  desc: 'Receive real-time POST callbacks for order.packed, order.dispatched, order.delivered, order.return_updated, product.published, and inventory.updated.',
                   href: '#webhooks',
                   cta: 'Configure Webhooks',
                 },
@@ -476,7 +477,7 @@ export function DocsPortal() {
                       <span className="text-[10px] font-bold uppercase text-rose-500">storefront api</span>
                     </div>
                     <p className="mt-1 text-slate-600 dark:text-slate-400">
-                      Your production merchant key (starts with <code className="font-mono">ful_live_</code>). Tenant identity is strictly resolved server-side from your API key. Alias <code className="font-mono">X-Api-Key</code> is also accepted.
+                      Your production merchant key (starts with <code className="font-mono">ful_live_</code>). Tenant identity is strictly resolved server-side from your API key and fails closed (takes precedence over any Bearer JWT and rejects invalid/revoked keys with 401). Alias <code className="font-mono">X-Api-Key</code> is also accepted.
                     </p>
                   </div>
                   <div className="py-3">
@@ -526,8 +527,11 @@ export function DocsPortal() {
               </h2>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-3xl">
                 Every order moves through strict state-machine transitions. Stock is atomically reserved at{' '}
-                <code className="font-mono">ALLOCATED</code>, consumed at <code className="font-mono">DISPATCHED</code>,
-                and auto-restocked if <code className="font-mono">CANCELLED</code> or <code className="font-mono">RETURNED</code>.
+                <code className="font-mono">ALLOCATED</code> (or <code className="font-mono">ON_HOLD_FRAUD</code>),
+                consumed at <code className="font-mono">DISPATCHED</code>, and returned to stock via{' '}
+                <code className="font-mono">POST /orders/:id/pending</code> (immediate pre-handover release),{' '}
+                <code className="font-mono">CANCELLED</code> (auto-marked restocked when unreserved, or manual restock when reserved), or{' '}
+                <code className="font-mono">RETURNED</code> QC inspection.
               </p>
             </div>
 
@@ -671,9 +675,9 @@ export function DocsPortal() {
                   page &amp; limit Query Params
                 </p>
                 <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                  List endpoints accept <code className="font-mono">?page=1&amp;limit=50</code> (max 500) and return{' '}
+                  <code className="font-mono">GET /api/orders</code> accepts <code className="font-mono">?page=1&amp;limit=50</code> (max 500) and returns{' '}
                   <code className="font-mono">items</code>, <code className="font-mono">total</code>,{' '}
-                  <code className="font-mono">page</code>, and <code className="font-mono">totalPages</code>.
+                  <code className="font-mono">page</code>, and <code className="font-mono">totalPages</code>. Resource lists like products, memos, returns, and inbound ASNs return JSON arrays directly.
                 </p>
               </div>
             </div>

@@ -221,7 +221,11 @@ export function EndpointCard({
                   }`}
                 >
                   <AlertTriangle className="h-3.5 w-3.5" />
-                  <span>400 Error Example</span>
+                  <span>
+                    {endpoint.errorExample.statusCode
+                      ? `${endpoint.errorExample.statusCode} Error Example`
+                      : 'Alt / Error Example'}
+                  </span>
                 </button>
               )}
             </div>

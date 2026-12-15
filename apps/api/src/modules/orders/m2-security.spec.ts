@@ -73,6 +73,7 @@ describe('Milestone M2 Security Hardening Suite', () => {
         [OrderController, OrderController.prototype.ingestOrder],
         [OrderController, OrderController.prototype.bulkCreateOrders],
         [OrderController, OrderController.prototype.cancelOrder],
+        [OrderController, OrderController.prototype.revertToPending],
         [OrderController, OrderController.prototype.bulkAssignStaff],
         [OrderController, OrderController.prototype.assignStaff],
         [OrderController, OrderController.prototype.getStaffActivity],
@@ -116,6 +117,18 @@ describe('Milestone M2 Security Hardening Suite', () => {
         assert.equal(
           rolesGuard.canActivate(
             makeRolesContext(OrderController, OrderController.prototype.listOrders, user),
+          ),
+          true,
+        );
+        assert.equal(
+          rolesGuard.canActivate(
+            makeRolesContext(OrderController, OrderController.prototype.cancelOrder, user),
+          ),
+          true,
+        );
+        assert.equal(
+          rolesGuard.canActivate(
+            makeRolesContext(OrderController, OrderController.prototype.revertToPending, user),
           ),
           true,
         );

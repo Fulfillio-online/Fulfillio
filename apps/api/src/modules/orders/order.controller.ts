@@ -33,6 +33,7 @@ import {
   BulkCreateOrdersDto,
   CancelOrderDto,
   CreateOrderDto,
+  RevertOrderToPendingDto,
   UpdateOrderCourierDto,
   UpdateOrderNotesDto,
   UpdateOrderStatusDto,
@@ -261,7 +262,7 @@ export class OrderController {
   }
 
   /**
-   * Update order status (Merchants restricted to CANCELLED on own orders; warehouse transitions require Staff/Admin)
+   * Update order status (Merchants restricted to CANCELLED or PENDING on own pre-dispatch orders; warehouse transitions require Staff/Admin)
    */
   updateStatus(
     req: any,
@@ -299,10 +300,13 @@ export class OrderController {
     const isStaff = isStaffRole(req.user?.role);
 
     if (!isStaff) {
-      const merchantAllowedStatuses: OrderStatus[] = [OrderStatus.CANCELLED];
+      const merchantAllowedStatuses: OrderStatus[] = [
+        OrderStatus.CANCELLED,
+        OrderStatus.PENDING,
+      ];
       if (!merchantAllowedStatuses.includes(status) || isMemoPrinted !== undefined) {
         throw new ForbiddenException(
-          'Merchants cannot directly set warehouse or delivery statuses. Use POST /api/orders/:id/cancel to cancel pre-dispatch orders.',
+          'Merchants cannot directly set warehouse or delivery statuses. Use POST /api/orders/:id/cancel to cancel or POST /api/orders/:id/pending to revert pre-handover orders to PENDING.',
         );
       }
     }
@@ -471,6 +475,35 @@ export class OrderController {
       if (merchant) effectiveMerchantId = merchant.id;
     }
     return this.orderService.cancelOrder(
+      id,
+      body?.reason,
+      effectiveMerchantId,
+      await this.extractActorFromRequest(req, body),
+    );
+  }
+
+  /**
+   * Revert any pre-handover order back to PENDING (releases reserved stock & clears active courier booking/pack locks)
+   */
+  @Post(':id/pending')
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.WAREHOUSE_OPERATOR,
+    UserRole.MERCHANT,
+    UserRole.RESELLER,
+  )
+  async revertToPending(
+    @Request() req: any,
+    @Param('id') id: string,
+    @Body() body?: RevertOrderToPendingDto,
+  ) {
+    const rawMerchant = resolveOptionalScopedMerchant(req);
+    let effectiveMerchantId: string | undefined = undefined;
+    if (rawMerchant) {
+      const merchant = await this.orderService.resolveMerchant(rawMerchant);
+      if (merchant) effectiveMerchantId = merchant.id;
+    }
+    return this.orderService.revertOrderToPending(
       id,
       body?.reason,
       effectiveMerchantId,

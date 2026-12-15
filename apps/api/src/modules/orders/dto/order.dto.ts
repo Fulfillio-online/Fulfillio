@@ -308,6 +308,13 @@ export class CancelOrderDto extends ActorMetadataDto {
   reason?: string;
 }
 
+export class RevertOrderToPendingDto extends ActorMetadataDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+}
+
 export class WavePickDto {
   @IsOptional()
   @IsArray()
