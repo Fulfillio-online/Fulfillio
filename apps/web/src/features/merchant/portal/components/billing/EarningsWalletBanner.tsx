@@ -125,7 +125,7 @@ export function EarningsWalletBanner({
             <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>
-                Return adjustment of ৳{clawbackDeficit.toLocaleString()} from refunded order(s) is being offset against incoming claimable earnings.
+                Balance adjustment of ৳{clawbackDeficit.toLocaleString()} (from prepaid order fees or returned/refunded orders) is being offset against incoming claimable earnings.
               </span>
             </div>
           )}

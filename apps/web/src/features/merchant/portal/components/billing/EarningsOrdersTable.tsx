@@ -53,6 +53,12 @@ function formatCountdown(remainingMs: number, claimableAt: string): string {
   return `${label} (Clears ${dateStr})`;
 }
 
+function formatSignedTaka(amount: number, spaced = true): string {
+  const num = Number(amount) || 0;
+  const prefix = spaced ? '৳ ' : '৳';
+  return num < 0 ? `-${prefix}${Math.abs(num).toLocaleString()}` : `${prefix}${num.toLocaleString()}`;
+}
+
 export function EarningsOrdersTable({
   orders,
   isClaiming = false,
@@ -335,8 +341,14 @@ export function EarningsOrdersTable({
                   </div>
                   <div className="text-right">
                     <span className="text-[10px] text-slate-500 block">Net Earning</span>
-                    <span className="font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
-                      ৳{order.netAmount.toLocaleString()}
+                    <span
+                      className={`font-black tabular-nums ${
+                        order.netAmount < 0
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
+                      {formatSignedTaka(order.netAmount, false)}
                     </span>
                   </div>
                 </div>
@@ -460,13 +472,19 @@ export function EarningsOrdersTable({
                     <td className="p-3 text-rose-600 dark:text-rose-400 font-mono tabular-nums">
                       -৳ {order.feeAmount.toLocaleString()}
                     </td>
-                    <td className="p-3 font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
+                    <td
+                      className={`p-3 font-black tabular-nums ${
+                        order.netAmount < 0
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
                       {order.status === OrderEarningStatus.REFUNDED ? (
                         <span className="line-through text-slate-400">
-                          ৳ {order.netAmount.toLocaleString()}
+                          {formatSignedTaka(order.netAmount)}
                         </span>
                       ) : (
-                        <>৳ {order.netAmount.toLocaleString()}</>
+                        <>{formatSignedTaka(order.netAmount)}</>
                       )}
                     </td>
                     <td className="p-3 text-center">{renderStatusBadge(order.status)}</td>
@@ -633,7 +651,7 @@ export function EarningsOrdersTable({
                   {renderStatusBadge(detailRow.status)}
                 </div>
                 <div className="flex justify-between pt-2 border-t border-slate-100 dark:border-white/5">
-                  <span className="text-slate-500 dark:text-slate-400">Gross Order Bill</span>
+                  <span className="text-slate-500 dark:text-slate-400">COD Collected (Gross Bill)</span>
                   <span className="font-bold tabular-nums">৳ {detailRow.grossAmount.toLocaleString()}</span>
                 </div>
                 <div className="flex justify-between">
@@ -650,10 +668,21 @@ export function EarningsOrdersTable({
                 </div>
                 <div className="flex justify-between pt-2 border-t border-slate-200 dark:border-white/10 font-extrabold text-sm">
                   <span>Net Merchant Earning</span>
-                  <span className="text-emerald-600 dark:text-emerald-400 tabular-nums">
-                    ৳ {detailRow.netAmount.toLocaleString()}
+                  <span
+                    className={`tabular-nums ${
+                      detailRow.netAmount < 0
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-emerald-600 dark:text-emerald-400'
+                    }`}
+                  >
+                    {formatSignedTaka(detailRow.netAmount)}
                   </span>
                 </div>
+                {detailRow.netAmount < 0 && (
+                  <p className="text-[11px] text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-lg px-2.5 py-1.5">
+                    Courier and 3PL fees for this prepaid/free-delivery order are debited from your merchant balance.
+                  </p>
+                )}
               </div>
 
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-[11px] space-y-1 text-slate-600 dark:text-slate-300">

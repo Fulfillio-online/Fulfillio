@@ -11,6 +11,46 @@ import {
 } from '@fulfillio/contracts';
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
+
+export interface CourierRateConfig {
+  insideDhakaRate: number;
+  outsideDhakaRate: number;
+  codChargePercent?: number;
+}
+
+export const DEFAULT_COURIER_RATES: CourierRateConfig = {
+  insideDhakaRate: 60,
+  outsideDhakaRate: 120,
+  codChargePercent: 1,
+};
+
+export function resolveCourierDeliveryFee(
+  order: any,
+  courierRatesByProvider?: Map<string, CourierRateConfig> | Record<string, CourierRateConfig>,
+): number {
+  const customerDeliveryFee = round2(Math.max(0, Number(order?.deliveryFee) || 0));
+  const providerKey = String(order?.courierProvider || '').trim().toUpperCase();
+  const providerRates =
+    courierRatesByProvider instanceof Map
+      ? courierRatesByProvider.get(providerKey)
+      : courierRatesByProvider?.[providerKey];
+
+  const insideRate = round2(
+    Math.max(0, Number(providerRates?.insideDhakaRate ?? DEFAULT_COURIER_RATES.insideDhakaRate)),
+  );
+  const outsideRate = round2(
+    Math.max(0, Number(providerRates?.outsideDhakaRate ?? DEFAULT_COURIER_RATES.outsideDhakaRate)),
+  );
+
+  const cityText = String(order?.city || '').trim().toLowerCase();
+  const addressText = String(order?.customerAddress || '').trim().toLowerCase();
+  const isInsideDhaka = cityText
+    ? cityText.includes('dhaka')
+    : !addressText || addressText.includes('dhaka');
+  const courierBaseRate = isInsideDhaka ? insideRate : outsideRate;
+
+  return round2(Math.max(customerDeliveryFee, courierBaseRate));
+}
 export const VALID_PAYOUT_METHODS = new Set<string>(Object.values(PayoutMethod));
 export const VALID_FINANCE_TYPES = new Set<string>(Object.values(FinanceEntryType));
 export const VALID_EXPENSE_CATEGORIES = new Set<string>([
@@ -40,7 +80,11 @@ export function round2(val: number): number {
   return Math.round((Number(val) || 0) * 100) / 100;
 }
 
-export function computeOrderEarningNumbers(order: any, merchant: any) {
+export function computeOrderEarningNumbers(
+  order: any,
+  merchant: any,
+  courierRatesByProvider?: Map<string, CourierRateConfig> | Record<string, CourierRateConfig>,
+) {
   const items = Array.isArray(order.items) ? order.items : [];
   const itemsSum = round2(
     items.reduce(
@@ -50,29 +94,48 @@ export function computeOrderEarningNumbers(order: any, merchant: any) {
     ),
   );
 
-  const deliveryFee = round2(Math.max(0, Number(order.deliveryFee) || 0));
+  const customerDeliveryFee = round2(Math.max(0, Number(order.deliveryFee) || 0));
   const discount = round2(Math.max(0, Number(order.discount) || 0));
   const computedFromItems =
-    itemsSum > 0 ? round2(Math.max(0, itemsSum + deliveryFee - discount)) : 0;
+    itemsSum > 0 ? round2(Math.max(0, itemsSum + customerDeliveryFee - discount)) : 0;
 
   const rawTotal = Number(order.totalAmount) || 0;
-  const rawCod = Number(order.codAmount) || 0;
+  const hasExplicitCod =
+    order.codAmount !== null &&
+    order.codAmount !== undefined &&
+    order.codAmount !== '' &&
+    Number.isFinite(Number(order.codAmount));
+  const rawCod = hasExplicitCod ? round2(Math.max(0, Number(order.codAmount))) : 0;
   const orderBill = round2(
     computedFromItems > 0 ? computedFromItems : rawTotal > 0 ? rawTotal : rawCod,
   );
 
   const advancePayment = round2(Math.max(0, Number(order.advancePayment) || 0));
+  const normalizedPaymentStatus = String(order.paymentStatus || '').trim().toLowerCase();
+  const normalizedPaymentMethod = String(order.paymentMethod || '').trim().toLowerCase();
+  const isMarkedFullPrepaid =
+    normalizedPaymentStatus === 'paid' ||
+    normalizedPaymentStatus === 'prepaid' ||
+    normalizedPaymentStatus === 'full paid' ||
+    normalizedPaymentStatus === 'fully paid' ||
+    normalizedPaymentMethod.includes('100% advance') ||
+    normalizedPaymentMethod === 'full paid' ||
+    normalizedPaymentMethod === 'prepaid';
+  const isZeroCodPrepaid = hasExplicitCod && rawCod === 0 && orderBill > 0;
+
   const codCollected =
-    advancePayment > 0 ? round2(Math.max(0, orderBill - advancePayment)) : orderBill;
+    advancePayment > 0
+      ? round2(Math.max(0, orderBill - advancePayment))
+      : isMarkedFullPrepaid || isZeroCodPrepaid
+        ? 0
+        : orderBill;
   const grossAmount = codCollected;
 
+  const deliveryFee = resolveCourierDeliveryFee(order, courierRatesByProvider);
   const handlingFee = round2(Number(merchant?.baseHandlingFee) || 0);
   const packagingFee = round2(Number(order.packagingCost) || 0);
   const feeAmount = round2(deliveryFee + handlingFee + packagingFee);
-  const netAmount =
-    advancePayment > 0
-      ? round2(grossAmount - feeAmount)
-      : round2(Math.max(0, grossAmount - feeAmount));
+  const netAmount = round2(grossAmount - feeAmount);
 
   const itemSummary =
     items.length > 0

@@ -750,7 +750,8 @@ export class ShippingService {
       const codAmount = Number(o.codAmount ?? o.totalAmount ?? 0);
       const totalAmount = Number(o.totalAmount ?? o.codAmount ?? 0);
       const rates = rateByProvider.get(prov) || { inside: 60, outside: 120, codPercent: 1 };
-      const isDhaka = String(o.city || '').trim().toLowerCase().includes('dhaka');
+      const cityText = String(o.city || '').trim().toLowerCase();
+      const isDhaka = !cityText || cityText.includes('dhaka');
       const deliveryCharge = Number(o.deliveryCharge ?? (isDhaka ? rates.inside : rates.outside));
       const summary = summaryMap.get(prov);
 
@@ -762,7 +763,7 @@ export class ShippingService {
           summary.totalDeliveryFee += deliveryCharge;
           const codFee = Math.round((codAmount * rates.codPercent) / 100);
           summary.totalCodFee += codFee;
-          summary.netPayableToMerchant += Math.max(0, codAmount - deliveryCharge - codFee);
+          summary.netPayableToMerchant += codAmount - deliveryCharge - codFee;
         } else if (o.status === OrderStatus.RETURNED) {
           summary.returnedCount += 1;
         } else {

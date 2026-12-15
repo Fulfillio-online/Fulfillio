@@ -83,18 +83,27 @@ export class BillingPayoutsService {
         );
       }
 
-      // If requested amount draws from the Claim stage, atomically promote enough READY_TO_CLAIM earnings to CLAIMED
+      // If requested amount draws from the Claim stage (or there are negative fee-debit rows),
+      // settle negative READY_TO_CLAIM rows first, then promote enough positive READY_TO_CLAIM rows to CLAIMED.
       const autoClaimedIds: string[] = [];
-      if (amount > balances.availableBalance) {
-        let shortfall = round2(amount - balances.rawAvailable);
-        const readyRows = earnings
-          .filter((e: any) => e.status === 'READY_TO_CLAIM')
-          .sort(
-            (a: any, b: any) =>
-              new Date(a.claimableAt).getTime() - new Date(b.claimableAt).getTime(),
-          );
+      const readyRows = earnings.filter((e: any) => e.status === 'READY_TO_CLAIM');
+      const negativeReadyRows = readyRows.filter((e: any) => Number(e.netAmount) < 0);
+      const positiveReadyRows = readyRows
+        .filter((e: any) => Number(e.netAmount) >= 0)
+        .sort(
+          (a: any, b: any) =>
+            new Date(a.claimableAt).getTime() - new Date(b.claimableAt).getTime(),
+        );
 
-        for (const row of readyRows) {
+      if (amount > balances.availableBalance || negativeReadyRows.length > 0) {
+        let shortfall = round2(amount - balances.rawAvailable);
+
+        for (const row of negativeReadyRows) {
+          autoClaimedIds.push(row.id);
+          shortfall = round2(shortfall - Number(row.netAmount));
+        }
+
+        for (const row of positiveReadyRows) {
           if (shortfall <= 0) break;
           autoClaimedIds.push(row.id);
           shortfall = round2(shortfall - Number(row.netAmount));

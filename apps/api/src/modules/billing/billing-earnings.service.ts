@@ -56,7 +56,8 @@ export class BillingEarningsService {
     const initialStatus: 'PENDING' | 'READY_TO_CLAIM' =
       now.getTime() >= claimableAt.getTime() ? 'READY_TO_CLAIM' : 'PENDING';
 
-    const nums = computeOrderEarningNumbers(order, order.merchant);
+    const courierRates = await this.repository.getCourierRatesMap(db);
+    const nums = computeOrderEarningNumbers(order, order.merchant, courierRates);
 
     return this.repository.upsertOrderEarning(
       {
@@ -123,6 +124,8 @@ export class BillingEarningsService {
       merchantId,
       db,
     );
+    const courierRates =
+      missingOrders.length > 0 ? await this.repository.getCourierRatesMap(db) : undefined;
     for (const order of missingOrders) {
       const completedAt = order.deliveredAt
         ? new Date(order.deliveredAt)
@@ -133,7 +136,7 @@ export class BillingEarningsService {
       const claimableAt = new Date(completedAt.getTime() + returnWindowDays * DAY_MS);
       const status: 'PENDING' | 'READY_TO_CLAIM' =
         now.getTime() >= claimableAt.getTime() ? 'READY_TO_CLAIM' : 'PENDING';
-      const nums = computeOrderEarningNumbers(order, order.merchant);
+      const nums = computeOrderEarningNumbers(order, order.merchant, courierRates);
 
       await this.repository.upsertOrderEarning(
         {

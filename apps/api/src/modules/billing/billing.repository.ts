@@ -1,10 +1,38 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import { round2 } from './billing-helpers';
+import { CourierRateConfig, round2 } from './billing-helpers';
 
 @Injectable()
 export class BillingRepository {
   constructor(private readonly prisma: PrismaService) {}
+
+  async getCourierRatesMap(tx: any = this.prisma): Promise<Map<string, CourierRateConfig>> {
+    const map = new Map<string, CourierRateConfig>();
+    if (typeof tx?.courierIntegration?.findMany !== 'function') {
+      return map;
+    }
+
+    const rows = await tx.courierIntegration.findMany({
+      select: {
+        provider: true,
+        insideDhakaRate: true,
+        outsideDhakaRate: true,
+        codChargePercent: true,
+      },
+    });
+
+    for (const row of rows || []) {
+      const providerKey = String(row.provider || '').trim().toUpperCase();
+      if (!providerKey) continue;
+      map.set(providerKey, {
+        insideDhakaRate: Number(row.insideDhakaRate ?? 60),
+        outsideDhakaRate: Number(row.outsideDhakaRate ?? 120),
+        codChargePercent: Number(row.codChargePercent ?? 1),
+      });
+    }
+
+    return map;
+  }
 
   async resolveMerchant(identifier?: string) {
     const clean = (identifier || '').trim();

@@ -36,6 +36,7 @@ function createBillingTestHarness() {
   const settlements: Array<Record<string, any>> = [];
   const activityLogs: Array<Record<string, any>> = [];
   const notifications: Array<Record<string, any>> = [];
+  const courierIntegrations: Array<Record<string, any>> = [];
   let seq = 1;
 
   const matchesOr = (row: any, conds: any[]): boolean => {
@@ -279,6 +280,9 @@ function createBillingTestHarness() {
         return row;
       },
     },
+    courierIntegration: {
+      findMany: async () => courierIntegrations,
+    },
   };
 
   const repository = new BillingRepository(mockPrisma);
@@ -293,6 +297,7 @@ function createBillingTestHarness() {
     settlements,
     activityLogs,
     notifications,
+    courierIntegrations,
     service,
     controller,
   };
@@ -777,5 +782,181 @@ describe('Dynamic Merchant Earnings, Return Window, Claim Stage & Digital-Proof 
     assert.equal(refundedRow.status, 'REFUNDED');
     assert.equal(dash.summary.availableBalance, 1500);
     assert.equal(dash.summary.totalRefunded, 1000);
+  });
+
+  it('11. deducts actual Inside Dhaka courier fee from merchant when merchant offers Free Delivery (deliveryFee = 0)', async () => {
+    const { orders, service } = createBillingTestHarness();
+    const now = new Date();
+    orders.push({
+      id: 'ORD-FREE-DHK',
+      merchantId: 'm-uuid-101',
+      externalOrderId: 'ORD-FREE-DHK',
+      customerName: 'Free Delivery Inside Dhaka',
+      city: 'Dhaka',
+      status: 'DELIVERED',
+      totalAmount: 1000,
+      codAmount: 1000,
+      deliveryFee: 0,
+      packagingCost: 5,
+      deliveredAt: now,
+      updatedAt: now,
+      items: [{ productTitle: 'Sneakers', quantity: 1, unitPrice: 1000 }],
+    });
+
+    const dash = await service.getMerchantEarningsDashboard('MC-101');
+    assert.equal(dash.earnings.length, 1);
+    const e = dash.earnings[0];
+    // Customer paid 1000 (0 delivery). Courier fee 60 + handling 45 + packaging 5 = 110 -> merchant net = 890
+    assert.equal(e.grossAmount, 1000);
+    assert.equal(e.deliveryFee, 60);
+    assert.equal(e.handlingFee, 45);
+    assert.equal(e.packagingFee, 5);
+    assert.equal(e.feeAmount, 110);
+    assert.equal(e.netAmount, 890);
+    assert.equal(dash.summary.pendingEarnings, 890);
+  });
+
+  it('12. deducts configured CourierIntegration Outside Dhaka rate when merchant offers Free Delivery outside Dhaka', async () => {
+    const { orders, courierIntegrations, service } = createBillingTestHarness();
+    courierIntegrations.push({
+      provider: 'STEADFAST',
+      insideDhakaRate: 70,
+      outsideDhakaRate: 130,
+      codChargePercent: 1,
+    });
+    const now = new Date();
+    orders.push({
+      id: 'ORD-FREE-CTG',
+      merchantId: 'm-uuid-101',
+      externalOrderId: 'ORD-FREE-CTG',
+      customerName: 'Free Delivery Outside Dhaka',
+      city: 'Chittagong',
+      courierProvider: 'STEADFAST',
+      status: 'DELIVERED',
+      totalAmount: 1000,
+      codAmount: 1000,
+      deliveryFee: 0,
+      packagingCost: 5,
+      deliveredAt: now,
+      updatedAt: now,
+      items: [{ productTitle: 'Backpack', quantity: 1, unitPrice: 1000 }],
+    });
+
+    const dash = await service.getMerchantEarningsDashboard('MC-101');
+    assert.equal(dash.earnings.length, 1);
+    const e = dash.earnings[0];
+    // Customer paid 1000. Configured STEADFAST outside rate 130 + handling 45 + packaging 5 = 180 -> net = 820
+    assert.equal(e.grossAmount, 1000);
+    assert.equal(e.deliveryFee, 130);
+    assert.equal(e.handlingFee, 45);
+    assert.equal(e.packagingFee, 5);
+    assert.equal(e.feeAmount, 180);
+    assert.equal(e.netAmount, 820);
+  });
+
+  it('13. debits courier & 3PL fees as negative netAmount for Full Prepaid orders even when advancePayment is omitted', async () => {
+    const { orders, service } = createBillingTestHarness();
+    const now = new Date();
+    orders.push({
+      id: 'ORD-PAID-NO-ADV',
+      merchantId: 'm-uuid-101',
+      externalOrderId: 'ORD-PAID-NO-ADV',
+      customerName: 'Full Prepaid Without Advance Field',
+      city: 'Dhaka',
+      status: 'DELIVERED',
+      paymentStatus: 'Paid',
+      paymentMethod: 'bKash (100% Advance)',
+      totalAmount: 1000,
+      codAmount: 0,
+      advancePayment: 0,
+      deliveryFee: 0,
+      packagingCost: 5,
+      deliveredAt: now,
+      updatedAt: now,
+      items: [{ productTitle: 'Watch', quantity: 1, unitPrice: 1000 }],
+    });
+
+    const dash = await service.getMerchantEarningsDashboard('MC-101');
+    assert.equal(dash.earnings.length, 1);
+    const e = dash.earnings[0];
+    // COD collected = 0; fees = 60 (courier) + 45 (handling) + 5 (packaging) = 110 -> net = -110
+    assert.equal(e.grossAmount, 0);
+    assert.equal(e.deliveryFee, 60);
+    assert.equal(e.handlingFee, 45);
+    assert.equal(e.packagingFee, 5);
+    assert.equal(e.feeAmount, 110);
+    assert.equal(e.netAmount, -110);
+    assert.equal(dash.summary.pendingEarnings, -110);
+  });
+
+  it('14. offsets negative prepaid order fee debits against positive COD earnings and settles them on payout', async () => {
+    const { orders, orderEarnings, service } = createBillingTestHarness();
+    const fiveDaysAgo = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000);
+    orders.push(
+      {
+        id: 'ORD-COD-POS',
+        merchantId: 'm-uuid-101',
+        externalOrderId: 'ORD-COD-POS',
+        customerName: 'COD Buyer',
+        city: 'Dhaka',
+        status: 'DELIVERED',
+        totalAmount: 1110,
+        codAmount: 1110,
+        deliveryFee: 60,
+        packagingCost: 5,
+        deliveredAt: fiveDaysAgo,
+        updatedAt: fiveDaysAgo,
+        items: [{ productTitle: 'Shirt', quantity: 1, unitPrice: 1050 }],
+      },
+      {
+        id: 'ORD-PREPAID-NEG',
+        merchantId: 'm-uuid-101',
+        externalOrderId: 'ORD-PREPAID-NEG',
+        customerName: 'Prepaid Buyer',
+        city: 'Dhaka',
+        status: 'DELIVERED',
+        paymentStatus: 'Paid',
+        totalAmount: 1000,
+        codAmount: 0,
+        advancePayment: 0,
+        deliveryFee: 0,
+        packagingCost: 5,
+        deliveredAt: fiveDaysAgo,
+        updatedAt: fiveDaysAgo,
+        items: [{ productTitle: 'Wallet', quantity: 1, unitPrice: 1000 }],
+      },
+    );
+
+    // COD net = +1000, Prepaid net = -110 -> combined readyToClaim = 890
+    const dashBefore = await service.getMerchantEarningsDashboard('MC-101');
+    assert.equal(dashBefore.summary.readyToClaim, 890);
+    assert.equal(dashBefore.summary.withdrawableTotal, 890);
+
+    // Requesting 900 exceeds net withdrawable 890
+    await assert.rejects(
+      () =>
+        service.createPayoutRequest('MC-101', {
+          amount: 900,
+          method: 'BKASH',
+          provider: 'bKash Personal',
+          accountNumber: '01711223344',
+        }),
+      BadRequestException,
+    );
+
+    // Requesting 890 succeeds and claims BOTH +1000 and -110 rows
+    const payout = await service.createPayoutRequest('MC-101', {
+      amount: 890,
+      method: 'BKASH',
+      provider: 'bKash Personal',
+      accountNumber: '01711223344',
+    });
+    assert.equal(payout.amount, 890);
+
+    const dashAfter = await service.getMerchantEarningsDashboard('MC-101');
+    assert.equal(dashAfter.summary.availableBalance, 0);
+    assert.equal(dashAfter.summary.readyToClaim, 0);
+    assert.equal(dashAfter.summary.clawbackDeficit, 0);
+    assert.equal(orderEarnings.every((e) => e.status === 'CLAIMED'), true);
   });
 });

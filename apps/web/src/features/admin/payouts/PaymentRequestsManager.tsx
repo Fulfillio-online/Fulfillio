@@ -740,8 +740,16 @@ export function PaymentRequestsManager() {
                         <td className="p-3.5 text-rose-500 font-mono tabular-nums">
                           -৳{e.feeAmount.toLocaleString()}
                         </td>
-                        <td className="p-3.5 font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
-                          ৳{e.netAmount.toLocaleString()}
+                        <td
+                          className={`p-3.5 font-black tabular-nums ${
+                            e.netAmount < 0
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-emerald-600 dark:text-emerald-400'
+                          }`}
+                        >
+                          {e.netAmount < 0
+                            ? `-৳${Math.abs(e.netAmount).toLocaleString()}`
+                            : `৳${e.netAmount.toLocaleString()}`}
                         </td>
                         <td className="p-3.5 text-[11px]">
                           {e.status === 'PENDING' ? (
