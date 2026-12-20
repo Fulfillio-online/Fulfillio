@@ -860,8 +860,39 @@ export class StockRequestRepository {
 
     if (criteria.variantSku) {
       const skuUpper = criteria.variantSku.trim().toUpperCase();
+      const stripMerchantPrefix = (s: string) =>
+        s.replace(/^[A-Z]{2,6}-?\d+-/i, '').trim().toUpperCase();
+      const hasMerchantPrefix = (s: string) => /^[A-Z]{2,6}-?\d+-/i.test(s);
+
       const bySku = variants.find((v) => String(v.sku || '').trim().toUpperCase() === skuUpper);
       if (bySku) return bySku;
+
+      // Match Supplyro SKU against Fulfillio's merchant-prefixed SKU (e.g. MC-107-<supplyroSku>)
+      const strippedCriteriaSku = hasMerchantPrefix(skuUpper)
+        ? stripMerchantPrefix(skuUpper)
+        : '';
+      const byPrefixedSku = variants.find((v) => {
+        const vSkuUpper = String(v.sku || '').trim().toUpperCase();
+        if (!vSkuUpper) return false;
+        const strippedVSku = hasMerchantPrefix(vSkuUpper) ? stripMerchantPrefix(vSkuUpper) : '';
+        if (strippedVSku && strippedVSku === skuUpper) return true;
+        if (strippedCriteriaSku && vSkuUpper === strippedCriteriaSku) return true;
+        if (strippedVSku && strippedCriteriaSku && strippedVSku === strippedCriteriaSku) return true;
+        return false;
+      });
+      if (byPrefixedSku) return byPrefixedSku;
+
+      // Unambiguous suffix match (e.g. Fulfillio SKU ends with "-<supplyroSku>")
+      if (skuUpper.length >= 2) {
+        const suffixMatches = variants.filter((v) => {
+          const vSkuUpper = String(v.sku || '').trim().toUpperCase();
+          return (
+            vSkuUpper.endsWith(`-${skuUpper}`) ||
+            (strippedCriteriaSku.length >= 2 && vSkuUpper.endsWith(`-${strippedCriteriaSku}`))
+          );
+        });
+        if (suffixMatches.length === 1) return suffixMatches[0];
+      }
     }
 
     const isGeneric = (s?: string) =>
@@ -894,10 +925,15 @@ export class StockRequestRepository {
           (v) => getColor(v) === tColor && isGeneric(getSize(v)),
         );
         if (genericMatch) return genericMatch;
-      }
 
-      const colorOnlyFallback = variants.find((v) => getColor(v) === tColor);
-      if (colorOnlyFallback) return colorOnlyFallback;
+        const colorOnlyFallback = variants.find((v) => getColor(v) === tColor);
+        if (colorOnlyFallback) return colorOnlyFallback;
+      } else {
+        const genericVariantMatch = variants.find(
+          (v) => getColor(v) === tColor && isGeneric(getSize(v)),
+        );
+        if (genericVariantMatch) return genericVariantMatch;
+      }
     }
 
     if (tColor && !tSize) {
@@ -914,7 +950,7 @@ export class StockRequestRepository {
       return variants[0];
     }
 
-    if (!criteria.variantId && !tColor && !tSize && variants.length > 0) {
+    if (!criteria.variantId && !criteria.variantSku && !tColor && !tSize && variants.length > 0) {
       return variants[0];
     }
 
@@ -1002,6 +1038,14 @@ export class StockRequestRepository {
       carrier?: string;
       trackingRef?: string;
       note?: string;
+      externalRef?: string;
+      items?: Array<{
+        variantId?: string;
+        variantSku?: string;
+        color?: string;
+        size?: string;
+        addQuantity: number;
+      }>;
       newVariants?: Array<{
         title?: string;
         color?: string;
@@ -1020,6 +1064,7 @@ export class StockRequestRepository {
         variantSku?: string;
         color?: string;
         size?: string;
+        addQuantity?: number;
         previousQuantity?: number;
         newQuantity: number;
         reason?: string;
@@ -1066,12 +1111,131 @@ export class StockRequestRepository {
     const originalTotalStock = originalVariants.reduce((s, v) => s + v.stock, 0);
 
     const newVariants = payload.newVariants || [];
+    const cleanExternalRef = payload.externalRef?.trim() || undefined;
     let matchedVariant: any = undefined;
     let resolvedRequestedQty: number | undefined = payload.requestedQty;
     let resolvedScope: 'VARIANT' | 'ALL_VARIANTS' | undefined = payload.scope;
     let adjustments: Array<any>;
 
-    if (operationType === 'RETURN' || operationType === 'RESTOCK') {
+    const hasRestockItems =
+      operationType === 'RESTOCK' && Array.isArray(payload.items) && payload.items.length > 0;
+    const hasMultiVariantRestockAdjustments =
+      operationType === 'RESTOCK' &&
+      !hasRestockItems &&
+      Array.isArray(payload.adjustments) &&
+      payload.adjustments.length > 0 &&
+      (payload.adjustments.length > 1 ||
+        payload.adjustments.some((a) => Number(a?.addQuantity) > 0));
+
+    if (hasRestockItems) {
+      const aggregated = new Map<string, any>();
+      let fallbackIdx = 0;
+
+      for (const item of payload.items!) {
+        const addQty = Math.round(Number(item?.addQuantity) || 0);
+        if (addQty <= 0) {
+          throw new BadRequestException('Each restock item addQuantity must be greater than 0.');
+        }
+
+        const matched =
+          this.matchVariantForStockOp(product.variants, {
+            variantId: item.variantId,
+            variantSku: item.variantSku,
+            color: item.color,
+            size: item.size,
+          }) || (product.variants.length === 1 ? product.variants[0] : undefined);
+
+        if (!matched && product.variants.length > 1) {
+          const desc =
+            item.variantSku ||
+            [item.color, item.size].filter(Boolean).join(' / ') ||
+            item.variantId ||
+            'unknown';
+          throw new BadRequestException(
+            `Variant not found on product '${product.baseSku}' for restock item '${desc}'.`,
+          );
+        }
+
+        const matchedAttrs = (matched?.attributes as Record<string, any>) || {};
+        const prevQty = matched
+          ? this.computeVariantLiveStock(matched, isStocked)
+          : originalTotalStock;
+        const key = matched?.id || `__unmatched_${fallbackIdx++}`;
+        const existingEntry = aggregated.get(key);
+
+        if (existingEntry) {
+          existingEntry.addQuantity += addQty;
+          existingEntry.newQuantity = existingEntry.previousQuantity + existingEntry.addQuantity;
+        } else {
+          aggregated.set(key, {
+            variantId: matched?.id || item.variantId,
+            variantSku: matched?.sku || item.variantSku,
+            color: item.color || matchedAttrs.color || '',
+            size: item.size || matchedAttrs.size || '',
+            addQuantity: addQty,
+            previousQuantity: prevQty,
+            newQuantity: prevQty + addQty,
+            reason: payload.reason || payload.note || 'Inbound restock request',
+          });
+        }
+      }
+
+      adjustments = Array.from(aggregated.values());
+      const computedTotal = adjustments.reduce((sum, a) => sum + Number(a.addQuantity || 0), 0);
+      if (computedTotal <= 0) {
+        throw new BadRequestException('Restock quantity must be greater than 0.');
+      }
+      resolvedRequestedQty = computedTotal;
+      if (adjustments.length === 1 && adjustments[0]?.variantId) {
+        matchedVariant = product.variants.find((v) => v.id === adjustments[0].variantId);
+      }
+    } else if (hasMultiVariantRestockAdjustments) {
+      const aggregated = new Map<string, any>();
+      let fallbackIdx = 0;
+
+      for (const adj of payload.adjustments!) {
+        const matched =
+          this.matchVariantForStockOp(product.variants, adj) ||
+          (product.variants.length === 1 ? product.variants[0] : undefined);
+        const matchedAttrs = (matched?.attributes as Record<string, any>) || {};
+        const prevQty = matched
+          ? this.computeVariantLiveStock(matched, isStocked)
+          : Number(adj.previousQuantity ?? originalTotalStock);
+        const explicitAdd = Math.round(Number(adj.addQuantity) || 0);
+        const derivedAdd = Math.max(0, Math.round(Number(adj.newQuantity) || 0) - prevQty);
+        const addQty = explicitAdd > 0 ? explicitAdd : derivedAdd;
+        if (addQty <= 0) continue;
+
+        const key = matched?.id || `__unmatched_${fallbackIdx++}`;
+        const existingEntry = aggregated.get(key);
+        if (existingEntry) {
+          existingEntry.addQuantity += addQty;
+          existingEntry.newQuantity = existingEntry.previousQuantity + existingEntry.addQuantity;
+        } else {
+          aggregated.set(key, {
+            variantId: matched?.id || adj.variantId,
+            variantSku: matched?.sku || adj.variantSku,
+            color: adj.color || matchedAttrs.color || '',
+            size: adj.size || matchedAttrs.size || '',
+            addQuantity: addQty,
+            previousQuantity: prevQty,
+            newQuantity: prevQty + addQty,
+            reason: adj.reason || payload.reason || payload.note || 'Inbound restock request',
+          });
+        }
+      }
+
+      adjustments = Array.from(aggregated.values());
+      const computedTotal = adjustments.reduce((sum, a) => sum + Number(a.addQuantity || 0), 0);
+      const requestedQty = Math.round(Number(payload.requestedQty) || 0) || computedTotal;
+      if (requestedQty <= 0 || adjustments.length === 0) {
+        throw new BadRequestException('Restock quantity must be greater than 0.');
+      }
+      resolvedRequestedQty = computedTotal > 0 ? computedTotal : requestedQty;
+      if (adjustments.length === 1 && adjustments[0]?.variantId) {
+        matchedVariant = product.variants.find((v) => v.id === adjustments[0].variantId);
+      }
+    } else if (operationType === 'RETURN' || operationType === 'RESTOCK') {
       const requestedQty = Math.round(Number(payload.requestedQty) || 0);
       if (requestedQty <= 0) {
         throw new BadRequestException(
@@ -1139,6 +1303,7 @@ export class StockRequestRepository {
               variantSku: matchedVariant?.sku || payload.variantSku,
               color: payload.color || matchedAttrs.color || '',
               size: payload.size || matchedAttrs.size || '',
+              ...(operationType === 'RESTOCK' ? { addQuantity: requestedQty } : {}),
               previousQuantity: targetCurrentQty,
               newQuantity:
                 operationType === 'RETURN'
@@ -1176,7 +1341,7 @@ export class StockRequestRepository {
         ? 'Inbound restock request'
         : 'Stock & variant manage request');
 
-    return this.prisma.productEditRequest.create({
+    const created = await this.prisma.productEditRequest.create({
       data: {
         productId: product.id,
         merchantId: product.merchantId,
@@ -1186,6 +1351,7 @@ export class StockRequestRepository {
         requestedChanges: {
           kind: 'STOCK_MANAGE',
           operationType,
+          ...(cleanExternalRef ? { externalRef: cleanExternalRef } : {}),
           ...(resolvedScope ? { scope: resolvedScope } : {}),
           ...(resolvedRequestedQty !== undefined ? { requestedQty: resolvedRequestedQty } : {}),
           ...(resolvedScope !== 'ALL_VARIANTS' && (matchedVariant?.id || payload.variantId)
@@ -1210,6 +1376,7 @@ export class StockRequestRepository {
         } as any,
         proposedSnapshot: {
           operationType,
+          ...(cleanExternalRef ? { externalRef: cleanExternalRef } : {}),
           ...(resolvedScope ? { scope: resolvedScope } : {}),
           ...(resolvedRequestedQty !== undefined ? { requestedQty: resolvedRequestedQty } : {}),
           newVariantsCount: newVariants.length,
@@ -1224,6 +1391,11 @@ export class StockRequestRepository {
         },
       },
     });
+
+    return {
+      ...created,
+      externalRef: cleanExternalRef ?? null,
+    };
   }
 
   /**
@@ -1261,7 +1433,10 @@ export class StockRequestRepository {
     });
 
     // Never mutate physical stock inside a GET read handler
-    return records;
+    return records.map((r) => ({
+      ...r,
+      externalRef: ((r.requestedChanges as Record<string, any>) || {}).externalRef ?? null,
+    }));
   }
 
   /**
@@ -1361,7 +1536,8 @@ export class StockRequestRepository {
 
         const isStocked = this.isProductStocked(liveProduct);
         const variants = liveProduct.variants || [];
-        const firstAdj = Array.isArray(changes.adjustments) ? changes.adjustments[0] : undefined;
+        const rawAdjustments = Array.isArray(changes.adjustments) ? changes.adjustments : [];
+        const firstAdj = rawAdjustments[0];
         let matched =
           changes.scope !== 'ALL_VARIANTS'
             ? this.matchVariantForStockOp(variants, {
@@ -1381,61 +1557,140 @@ export class StockRequestRepository {
           0,
         );
 
-        const opQty = Math.round(
-          Number(changes.requestedQty) ||
-            Math.abs(
-              (Number(firstAdj?.newQuantity) || 0) -
-                (Number(firstAdj?.previousQuantity) || 0),
-            ),
-        );
-
-        if (opQty <= 0) {
-          throw new BadRequestException('Invalid request quantity for approval.');
-        }
-
         const isMultiVariantRecall =
           opType === 'RETURN' &&
           (changes.scope === 'ALL_VARIANTS' ||
-            (Array.isArray(changes.adjustments) && changes.adjustments.length > 1) ||
+            rawAdjustments.length > 1 ||
             (!matched && variants.length > 0));
+
+        const hasPerVariantRestockAdjustments =
+          opType === 'RESTOCK' &&
+          rawAdjustments.length > 0 &&
+          (rawAdjustments.length > 1 ||
+            rawAdjustments.some((a: any) => Number(a?.addQuantity) > 0));
 
         let liveAdjustments: Array<any>;
         let resolvedScope: 'VARIANT' | 'ALL_VARIANTS' | undefined = changes.scope;
+        let opQty = 0;
 
-        if (isMultiVariantRecall) {
-          resolvedScope = 'ALL_VARIANTS';
-          if (totalLiveStock < opQty) {
-            throw new BadRequestException(
-              `Insufficient live warehouse stock to approve recall: requested ${opQty} pcs, currently available ${totalLiveStock} pcs.`,
+        if (hasPerVariantRestockAdjustments) {
+          const aggregated = new Map<string, any>();
+          let fallbackIdx = 0;
+
+          for (const adj of rawAdjustments) {
+            const explicitAdd = Math.round(Number(adj?.addQuantity) || 0);
+            const diffAdd = Math.max(
+              0,
+              Math.round((Number(adj?.newQuantity) || 0) - (Number(adj?.previousQuantity) || 0)),
             );
+            const delta = explicitAdd > 0 ? explicitAdd : diffAdd;
+            if (delta <= 0) continue;
+
+            const adjMatched =
+              this.matchVariantForStockOp(variants, {
+                variantId: adj?.variantId,
+                variantSku: adj?.variantSku,
+                color: adj?.color,
+                size: adj?.size,
+              }) ||
+              (variants.length === 1
+                ? variants[0]
+                : rawAdjustments.length === 1 && variants.length > 0
+                ? variants[0]
+                : undefined);
+
+            if (!adjMatched && variants.length > 1) {
+              const desc =
+                adj?.variantSku ||
+                [adj?.color, adj?.size].filter(Boolean).join(' / ') ||
+                adj?.variantId ||
+                'unknown';
+              throw new BadRequestException(
+                `Variant '${desc}' no longer exists on product for restock approval.`,
+              );
+            }
+
+            const liveQty = adjMatched
+              ? this.computeVariantLiveStock(adjMatched, isStocked)
+              : totalLiveStock;
+            const matchedAttrs = (adjMatched?.attributes as Record<string, any>) || {};
+            const key = adjMatched?.id || `__default_${fallbackIdx++}`;
+            const existing = aggregated.get(key);
+
+            if (existing) {
+              existing.addQuantity += delta;
+              existing.newQuantity = existing.previousQuantity + existing.addQuantity;
+            } else {
+              aggregated.set(key, {
+                ...adj,
+                variantId: adjMatched?.id || adj?.variantId,
+                variantSku: adjMatched?.sku || adj?.variantSku,
+                color: adj?.color || matchedAttrs.color || '',
+                size: adj?.size || matchedAttrs.size || '',
+                addQuantity: delta,
+                previousQuantity: liveQty,
+                newQuantity: liveQty + delta,
+                reason: adj?.reason || changes.reason || changes.note,
+              });
+            }
           }
-          liveAdjustments = this.buildRecallAdjustmentsForVariants(
-            variants,
-            isStocked,
-            opQty,
-            changes.reason || changes.note,
-            changes.adjustments,
-          );
+
+          liveAdjustments = Array.from(aggregated.values());
+          opQty = liveAdjustments.reduce((sum, a) => sum + Number(a.addQuantity || 0), 0);
+          if (opQty <= 0) {
+            throw new BadRequestException('Invalid request quantity for approval.');
+          }
         } else {
-          const liveQty = matched ? this.computeVariantLiveStock(matched, isStocked) : totalLiveStock;
-          if (opType === 'RETURN' && liveQty < opQty) {
-            throw new BadRequestException(
-              `Insufficient live warehouse stock to approve recall: requested ${opQty} pcs, currently available ${liveQty} pcs.`,
-            );
+          opQty = Math.round(
+            Number(changes.requestedQty) ||
+              Math.abs(
+                (Number(firstAdj?.newQuantity) || 0) -
+                  (Number(firstAdj?.previousQuantity) || 0),
+              ),
+          );
+
+          if (opQty <= 0) {
+            throw new BadRequestException('Invalid request quantity for approval.');
           }
-          const matchedAttrs = (matched?.attributes as Record<string, any>) || {};
-          liveAdjustments = [
-            {
-              ...(firstAdj || {}),
-              variantId: matched?.id || changes.variantId,
-              variantSku: matched?.sku || changes.variantSku,
-              color: changes.color || matchedAttrs.color || firstAdj?.color || '',
-              size: changes.size || matchedAttrs.size || firstAdj?.size || '',
-              previousQuantity: liveQty,
-              newQuantity: opType === 'RETURN' ? liveQty - opQty : liveQty + opQty,
-              reason: changes.reason || changes.note,
-            },
-          ];
+
+          if (isMultiVariantRecall) {
+            resolvedScope = 'ALL_VARIANTS';
+            if (totalLiveStock < opQty) {
+              throw new BadRequestException(
+                `Insufficient live warehouse stock to approve recall: requested ${opQty} pcs, currently available ${totalLiveStock} pcs.`,
+              );
+            }
+            liveAdjustments = this.buildRecallAdjustmentsForVariants(
+              variants,
+              isStocked,
+              opQty,
+              changes.reason || changes.note,
+              changes.adjustments,
+            );
+          } else {
+            const liveQty = matched
+              ? this.computeVariantLiveStock(matched, isStocked)
+              : totalLiveStock;
+            if (opType === 'RETURN' && liveQty < opQty) {
+              throw new BadRequestException(
+                `Insufficient live warehouse stock to approve recall: requested ${opQty} pcs, currently available ${liveQty} pcs.`,
+              );
+            }
+            const matchedAttrs = (matched?.attributes as Record<string, any>) || {};
+            liveAdjustments = [
+              {
+                ...(firstAdj || {}),
+                variantId: matched?.id || changes.variantId,
+                variantSku: matched?.sku || changes.variantSku,
+                color: changes.color || matchedAttrs.color || firstAdj?.color || '',
+                size: changes.size || matchedAttrs.size || firstAdj?.size || '',
+                ...(opType === 'RESTOCK' ? { addQuantity: opQty } : {}),
+                previousQuantity: liveQty,
+                newQuantity: opType === 'RETURN' ? liveQty - opQty : liveQty + opQty,
+                reason: changes.reason || changes.note,
+              },
+            ];
+          }
         }
 
         updatedProduct = await this.manageProductStock(
@@ -1468,7 +1723,9 @@ export class StockRequestRepository {
                   ? `Stock recall approved. Gate Pass ${gatePassNo}. Destination: ${
                       changes.destination || 'Merchant Outlet'
                     }.`
-                  : `Inbound restock approved. Carrier: ${changes.carrier || 'N/A'}${
+                  : `Inbound restock approved (+${opQty} pcs).${
+                      changes.externalRef ? ` Ref: ${changes.externalRef}.` : ''
+                    } Carrier: ${changes.carrier || 'N/A'}${
                       changes.trackingRef ? ` (${changes.trackingRef})` : ''
                     }.`,
             },
@@ -1477,6 +1734,7 @@ export class StockRequestRepository {
 
         updatedRequestedChanges = {
           ...changes,
+          ...(opType === 'RESTOCK' ? { requestedQty: opQty } : {}),
           ...(resolvedScope ? { scope: resolvedScope } : {}),
           ...(gatePassNo ? { gatePassNo } : {}),
           adjustments: liveAdjustments,

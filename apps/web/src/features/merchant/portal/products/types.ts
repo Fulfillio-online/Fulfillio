@@ -90,6 +90,7 @@ export interface VariantQuantityAdjustmentInput {
   variantSku?: string;
   color?: string;
   size?: string;
+  addQuantity?: number;
   previousQuantity?: number;
   newQuantity: number;
   reason?: string;
@@ -122,6 +123,7 @@ export interface StockManageRequestRecord {
   destination?: string;
   carrier?: string;
   trackingRef?: string;
+  externalRef?: string;
   note?: string;
   gatePassNo?: string;
   reason?: string;

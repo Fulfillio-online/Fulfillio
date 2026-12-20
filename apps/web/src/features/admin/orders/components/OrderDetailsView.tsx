@@ -42,10 +42,12 @@ import {
   UserCog,
   Activity,
   XCircle,
+  ExternalLink,
+  Link2,
 } from 'lucide-react';
 import { shippingApi } from '@/lib/api/shippingApi';
 import { staffApi, getCachedStaffDirectory } from '@/lib/api/staffApi';
-import type { StaffProfileDto } from '@fulfillio/contracts';
+import { buildCourierTrackingLink, type StaffProfileDto } from '@fulfillio/contracts';
 import {
   CourierPartner,
   OrderStaffActivityEntry,
@@ -125,6 +127,7 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [copiedId, setCopiedId] = useState(false);
   const [copiedTracking, setCopiedTracking] = useState(false);
+  const [copiedTrackingLink, setCopiedTrackingLink] = useState(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [isTimelineMobileExpanded, setIsTimelineMobileExpanded] = useState(false);
   const [isSyncingCourier, setIsSyncingCourier] = useState(false);
@@ -337,6 +340,14 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
     setTimeout(() => setCopiedTracking(false), 2000);
   };
 
+  const handleCopyTrackingLink = (link: string) => {
+    if (typeof navigator === 'undefined') return;
+    navigator.clipboard.writeText(link);
+    setCopiedTrackingLink(true);
+    showToast('Courier tracking link copied!');
+    setTimeout(() => setCopiedTrackingLink(false), 2000);
+  };
+
   const handleSyncCourierStatus = async () => {
     if (!order || isSyncingCourier) return;
     setIsSyncingCourier(true);
@@ -540,6 +551,10 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
             isCourierBooked: true,
             trackingCode: res.trackingCode,
             consignmentId: res.consignmentId,
+            courierTrackingLink:
+              res.trackingLink ||
+              buildCourierTrackingLink(finalCourier, res.trackingCode) ||
+              undefined,
             ...buildActorStamp(
               order,
               'COURIER_BOOKED',
@@ -731,8 +746,10 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
           .toUpperCase()
       : 'CU';
 
-  // Tracking code
-  const trackingCode = order.trackingCode || '';
+  // Tracking code & direct courier link
+  const trackingCode = order.trackingCode?.trim() || '';
+  const trackingLink =
+    order.courierTrackingLink || buildCourierTrackingLink(order.courier, trackingCode);
 
   // Stage Badge style
   const getStageBadge = (targetOrder: WarehousePipelineOrder) => {
@@ -1743,6 +1760,52 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
                   <span className="font-mono text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
                     {liveCourierStatus}
                   </span>
+                </div>
+              )}
+
+              {trackingCode && (
+                <div className="pt-2 border-t border-slate-200/70 dark:border-white/10 space-y-1.5">
+                  {trackingLink && (
+                    <div className="flex items-center gap-1.5">
+                      <a
+                        href={trackingLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex-1 py-1.5 px-2.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-white text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-sm"
+                      >
+                        <span>Track on {order.courier || 'Courier'}</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyTrackingLink(trackingLink)}
+                        className="py-1.5 px-2.5 rounded-lg bg-white dark:bg-navy-900 hover:bg-slate-100 dark:hover:bg-navy-800 border border-slate-200 dark:border-white/10 text-[11px] font-semibold text-navy-800 dark:text-slate-200 inline-flex items-center gap-1 transition-colors cursor-pointer"
+                        title="Copy Tracking Link"
+                      >
+                        {copiedTrackingLink ? (
+                          <>
+                            <Check className="h-3 w-3 text-emerald-500" />
+                            <span>Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Link2 className="h-3 w-3" />
+                            <span>Copy Link</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+
+                  <Link
+                    href={`/tracking?trackingCode=${encodeURIComponent(trackingCode)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full py-1.5 px-2.5 rounded-lg bg-slate-100 dark:bg-navy-800 hover:bg-slate-200 dark:hover:bg-navy-700 text-[11px] font-semibold text-navy-800 dark:text-slate-200 flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <span>Open Tracking Page</span>
+                    <ExternalLink className="h-3 w-3 text-slate-500 dark:text-slate-400" />
+                  </Link>
                 </div>
               )}
 

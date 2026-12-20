@@ -1,6 +1,6 @@
 import { Injectable, BadGatewayException, BadRequestException } from '@nestjs/common';
 import * as crypto from 'crypto';
-import { CourierProvider, OrderStatus } from '@fulfillio/contracts';
+import { buildCourierTrackingLink, CourierProvider, OrderStatus } from '@fulfillio/contracts';
 import {
   CourierAdapter,
   CourierBookOrderInput,
@@ -350,10 +350,12 @@ export class SteadfastAdapter implements CourierAdapter {
 
     if (res.ok && res.data?.consignment) {
       const c = res.data.consignment;
+      const trackingCode = String(c.tracking_code);
+      const explicitLink = c.tracking_link ? String(c.tracking_link) : null;
       return {
         consignmentId: String(c.consignment_id),
-        trackingCode: String(c.tracking_code),
-        trackingLink: c.tracking_link ? String(c.tracking_link) : null,
+        trackingCode,
+        trackingLink: buildCourierTrackingLink(CourierProvider.STEADFAST, trackingCode, explicitLink),
         deliveryStatus: c.status ? String(c.status) : 'in_review',
         rawResponse: res.data,
       };
@@ -418,13 +420,15 @@ export class SteadfastAdapter implements CourierAdapter {
           responseItems.find((r) => r?.invoice === chunk[idx].payload.invoice) || responseItems[idx];
 
         if (entry && entry.status === 'success' && entry.consignment_id && entry.tracking_code) {
+          const trackingCode = String(entry.tracking_code);
+          const explicitLink = entry.tracking_link ? String(entry.tracking_link) : null;
           results.push({
             orderId: original.orderId,
             invoice: original.invoice,
             success: true,
             consignmentId: String(entry.consignment_id),
-            trackingCode: String(entry.tracking_code),
-            trackingLink: entry.tracking_link ? String(entry.tracking_link) : null,
+            trackingCode,
+            trackingLink: buildCourierTrackingLink(CourierProvider.STEADFAST, trackingCode, explicitLink),
             deliveryStatus: 'in_review',
           });
         } else {

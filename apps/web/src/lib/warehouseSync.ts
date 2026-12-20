@@ -19,6 +19,7 @@ import {
 } from '@/features/merchant/portal/mockData';
 import { MerchantMemoItem } from '@/features/admin/merchants/types';
 import { clearMerchantQueryCache, clearAllPortalQueryCaches } from '@/lib/query-client';
+import { buildCourierTrackingLink } from '@fulfillio/contracts';
 
 export const STORAGE_KEY_ADMIN_MEMOS = 'fulfillio_admin_memos_v1';
 import { StockMovementRecord, WarehouseProductItem, InboundStockReplenishment, StockWithdrawalRequest } from '@/features/admin/products/types';
@@ -2311,6 +2312,10 @@ export function convertMerchantOrderToWarehouse(
     paymentStatus: order.paymentStatus ?? (order.status === 'DELIVERED' ? 'Paid' : 'Unpaid'),
     courier: validCourier,
     trackingCode: order.trackingId,
+    courierTrackingLink:
+      order.trackingLink ||
+      buildCourierTrackingLink(validCourier, order.trackingId) ||
+      undefined,
     stage: stageMap[order.status] || 'PICK',
   };
 }
@@ -2382,6 +2387,7 @@ export function syncAdminOrdersToMerchant(adminOrders: WarehousePipelineOrder[])
           status: resolveMerchantOrderStatus(matchedAdmin, mo.status),
           courier: matchedAdmin.courier,
           trackingId: matchedAdmin.trackingCode || mo.trackingId,
+          trackingLink: matchedAdmin.courierTrackingLink || mo.trackingLink,
         };
       });
 
@@ -2416,6 +2422,7 @@ export function syncAdminOrdersToMerchant(adminOrders: WarehousePipelineOrder[])
           status: resolveMerchantOrderStatus(ao, 'PENDING'),
           courier: ao.courier,
           trackingId: ao.trackingCode,
+          trackingLink: ao.courierTrackingLink,
           paymentMethod: 'Cash on Delivery',
           paymentStatus: 'Unpaid',
         };
@@ -3938,6 +3945,10 @@ export function mapDbOrderToWarehouseOrder(o: any): WarehousePipelineOrder {
     })() as CourierPartner,
     trackingCode: o.trackingCode || undefined,
     consignmentId: o.consignmentId || undefined,
+    courierTrackingLink:
+      o.courierTrackingLink ||
+      buildCourierTrackingLink(o.courierProvider, o.trackingCode) ||
+      undefined,
     stage:
       o.status === 'PACKED' && o.isMemoPrinted
         ? 'DISPATCH'

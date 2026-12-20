@@ -1,9 +1,13 @@
-import { Job, UnrecoverableError } from 'bullmq';
+import { Job, Queue, UnrecoverableError } from 'bullmq';
 import { getPrismaClient } from '../db/prisma.client';
 import { workerConfig } from '../config/worker.config';
 import { decryptJson } from '../crypto/credential-cipher';
 import { assertSafeOutboundEndpointUrl } from '../utils/url-safety';
-import { CourierProvider } from '@fulfillio/contracts';
+import {
+  buildCourierTrackingLink,
+  buildFulfillioTrackingUrl,
+  CourierProvider,
+} from '@fulfillio/contracts';
 
 export interface CourierJobData {
   orderId: string;
@@ -13,6 +17,7 @@ export interface CourierJobData {
 interface CourierBookingResult {
   consignmentId: string;
   trackingCode: string;
+  trackingLink: string | null;
   isSimulated: boolean;
 }
 
@@ -23,8 +28,31 @@ export interface CourierJobResult {
   provider: string;
   consignmentId: string;
   trackingCode: string;
+  trackingLink?: string | null;
+  fulfillioTrackingUrl?: string | null;
   isSimulated: boolean;
   bookedAt?: string;
+}
+
+let webhookQueue: Queue | null = null;
+function getWebhookQueue(): Queue {
+  if (!webhookQueue) {
+    webhookQueue = new Queue('jobs.webhooks', {
+      connection: {
+        ...workerConfig.redis,
+        maxRetriesPerRequest: null,
+      },
+    });
+  }
+  return webhookQueue;
+}
+
+function getWebPublicBaseUrl(): string {
+  return (
+    process.env.WEB_PUBLIC_URL ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    'https://fulfillio.online'
+  ).replace(/\/+$/, '');
 }
 
 interface ResolvedCourierConfig {
@@ -249,9 +277,18 @@ async function bookSteadfastParcel(
   }
 
   if (response.ok && data?.consignment) {
+    const trackingCode = String(data.consignment.tracking_code);
+    const explicitLink = data.consignment.tracking_link
+      ? String(data.consignment.tracking_link)
+      : null;
     return {
       consignmentId: String(data.consignment.consignment_id),
-      trackingCode: String(data.consignment.tracking_code),
+      trackingCode,
+      trackingLink: buildCourierTrackingLink(
+        CourierProvider.STEADFAST,
+        trackingCode,
+        explicitLink,
+      ),
       isSimulated: false,
     };
   }
@@ -297,6 +334,15 @@ export async function processCourierJob(job: Job<CourierJobData>): Promise<Couri
   }
   if (order.consignmentId && order.trackingCode) {
     console.log(`[Worker - Courier] Order ${order.id} is already booked (${order.trackingCode}). Skipping.`);
+    const trackingLink = buildCourierTrackingLink(
+      order.courierProvider || provider,
+      order.trackingCode,
+      order.courierTrackingLink,
+    );
+    const fulfillioTrackingUrl = buildFulfillioTrackingUrl(
+      order.trackingCode,
+      getWebPublicBaseUrl(),
+    );
     return {
       success: true,
       duplicate: true,
@@ -304,6 +350,8 @@ export async function processCourierJob(job: Job<CourierJobData>): Promise<Couri
       provider: String(order.courierProvider || provider || ''),
       consignmentId: order.consignmentId,
       trackingCode: order.trackingCode,
+      trackingLink,
+      fulfillioTrackingUrl,
       isSimulated: false,
     };
   }
@@ -356,10 +404,54 @@ export async function processCourierJob(job: Job<CourierJobData>): Promise<Couri
       courierProvider: normalizedProvider as any,
       consignmentId: bookingResult.consignmentId,
       trackingCode: bookingResult.trackingCode,
+      courierTrackingLink: bookingResult.trackingLink ?? null,
       courierDeliveryStatus: 'in_review',
       courierSyncedAt: new Date(),
     },
   });
+
+  const trackingLink = bookingResult.trackingLink ?? null;
+  const fulfillioTrackingUrl = buildFulfillioTrackingUrl(
+    bookingResult.trackingCode,
+    getWebPublicBaseUrl(),
+  );
+  const bookedAt = new Date().toISOString();
+
+  try {
+    await getWebhookQueue().add(
+      'dispatch-webhook',
+      {
+        merchantId: order.merchantId,
+        event: 'order.courier_booked',
+        payload: {
+          orderId: updatedOrder.id,
+          externalOrderId: order.externalOrderId || null,
+          status: updatedOrder.status,
+          courierProvider: normalizedProvider,
+          courierDeliveryStatus: 'in_review',
+          consignmentId: bookingResult.consignmentId,
+          trackingCode: bookingResult.trackingCode,
+          trackingLink,
+          courierTrackingLink: trackingLink,
+          fulfillioTrackingUrl,
+          codAmount: Number(order.codAmount ?? order.totalAmount ?? 0),
+          isSimulated: false,
+          bookedAt,
+        },
+        timestamp: Date.now(),
+      },
+      {
+        attempts: 5,
+        backoff: { type: 'exponential', delay: 3000 },
+        removeOnComplete: 100,
+        removeOnFail: 1000,
+      },
+    );
+  } catch (err: any) {
+    console.warn(
+      `[Worker - Courier] Failed to enqueue order.courier_booked webhook for Order ${order.id}: ${err?.message || err}`,
+    );
+  }
 
   console.log(
     `[Worker - Courier] Order ${order.id} booked with ${normalizedProvider}. Consignment: ${bookingResult.consignmentId}, Tracking: ${bookingResult.trackingCode}`,
@@ -371,7 +463,9 @@ export async function processCourierJob(job: Job<CourierJobData>): Promise<Couri
     provider: normalizedProvider,
     consignmentId: bookingResult.consignmentId,
     trackingCode: bookingResult.trackingCode,
+    trackingLink,
+    fulfillioTrackingUrl,
     isSimulated: bookingResult.isSimulated,
-    bookedAt: new Date().toISOString(),
+    bookedAt,
   };
 }

@@ -13,7 +13,9 @@ import {
   Check,
   StickyNote,
   Feather,
+  Link2,
 } from 'lucide-react';
+import { buildCourierTrackingLink } from '@fulfillio/contracts';
 import { MerchantOrderItem } from '../../../types';
 import { FraudRatioBadge } from '@/components/ui/FraudRatioBadge';
 
@@ -29,17 +31,28 @@ export function OrderCustomerShippingCard({
   onTriggerToast,
 }: OrderCustomerShippingCardProps) {
   const [copiedTracking, setCopiedTracking] = useState(false);
+  const [copiedTrackingLink, setCopiedTrackingLink] = useState(false);
 
-  const trackingCode = order.trackingId || `del-${order.id.slice(-4)}`;
+  const trackingCode = order.trackingId?.trim() || '';
+  const trackingLink =
+    order.trackingLink || buildCourierTrackingLink(order.courier, trackingCode);
 
   const handleCopyTracking = (e: React.MouseEvent) => {
     e.preventDefault();
-    if (typeof navigator !== 'undefined') {
-      navigator.clipboard.writeText(trackingCode);
-      setCopiedTracking(true);
-      onTriggerToast(`Tracking Code ${trackingCode} copied!`);
-      setTimeout(() => setCopiedTracking(false), 2000);
-    }
+    if (!trackingCode || typeof navigator === 'undefined') return;
+    navigator.clipboard.writeText(trackingCode);
+    setCopiedTracking(true);
+    onTriggerToast(`Tracking Code ${trackingCode} copied!`);
+    setTimeout(() => setCopiedTracking(false), 2000);
+  };
+
+  const handleCopyTrackingLink = (e: React.MouseEvent) => {
+    e.preventDefault();
+    if (!trackingLink || typeof navigator === 'undefined') return;
+    navigator.clipboard.writeText(trackingLink);
+    setCopiedTrackingLink(true);
+    onTriggerToast('Courier tracking link copied!');
+    setTimeout(() => setCopiedTrackingLink(false), 2000);
   };
 
   const customerInitials =
@@ -174,21 +187,29 @@ export function OrderCustomerShippingCard({
               Tracking ID
             </span>
             <div className="flex items-center gap-1.5 mt-0.5">
-              <span className="font-mono text-navy-900 dark:text-slate-200 font-bold text-xs truncate">
-                {trackingCode}
-              </span>
-              <button
-                type="button"
-                onClick={handleCopyTracking}
-                className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-100 dark:bg-navy-800 transition-colors cursor-pointer"
-                title="Copy Tracking ID"
-              >
-                {copiedTracking ? (
-                  <Check className="h-3 w-3 text-emerald-400" />
-                ) : (
-                  <Copy className="h-3 w-3" />
-                )}
-              </button>
+              {trackingCode ? (
+                <>
+                  <span className="font-mono text-navy-900 dark:text-slate-200 font-bold text-xs truncate">
+                    {trackingCode}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopyTracking}
+                    className="p-1 rounded text-slate-400 hover:text-navy-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-navy-800 transition-colors cursor-pointer"
+                    title="Copy Tracking ID"
+                  >
+                    {copiedTracking ? (
+                      <Check className="h-3 w-3 text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                  </button>
+                </>
+              ) : (
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  Pending booking
+                </span>
+              )}
             </div>
           </div>
 
@@ -202,15 +223,49 @@ export function OrderCustomerShippingCard({
           </div>
         </div>
 
-        <div className="pt-2 border-t border-slate-200/80 dark:border-white/10/80">
-          <Link
-            href={`/tracking?trackingCode=${encodeURIComponent(trackingCode)}`}
-            className="w-full py-2 bg-slate-100 dark:bg-navy-800 hover:bg-slate-200 dark:hover:bg-navy-700 text-navy-900 dark:text-slate-200 hover:text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-sm"
-          >
-            <span>Track Live Shipment</span>
-            <ExternalLink className="h-3 w-3 text-emerald-400" />
-          </Link>
-        </div>
+        {trackingCode && (
+          <div className="pt-2 border-t border-slate-200/80 dark:border-white/10 space-y-2">
+            <Link
+              href={`/tracking?trackingCode=${encodeURIComponent(trackingCode)}`}
+              className="w-full py-2 bg-slate-100 dark:bg-navy-800 hover:bg-slate-200 dark:hover:bg-navy-700 text-navy-900 dark:text-slate-200 hover:text-navy-950 dark:hover:text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-sm"
+            >
+              <span>Track Live Shipment</span>
+              <ExternalLink className="h-3 w-3 text-emerald-500 dark:text-emerald-400" />
+            </Link>
+
+            {trackingLink && (
+              <div className="flex items-center gap-2">
+                <a
+                  href={trackingLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex-1 py-2 px-3 bg-orange-600 hover:bg-orange-500 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-sm"
+                >
+                  <span>Track on {order.courier || 'Courier'}</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+                <button
+                  type="button"
+                  onClick={handleCopyTrackingLink}
+                  className="py-2 px-2.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-navy-900 hover:bg-slate-100 dark:hover:bg-navy-800 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  title="Copy Courier Tracking Link"
+                >
+                  {copiedTrackingLink ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Link2 className="h-3.5 w-3.5" />
+                      <span>Copy Link</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

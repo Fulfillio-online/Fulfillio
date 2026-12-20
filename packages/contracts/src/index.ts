@@ -164,6 +164,7 @@ export interface CourierBookingResultDto {
   consignmentId: string;
   trackingCode: string;
   trackingLink?: string | null;
+  fulfillioTrackingUrl?: string | null;
   deliveryStatus?: string | null;
   isSimulated: boolean;
 }
@@ -175,6 +176,7 @@ export interface CourierBulkBookingItemDto {
   consignmentId?: string | null;
   trackingCode?: string | null;
   trackingLink?: string | null;
+  fulfillioTrackingUrl?: string | null;
   deliveryStatus?: string | null;
   error?: string | null;
   isSimulated?: boolean;
@@ -1021,6 +1023,53 @@ export interface MerchantWebhookDeliveryLogDto {
   failedReason?: string | null;
   nextRetryAt?: string | null;
   createdAt: string;
+}
+
+/**
+ * Resolve a live courier's direct public tracking URL from an explicit link or
+ * provider + tracking code. Sandbox tracking codes (`SBX-...`) return null.
+ */
+export function buildCourierTrackingLink(
+  provider?: CourierProvider | string | null,
+  trackingCode?: string | null,
+  explicitLink?: string | null,
+): string | null {
+  const cleanExplicit = typeof explicitLink === 'string' ? explicitLink.trim() : '';
+  if (cleanExplicit && (cleanExplicit.startsWith('http://') || cleanExplicit.startsWith('https://'))) {
+    return cleanExplicit;
+  }
+
+  const cleanCode = typeof trackingCode === 'string' ? trackingCode.trim() : '';
+  if (!cleanCode || cleanCode.toUpperCase().startsWith('SBX-')) {
+    return null;
+  }
+
+  const normalizedProvider = typeof provider === 'string' ? provider.trim().toUpperCase() : '';
+  switch (normalizedProvider) {
+    case CourierProvider.STEADFAST:
+      return `https://steadfast.com.bd/t/${encodeURIComponent(cleanCode)}`;
+    case CourierProvider.REDX:
+      return `https://redx.com.bd/track-global-parcel/?trackingId=${encodeURIComponent(cleanCode)}`;
+    case CourierProvider.PATHAO:
+      return `https://merchant.pathao.com/tracking?consignment_id=${encodeURIComponent(cleanCode)}`;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Build Fulfillio's public tracking page URL for a tracking code.
+ */
+export function buildFulfillioTrackingUrl(
+  trackingCode?: string | null,
+  webBaseUrl?: string | null,
+): string | null {
+  const cleanCode = typeof trackingCode === 'string' ? trackingCode.trim() : '';
+  if (!cleanCode) {
+    return null;
+  }
+  const base = (webBaseUrl || 'https://fulfillio.online').replace(/\/+$/, '');
+  return `${base}/tracking?trackingCode=${encodeURIComponent(cleanCode)}`;
 }
 
 

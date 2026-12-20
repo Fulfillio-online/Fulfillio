@@ -6,6 +6,13 @@ import { QueueService } from '../queue/queue.service';
 export type WebhookEvent =
   | 'order.created'
   | 'order.status_changed'
+  | 'order.packed'
+  | 'order.courier_booked'
+  | 'order.dispatched'
+  | 'order.delivered'
+  | 'order.partial_delivered'
+  | 'order.returned'
+  | 'order.return_updated'
   | 'fulfillment.status_changed'
   | 'shipment.dispatched'
   | 'shipment.delivered'
@@ -15,7 +22,9 @@ export type WebhookEvent =
   | 'product.stocked'
   | 'product.published'
   | 'product.rejected'
-  | 'inventory.updated';
+  | 'inventory.updated'
+  | 'restock.approved'
+  | 'restock.rejected';
 
 export interface NotificationPayload {
   merchantId: string;

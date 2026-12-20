@@ -561,7 +561,15 @@ export class InventoryService {
       carrier?: string;
       trackingRef?: string;
       note?: string;
+      externalRef?: string;
       reason?: string;
+      items?: Array<{
+        variantId?: string;
+        variantSku?: string;
+        color?: string;
+        size?: string;
+        addQuantity: number;
+      }>;
       newVariants?: Array<any>;
       adjustments?: Array<any>;
     },
@@ -579,7 +587,102 @@ export class InventoryService {
     action: 'APPROVE' | 'REJECT',
     rejectionReason?: string,
   ) {
-    return this.inventoryRepo.reviewStockManageRequest(requestId, adminId, action, rejectionReason);
+    const result = await this.inventoryRepo.reviewStockManageRequest(
+      requestId,
+      adminId,
+      action,
+      rejectionReason,
+    );
+
+    const request = result?.request;
+    const changes = (request?.requestedChanges as Record<string, any>) || {};
+    const opType = String(changes.operationType || '').trim().toUpperCase();
+
+    if (request && opType === 'RESTOCK') {
+      const productId = request.productId;
+      const refreshedProduct =
+        productId && typeof (this.inventoryRepo as any).findProductById === 'function'
+          ? await this.inventoryRepo.findProductById(productId).catch(() => null)
+          : null;
+
+      const productForWebhook =
+        refreshedProduct ||
+        (result as any)?.product ||
+        (request.product
+          ? {
+              ...request.product,
+              id: request.product.id || request.productId,
+              merchantId: request.product.merchantId || request.merchantId,
+            }
+          : {
+              id: request.productId,
+              merchantId: request.merchantId,
+              baseSku: '',
+              variants: [],
+            });
+
+      if (action === 'APPROVE') {
+        const { variants: liveVariants, totalStock } =
+          this.computeProductVariantSnapshot(productForWebhook);
+        const rawAdj = Array.isArray(changes.adjustments) ? changes.adjustments : [];
+        const appliedAdjustments = rawAdj.map((adj: any) => {
+          const addedQty =
+            Number(adj?.addQuantity) > 0
+              ? Math.round(Number(adj.addQuantity))
+              : Math.max(
+                  0,
+                  Math.round(
+                    (Number(adj?.newQuantity) || 0) - (Number(adj?.previousQuantity) || 0),
+                  ),
+                );
+          const liveMatch = liveVariants.find(
+            (lv: any) =>
+              (adj?.variantId && lv.id === adj.variantId) ||
+              (adj?.variantSku &&
+                String(lv.sku || '').toUpperCase() ===
+                  String(adj.variantSku || '').toUpperCase()),
+          );
+          return {
+            variantId: liveMatch?.id || adj?.variantId || '',
+            sku: liveMatch?.sku || adj?.variantSku || '',
+            color: adj?.color || liveMatch?.color || '',
+            size: adj?.size || liveMatch?.size || '',
+            addedQty,
+            newStock:
+              liveMatch !== undefined
+                ? liveMatch.stock
+                : Math.max(0, Math.round(Number(adj?.newQuantity) || 0)),
+          };
+        });
+
+        const acceptedTotalQty =
+          appliedAdjustments.length > 0
+            ? appliedAdjustments.reduce((sum: number, it: any) => sum + (it.addedQty || 0), 0)
+            : Math.max(0, Math.round(Number(changes.requestedQty) || 0));
+
+        await this.emitProductLifecycleWebhook(productForWebhook, 'restock.approved', {
+          restockRequestId: request.id,
+          externalRef: changes.externalRef || '',
+          status: 'APPROVED',
+          acceptedTotalQty,
+          items: appliedAdjustments,
+          variants: liveVariants,
+          totalStock,
+        });
+      } else if (action === 'REJECT') {
+        await this.emitProductLifecycleWebhook(productForWebhook, 'restock.rejected', {
+          restockRequestId: request.id,
+          externalRef: changes.externalRef || '',
+          status: 'REJECTED',
+          reason:
+            rejectionReason?.trim() ||
+            request.rejectionReason ||
+            'Rejected by warehouse',
+        });
+      }
+    }
+
+    return result;
   }
 
   async cancelStockManageRequest(requestId: string, merchantId?: string) {

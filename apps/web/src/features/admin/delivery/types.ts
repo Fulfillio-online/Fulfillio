@@ -14,6 +14,7 @@ export interface DispatchedOrderRecord {
   city: string;
   courier: CourierPartner;
   trackingCode: string;
+  trackingLink?: string;
   codAmount: number;
   status: DeliveryTrackingStatus;
   returnStatus?: string;

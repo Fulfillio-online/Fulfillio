@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { Truck } from 'lucide-react';
+import { buildCourierTrackingLink } from '@fulfillio/contracts';
 import { fetchOrdersFromDatabase } from '@/lib/warehouseSync';
 import {
   CourierPartner,
@@ -58,6 +59,10 @@ export function WarehouseDeliveryTracker() {
           city: o.city || 'Dhaka',
           courier: normalizeCourier(o.courier),
           trackingCode: o.trackingCode || o.consignmentId || '—',
+          trackingLink:
+            o.courierTrackingLink ||
+            buildCourierTrackingLink(o.courier, o.trackingCode) ||
+            undefined,
           codAmount: Number(o.codAmount) || 0,
           status: deliveryStatus,
           returnStatus: o.returnStatus,

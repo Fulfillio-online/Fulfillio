@@ -198,6 +198,7 @@ export function StockManageRequestDetailPage({
 
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-mono">
             Request ID: {request.id} · SKU: {request.variantSku || request.productSku || '—'}
+            {request.externalRef ? ` · External Ref: ${request.externalRef}` : ''}
           </p>
         </div>
 
@@ -353,11 +354,23 @@ export function StockManageRequestDetailPage({
                     Variant / SKU
                   </span>
                   <div className="font-bold text-navy-900 dark:text-white">
-                    {variantLabel || 'Default Variant'}
+                    {request.adjustments.length > 1
+                      ? `${request.adjustments.length} Variants`
+                      : variantLabel ||
+                        [request.adjustments[0]?.color, request.adjustments[0]?.size]
+                          .filter(Boolean)
+                          .join(' / ') ||
+                        'Default Variant'}
                   </div>
-                  {request.variantSku && (
+                  {(request.variantSku ||
+                    (request.adjustments.length === 1 && request.adjustments[0]?.variantSku)) && (
                     <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      {request.variantSku}
+                      {request.variantSku || request.adjustments[0]?.variantSku}
+                    </div>
+                  )}
+                  {request.externalRef && (
+                    <div className="font-mono text-[11px] text-indigo-600 dark:text-indigo-400 mt-1">
+                      Ext Ref: {request.externalRef}
                     </div>
                   )}
                 </div>
@@ -395,7 +408,9 @@ export function StockManageRequestDetailPage({
             <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-navy-900 overflow-hidden shadow-xs">
               <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-navy-950/60 flex items-center justify-between">
                 <h3 className="text-sm font-extrabold text-navy-900 dark:text-white">
-                  Variant Quantity Adjustments ({request.adjustments.length})
+                  {isRestock
+                    ? `Restock Variant Breakdown (${request.adjustments.length})`
+                    : `Variant Quantity Adjustments (${request.adjustments.length})`}
                 </h3>
               </div>
               <div className="overflow-x-auto">
@@ -405,15 +420,22 @@ export function StockManageRequestDetailPage({
                       <th className="py-3 px-4">Variant</th>
                       <th className="py-3 px-4">SKU</th>
                       <th className="py-3 px-4 text-right">Previous Qty</th>
-                      <th className="py-3 px-4 text-right">Requested Qty</th>
-                      <th className="py-3 px-4 text-right">Net Change</th>
+                      <th className="py-3 px-4 text-right">
+                        {isRestock ? 'Projected Qty' : 'Requested Qty'}
+                      </th>
+                      <th className="py-3 px-4 text-right">
+                        {isRestock ? 'Add Qty' : 'Net Change'}
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-white/5">
                     {request.adjustments.map((adj, idx) => {
                       const prev = Number(adj.previousQuantity ?? 0);
                       const next = Number(adj.newQuantity ?? prev);
-                      const diff = next - prev;
+                      const diff =
+                        isRestock && Number(adj.addQuantity) > 0
+                          ? Number(adj.addQuantity)
+                          : next - prev;
                       return (
                         <tr key={idx} className="hover:bg-slate-50/60 dark:hover:bg-navy-800/40">
                           <td className="py-3 px-4 font-bold text-navy-900 dark:text-white">
@@ -529,8 +551,19 @@ export function StockManageRequestDetailPage({
                 </p>
               </div>
 
-              {(request.destination || request.carrier || request.trackingRef) && (
+              {(request.destination || request.carrier || request.trackingRef || request.externalRef) && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {request.externalRef && (
+                    <div className="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/60 border border-slate-200/70 dark:border-white/10">
+                      <span className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1 mb-1">
+                        <FileText className="h-3 w-3 text-indigo-500" />
+                        <span>External Reference</span>
+                      </span>
+                      <p className="font-mono font-bold text-navy-900 dark:text-white break-all">
+                        {request.externalRef}
+                      </p>
+                    </div>
+                  )}
                   {request.destination && (
                     <div className="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/60 border border-slate-200/70 dark:border-white/10">
                       <span className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1 mb-1">

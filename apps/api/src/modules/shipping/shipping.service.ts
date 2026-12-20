@@ -12,6 +12,8 @@ import { InventoryService } from '../inventory/inventory.service';
 import { RedisService } from '../../redis/redis.service';
 import { QueueService } from '../queue/queue.service';
 import {
+  buildCourierTrackingLink,
+  buildFulfillioTrackingUrl,
   CourierBookingResultDto,
   CourierBulkBookingItemDto,
   CourierBulkBookingResponseDto,
@@ -80,6 +82,39 @@ export class ShippingService {
       'https://api.fulfillio.online/api'
     ).replace(/\/+$/, '');
     return `${apiPublicBase}/shipping/webhooks/${provider.toLowerCase()}`;
+  }
+
+  private getWebPublicBaseUrl(): string {
+    return (
+      process.env.WEB_PUBLIC_URL ||
+      process.env.NEXT_PUBLIC_APP_URL ||
+      'https://fulfillio.online'
+    ).replace(/\/+$/, '');
+  }
+
+  private resolveOrderTrackingUrls(order: {
+    courierProvider?: any;
+    trackingCode?: string | null;
+    courierTrackingLink?: string | null;
+  }) {
+    return {
+      trackingLink: buildCourierTrackingLink(
+        order.courierProvider,
+        order.trackingCode,
+        order.courierTrackingLink,
+      ),
+      fulfillioTrackingUrl: buildFulfillioTrackingUrl(
+        order.trackingCode,
+        this.getWebPublicBaseUrl(),
+      ),
+    };
+  }
+
+  private resolveOrderStatusWebhookEvent(status: OrderStatus): string {
+    if (status === OrderStatus.DELIVERED) return 'order.delivered';
+    if (status === OrderStatus.PARTIAL_DELIVERED) return 'order.partial_delivered';
+    if (status === OrderStatus.RETURNED) return 'order.returned';
+    return 'order.dispatched';
   }
 
   private buildRuntimeConfig(
@@ -419,21 +454,42 @@ export class ShippingService {
       if (isSandbox) {
         const trackingCode = `SBX-${provider.slice(0, 3)}-${Date.now().toString().slice(-6)}`;
         const consignmentId = `SBX-CN-${Math.floor(100000 + Math.random() * 900000)}`;
+        const trackingLink = null;
+        const fulfillioTrackingUrl = buildFulfillioTrackingUrl(
+          trackingCode,
+          this.getWebPublicBaseUrl(),
+        );
         await this.repository.assignCourier(
           order.id,
           provider,
           trackingCode,
           consignmentId,
-          null,
+          trackingLink,
           'in_review',
           options?.actor,
         );
+        await this.queueService?.enqueueWebhook(order.merchantId, 'order.courier_booked', {
+          orderId: order.id,
+          externalOrderId: order.externalOrderId || null,
+          status: order.status,
+          courierProvider: provider,
+          courierDeliveryStatus: 'in_review',
+          consignmentId,
+          trackingCode,
+          trackingLink,
+          courierTrackingLink: trackingLink,
+          fulfillioTrackingUrl,
+          codAmount: Number(order.codAmount ?? order.totalAmount ?? 0),
+          isSimulated: true,
+          bookedAt: new Date().toISOString(),
+        });
         return {
           orderId: order.id,
           provider,
           consignmentId,
           trackingCode,
-          trackingLink: null,
+          trackingLink,
+          fulfillioTrackingUrl,
           deliveryStatus: 'in_review',
           isSimulated: true,
         };
@@ -444,24 +500,51 @@ export class ShippingService {
       const runtimeConfig = this.buildRuntimeConfig(integration, { validateOutboundBaseUrl: true });
       const bookInput = this.buildBookInputFromOrder(order, options);
       const booked = await adapter.bookOrder(runtimeConfig, bookInput);
+      const deliveryStatus = booked.deliveryStatus ?? 'in_review';
+      const trackingLink = buildCourierTrackingLink(
+        provider,
+        booked.trackingCode,
+        booked.trackingLink,
+      );
+      const fulfillioTrackingUrl = buildFulfillioTrackingUrl(
+        booked.trackingCode,
+        this.getWebPublicBaseUrl(),
+      );
 
       await this.repository.assignCourier(
         order.id,
         provider,
         booked.trackingCode,
         booked.consignmentId,
-        booked.trackingLink ?? null,
-        booked.deliveryStatus ?? 'in_review',
+        trackingLink,
+        deliveryStatus,
         options?.actor,
       );
+
+      await this.queueService?.enqueueWebhook(order.merchantId, 'order.courier_booked', {
+        orderId: order.id,
+        externalOrderId: order.externalOrderId || null,
+        status: order.status,
+        courierProvider: provider,
+        courierDeliveryStatus: deliveryStatus,
+        consignmentId: booked.consignmentId,
+        trackingCode: booked.trackingCode,
+        trackingLink,
+        courierTrackingLink: trackingLink,
+        fulfillioTrackingUrl,
+        codAmount: Number(order.codAmount ?? order.totalAmount ?? 0),
+        isSimulated: false,
+        bookedAt: new Date().toISOString(),
+      });
 
       return {
         orderId: order.id,
         provider,
         consignmentId: booked.consignmentId,
         trackingCode: booked.trackingCode,
-        trackingLink: booked.trackingLink ?? null,
-        deliveryStatus: booked.deliveryStatus ?? 'in_review',
+        trackingLink,
+        fulfillioTrackingUrl,
+        deliveryStatus,
         isSimulated: false,
       };
     } finally {
@@ -546,22 +629,43 @@ export class ShippingService {
         for (const ord of eligibleOrders) {
           const trackingCode = `SBX-${provider.slice(0, 3)}-${Math.floor(100000 + Math.random() * 900000)}`;
           const consignmentId = `SBX-CN-${Math.floor(100000 + Math.random() * 900000)}`;
+          const trackingLink = null;
+          const fulfillioTrackingUrl = buildFulfillioTrackingUrl(
+            trackingCode,
+            this.getWebPublicBaseUrl(),
+          );
           await this.repository.assignCourier(
             ord.id,
             provider,
             trackingCode,
             consignmentId,
-            null,
+            trackingLink,
             'in_review',
             actor,
           );
+          await this.queueService?.enqueueWebhook(ord.merchantId, 'order.courier_booked', {
+            orderId: ord.id,
+            externalOrderId: ord.externalOrderId || null,
+            status: ord.status,
+            courierProvider: provider,
+            courierDeliveryStatus: 'in_review',
+            consignmentId,
+            trackingCode,
+            trackingLink,
+            courierTrackingLink: trackingLink,
+            fulfillioTrackingUrl,
+            codAmount: Number(ord.codAmount ?? ord.totalAmount ?? 0),
+            isSimulated: true,
+            bookedAt: new Date().toISOString(),
+          });
           results.push({
             orderId: ord.id,
             invoice: ord.externalOrderId || ord.id,
             success: true,
             consignmentId,
             trackingCode,
-            trackingLink: null,
+            trackingLink,
+            fulfillioTrackingUrl,
             deliveryStatus: 'in_review',
             isSimulated: true,
           });
@@ -571,23 +675,59 @@ export class ShippingService {
         const runtimeConfig = this.buildRuntimeConfig(integration, { validateOutboundBaseUrl: true });
         const inputs = eligibleOrders.map((ord) => this.buildBookInputFromOrder(ord));
         const bulkResults = await adapter.bookBulkOrders(runtimeConfig, inputs);
+        const eligibleById = new Map<string, any>(eligibleOrders.map((ord) => [ord.id, ord]));
 
         for (const item of bulkResults) {
           if (item.success && item.consignmentId && item.trackingCode) {
+            const ord = eligibleById.get(item.orderId);
+            const trackingLink = buildCourierTrackingLink(
+              provider,
+              item.trackingCode,
+              item.trackingLink,
+            );
+            const fulfillioTrackingUrl = buildFulfillioTrackingUrl(
+              item.trackingCode,
+              this.getWebPublicBaseUrl(),
+            );
+            const deliveryStatus = item.deliveryStatus ?? 'in_review';
             await this.repository.assignCourier(
               item.orderId,
               provider,
               item.trackingCode,
               item.consignmentId,
-              item.trackingLink ?? null,
-              item.deliveryStatus ?? 'in_review',
+              trackingLink,
+              deliveryStatus,
               actor,
             );
+            if (ord) {
+              await this.queueService?.enqueueWebhook(ord.merchantId, 'order.courier_booked', {
+                orderId: ord.id,
+                externalOrderId: ord.externalOrderId || null,
+                status: ord.status,
+                courierProvider: provider,
+                courierDeliveryStatus: deliveryStatus,
+                consignmentId: item.consignmentId,
+                trackingCode: item.trackingCode,
+                trackingLink,
+                courierTrackingLink: trackingLink,
+                fulfillioTrackingUrl,
+                codAmount: Number(ord.codAmount ?? ord.totalAmount ?? 0),
+                isSimulated: false,
+                bookedAt: new Date().toISOString(),
+              });
+            }
+            results.push({
+              ...item,
+              trackingLink,
+              fulfillioTrackingUrl,
+              isSimulated: false,
+            });
+          } else {
+            results.push({
+              ...item,
+              isSimulated: false,
+            });
           }
-          results.push({
-            ...item,
-            isSimulated: false,
-          });
         }
       }
     }
@@ -771,6 +911,12 @@ export class ShippingService {
         }
       }
 
+      const { trackingLink, fulfillioTrackingUrl } = this.resolveOrderTrackingUrls({
+        courierProvider: prov,
+        trackingCode: o.trackingCode,
+        courierTrackingLink: o.courierTrackingLink,
+      });
+
       return {
         id: o.id,
         externalOrderId: o.externalOrderId || null,
@@ -783,6 +929,8 @@ export class ShippingService {
         courierProvider: prov,
         consignmentId: o.consignmentId || null,
         trackingCode: o.trackingCode || null,
+        trackingLink,
+        fulfillioTrackingUrl,
         status: o.status,
         courierDeliveryStatus: o.courierDeliveryStatus || 'in_review',
         codAmount,
@@ -932,6 +1080,7 @@ export class ShippingService {
         : 'order.dispatched';
 
     if (this.queueService) {
+      const { trackingLink, fulfillioTrackingUrl } = this.resolveOrderTrackingUrls(order);
       await this.queueService.enqueueWebhook(order.merchantId, eventName, {
         orderId: order.id,
         externalOrderId: order.externalOrderId || null,
@@ -940,6 +1089,9 @@ export class ShippingService {
         courierDeliveryStatus: normalized.canonicalRawStatus,
         consignmentId: order.consignmentId || null,
         trackingCode: order.trackingCode || null,
+        trackingLink,
+        courierTrackingLink: trackingLink,
+        fulfillioTrackingUrl,
         codAmount: Number(order.codAmount ?? order.totalAmount ?? 0),
         note: payload.note?.trim() || undefined,
         updatedAt: nowIso,
@@ -1065,6 +1217,35 @@ export class ShippingService {
         statusOutput.mappedOrderStatus,
         statusOutput.isFinalSettlementStatus,
       );
+
+      if (this.queueService) {
+        const { trackingLink, fulfillioTrackingUrl } = this.resolveOrderTrackingUrls({
+          courierProvider: provider,
+          trackingCode: updated.trackingCode ?? order.trackingCode,
+          courierTrackingLink: updated.courierTrackingLink ?? order.courierTrackingLink,
+        });
+        const eventName = this.resolveOrderStatusWebhookEvent(statusOutput.mappedOrderStatus);
+        await this.queueService.enqueueWebhook(
+          updated.merchantId || order.merchantId,
+          eventName,
+          {
+            orderId: updated.id,
+            externalOrderId: updated.externalOrderId || order.externalOrderId || null,
+            status: statusOutput.mappedOrderStatus,
+            courierProvider: provider,
+            courierDeliveryStatus: statusOutput.rawStatus,
+            consignmentId: updated.consignmentId || order.consignmentId || null,
+            trackingCode: updated.trackingCode || order.trackingCode || null,
+            trackingLink,
+            courierTrackingLink: trackingLink,
+            fulfillioTrackingUrl,
+            codAmount: Number(
+              updated.codAmount ?? updated.totalAmount ?? order.codAmount ?? order.totalAmount ?? 0,
+            ),
+            updatedAt: new Date().toISOString(),
+          },
+        );
+      }
     }
 
     return {
@@ -1084,19 +1265,31 @@ export class ShippingService {
     if (!order || (merchantId && order.merchantId !== merchantId)) {
       throw new NotFoundException(`Order ${orderId} not found.`);
     }
+    const { trackingLink, fulfillioTrackingUrl } = this.resolveOrderTrackingUrls(order);
+    const baseResponse = {
+      orderId: order.id || orderId,
+      provider: (order.courierProvider as CourierProvider) || null,
+      trackingCode: order.trackingCode || null,
+      consignmentId: order.consignmentId || null,
+      trackingLink,
+      courierTrackingLink: trackingLink,
+      fulfillioTrackingUrl,
+      status: order.status,
+      courierDeliveryStatus: order.courierDeliveryStatus || null,
+    };
     if (!order.courierProvider) {
-      return { orderId, provider: null, steps: [] };
+      return { ...baseResponse, provider: null, steps: [] };
     }
 
     const provider = order.courierProvider as CourierProvider;
     const integration = await this.repository.findIntegrationByProvider(provider);
     if (!integration || integration.isSandbox || integration.status !== CourierConnectionStatus.CONNECTED) {
-      return { orderId, provider, steps: [] };
+      return { ...baseResponse, provider, steps: [] };
     }
 
     const adapter = this.adapterRegistry.getAdapter(provider);
     if (!adapter.getTrackingHistory) {
-      return { orderId, provider, steps: [] };
+      return { ...baseResponse, provider, steps: [] };
     }
 
     const runtimeConfig = this.buildRuntimeConfig(integration, { validateOutboundBaseUrl: true });
@@ -1106,7 +1299,7 @@ export class ShippingService {
       invoice: order.externalOrderId || order.id,
     });
 
-    return { orderId, provider, steps };
+    return { ...baseResponse, provider, steps };
   }
 
   async tryCreateLiveReturnRequestForCourier(
@@ -1261,15 +1454,26 @@ export class ShippingService {
       throw new NotFoundException(`Tracking reference ${trackingCode} not found in system.`);
     }
 
-    // Minimal public response: never leak customer name, phone, address, or internal financials
+    const { trackingLink, fulfillioTrackingUrl } = this.resolveOrderTrackingUrls(order);
+    const timeline = Array.isArray((order as any).timeline)
+      ? (order as any).timeline.map((entry: any) => ({
+          status: entry?.status || entry?.stage || null,
+          message: entry?.message || entry?.note || null,
+          timestamp: entry?.timestamp || null,
+        }))
+      : [];
+
+    // Minimal public response: never leak consignmentId, codAmount, customer name, phone, address, or internal financials
     return {
       trackingCode: order.trackingCode,
-      trackingLink: order.courierTrackingLink,
+      trackingLink,
+      fulfillioTrackingUrl,
       status: order.status,
       courierDeliveryStatus: order.courierDeliveryStatus,
       courier: order.courierProvider,
-      merchant: order.merchant.businessName,
+      merchant: order.merchant?.businessName || null,
       customerCity: order.city,
+      timeline,
       updatedAt: order.updatedAt,
     };
   }
@@ -1446,6 +1650,30 @@ export class ShippingService {
           targetStatus,
           parsed.isFinalSettlementStatus,
         );
+
+        if (this.queueService) {
+          const { trackingLink, fulfillioTrackingUrl } = this.resolveOrderTrackingUrls({
+            courierProvider: provider,
+            trackingCode: updated.trackingCode ?? order.trackingCode,
+            courierTrackingLink: updated.courierTrackingLink ?? order.courierTrackingLink,
+          });
+          const eventName = this.resolveOrderStatusWebhookEvent(targetStatus);
+          await this.queueService.enqueueWebhook(order.merchantId, eventName, {
+            orderId: order.id,
+            externalOrderId: order.externalOrderId || null,
+            status: targetStatus,
+            courierProvider: provider,
+            courierDeliveryStatus: parsed.rawStatus,
+            consignmentId: updated.consignmentId || order.consignmentId || null,
+            trackingCode: updated.trackingCode || order.trackingCode || null,
+            trackingLink,
+            courierTrackingLink: trackingLink,
+            fulfillioTrackingUrl,
+            codAmount: Number(order.codAmount ?? order.totalAmount ?? 0),
+            trackingMessage: parsed.trackingMessage || undefined,
+            updatedAt: parsed.updatedAt || new Date().toISOString(),
+          });
+        }
       }
 
       // Sync active return transit status or newly returned RTO parcel into OrderReturn

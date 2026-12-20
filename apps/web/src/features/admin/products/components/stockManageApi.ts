@@ -29,6 +29,7 @@ export function mapApiStockManageRequest(r: any): StockManageRequestRecord {
     destination: changes.destination || undefined,
     carrier: changes.carrier || undefined,
     trackingRef: changes.trackingRef || undefined,
+    externalRef: changes.externalRef || r.externalRef || undefined,
     note: changes.note || undefined,
     gatePassNo: changes.gatePassNo || undefined,
     reason: changes.reason || r.reason || '',
@@ -205,7 +206,15 @@ export function computeRequestNetDelta(req: StockManageRequestRecord): number {
     return -Math.abs(Number(req.requestedQty || 0));
   }
   if (opType === 'RESTOCK') {
-    return Math.abs(Number(req.requestedQty || 0));
+    const explicit = Math.abs(Number(req.requestedQty || 0));
+    if (explicit > 0) return explicit;
+    return (req.adjustments || []).reduce((sum, adj) => {
+      const explicitAdd = Number(adj.addQuantity ?? 0);
+      if (explicitAdd > 0) return sum + explicitAdd;
+      const prev = Number(adj.previousQuantity ?? 0);
+      const next = Number(adj.newQuantity ?? prev);
+      return sum + Math.max(0, next - prev);
+    }, 0);
   }
   const newVarTotal = (req.newVariants || []).reduce(
     (sum, nv) => sum + (Number(nv.stock) || 0),

@@ -191,6 +191,7 @@ export interface MerchantOrderItem {
   courier: string;
   courierStatus?: string;
   trackingId?: string;
+  trackingLink?: string;
   consignmentId?: string;
   paymentMethod?: string;
   paymentStatus?: 'Paid' | 'Unpaid' | 'Partial';

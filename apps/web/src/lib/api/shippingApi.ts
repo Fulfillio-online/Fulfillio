@@ -36,6 +36,8 @@ export interface HandedOverConsignmentItem {
   courierProvider: CourierProvider | string;
   consignmentId: string | null;
   trackingCode: string | null;
+  trackingLink: string | null;
+  fulfillioTrackingUrl?: string | null;
   status: string;
   courierDeliveryStatus: string;
   codAmount: number;
@@ -102,6 +104,25 @@ export interface SimulateCourierStatusResponse {
   orderReturnStatus: string | null;
   simulatedWebhookPayload: Record<string, any>;
   updatedAt: string;
+}
+
+export interface PublicTrackingTimelineItem {
+  status?: string;
+  message?: string;
+  timestamp?: string;
+}
+
+export interface PublicTrackingResponse {
+  trackingCode: string | null;
+  trackingLink: string | null;
+  fulfillioTrackingUrl?: string | null;
+  status: string;
+  courierDeliveryStatus: string | null;
+  courier: CourierProvider | string | null;
+  merchant: string;
+  customerCity: string | null;
+  updatedAt: string;
+  timeline?: PublicTrackingTimelineItem[];
 }
 
 export const shippingApi = {
@@ -228,6 +249,13 @@ export const shippingApi = {
   getOrderTrackingHistory: (orderId: string): Promise<{
     orderId: string;
     provider: CourierProvider | null;
+    trackingCode?: string | null;
+    consignmentId?: string | null;
+    trackingLink?: string | null;
+    courierTrackingLink?: string | null;
+    fulfillioTrackingUrl?: string | null;
+    status?: string;
+    courierDeliveryStatus?: string | null;
     steps: Array<{ timestamp: string; text: string; trackingType?: number | string }>;
   }> => {
     return fetchApi(`/shipping/orders/${encodeURIComponent(orderId)}/tracking-history`);
@@ -255,7 +283,7 @@ export const shippingApi = {
   /**
    * Public tracking by tracking code or consignment ID
    */
-  trackShipment: (code: string) => {
-    return fetchApi(`/shipping/tracking/${encodeURIComponent(code)}`);
+  trackShipment: (code: string): Promise<PublicTrackingResponse> => {
+    return fetchApi<PublicTrackingResponse>(`/shipping/tracking/${encodeURIComponent(code)}`);
   },
 };

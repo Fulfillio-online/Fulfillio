@@ -466,8 +466,37 @@ export class StockAdjustmentItemDto {
   previousQuantity?: number;
 
   @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  addQuantity?: number;
+
+  @IsOptional()
   @IsString()
   reason?: string;
+}
+
+export class StockRestockItemDto {
+  @IsOptional()
+  @IsString()
+  variantId?: string;
+
+  @IsOptional()
+  @IsString()
+  variantSku?: string;
+
+  @IsOptional()
+  @IsString()
+  color?: string;
+
+  @IsOptional()
+  @IsString()
+  size?: string;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  addQuantity: number;
 }
 
 export class ManageProductStockDto {
@@ -591,7 +620,18 @@ export class SubmitStockManageRequestDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(120)
+  externalRef?: string;
+
+  @IsOptional()
+  @IsString()
   reason?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => StockRestockItemDto)
+  items?: StockRestockItemDto[];
 
   @IsOptional()
   @IsArray()

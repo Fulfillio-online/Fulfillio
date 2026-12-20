@@ -103,10 +103,29 @@ export function DispatchedOrdersTable({ orders }: DispatchedOrdersTableProps) {
                       <Truck className="w-3 h-3 text-orange-600 dark:text-orange-400" />
                       <span>{order.courier}</span>
                     </div>
-                    <div className="tabular-nums text-xs text-orange-600 dark:text-orange-400 mt-1 flex items-center gap-1">
-                      <span>{order.trackingCode}</span>
-                      <ExternalLink className="w-3 h-3 text-slate-500 dark:text-slate-400" />
-                    </div>
+                    {order.trackingCode && order.trackingCode !== '—' ? (
+                      <a
+                        href={
+                          order.trackingLink ||
+                          `/tracking?trackingCode=${encodeURIComponent(order.trackingCode)}`
+                        }
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="tabular-nums text-xs text-orange-600 dark:text-orange-400 hover:underline mt-1 inline-flex items-center gap-1"
+                        title={
+                          order.trackingLink
+                            ? `Track on ${order.courier}`
+                            : 'Open Fulfillio tracking page'
+                        }
+                      >
+                        <span>{order.trackingCode}</span>
+                        <ExternalLink className="w-3 h-3 text-slate-500 dark:text-slate-400" />
+                      </a>
+                    ) : (
+                      <div className="tabular-nums text-xs text-slate-400 mt-1">
+                        <span>{order.trackingCode || '—'}</span>
+                      </div>
+                    )}
                   </td>
 
                   {/* COD Amount */}

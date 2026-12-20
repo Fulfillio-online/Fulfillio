@@ -98,6 +98,7 @@ export interface WarehousePipelineOrder {
   paymentStatus?: 'Paid' | 'Partial' | 'Unpaid';
   courier: CourierPartner;
   trackingCode?: string;
+  courierTrackingLink?: string;
   consignmentId?: string;
   stage: OrderStage;
   holdReason?: string;

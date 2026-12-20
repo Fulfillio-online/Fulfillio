@@ -1,4 +1,5 @@
 ﻿import { authorizedPortalFetch, getActiveMerchantSession } from '@/lib/warehouseSync';
+import { buildCourierTrackingLink } from '@fulfillio/contracts';
 import {
   extractPendingEditFromApiProduct,
   ProductRevisionSnapshot,
@@ -596,6 +597,13 @@ export const merchantApi = {
           if (upper === 'REDX') return 'RedX';
           return '';
         })(),
+        courierStatus: o.courierDeliveryStatus || undefined,
+        trackingId: o.trackingCode || undefined,
+        consignmentId: o.consignmentId || undefined,
+        trackingLink:
+          o.courierTrackingLink ||
+          buildCourierTrackingLink(o.courierProvider, o.trackingCode) ||
+          undefined,
         paymentMethod: o.paymentMethod || 'Cash on Delivery',
         paymentStatus:
           (o.paymentStatus as any) || (Number(o.codAmount) === 0 ? 'Paid' : 'Unpaid'),

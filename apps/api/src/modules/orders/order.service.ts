@@ -11,8 +11,11 @@ import { InventoryService } from '../inventory/inventory.service';
 import { BillingService } from '../billing/billing.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
+import { QueueService } from '../queue/queue.service';
 import { assertSafeExternalEndpointUrl } from '../../common/utils/url-safety.util';
 import {
+  buildCourierTrackingLink,
+  buildFulfillioTrackingUrl,
   OrderStatus,
   FraudRiskLevel,
   CustomerFraudReport,
@@ -35,7 +38,34 @@ export class OrderService {
     private readonly billingService: BillingService,
     private readonly prisma: PrismaService,
     @Optional() private readonly redis?: RedisService,
+    @Optional() private readonly queueService?: QueueService,
   ) {}
+
+  private getWebPublicBaseUrl(): string {
+    return (
+      process.env.WEB_PUBLIC_URL ||
+      process.env.NEXT_PUBLIC_APP_URL ||
+      'https://fulfillio.online'
+    ).replace(/\/+$/, '');
+  }
+
+  private withResolvedTrackingLink<
+    T extends {
+      courierProvider?: any;
+      trackingCode?: string | null;
+      courierTrackingLink?: string | null;
+    },
+  >(order: T): T {
+    if (!order || typeof order !== 'object') return order;
+    return {
+      ...order,
+      courierTrackingLink: buildCourierTrackingLink(
+        order.courierProvider,
+        order.trackingCode,
+        order.courierTrackingLink,
+      ),
+    };
+  }
 
   private pruneExpiredFallbackCache(now: number) {
     if (this.fallbackCompletedOrders.size <= 200) return;
@@ -300,7 +330,9 @@ export class OrderService {
       }),
     ]);
 
-    const enrichedItems = await this.enrichOrdersWithMemoBranding(items);
+    const enrichedItems = (await this.enrichOrdersWithMemoBranding(items)).map((o) =>
+      this.withResolvedTrackingLink(o),
+    );
 
     return {
       items: enrichedItems,
@@ -320,7 +352,7 @@ export class OrderService {
       throw new NotFoundException(`Order with ID '${id}' not found`);
     }
     const [enriched] = await this.enrichOrdersWithMemoBranding([order]);
-    return enriched;
+    return this.withResolvedTrackingLink(enriched);
   }
 
   private async resolveActor(actor?: {
@@ -630,6 +662,58 @@ export class OrderService {
       }
     } catch (err: any) {
       console.warn('[OrderService] Billing earning sync notice:', err?.message || err);
+    }
+
+    if (
+      status === OrderStatus.DISPATCHED &&
+      prevStatus !== OrderStatus.DISPATCHED &&
+      this.queueService
+    ) {
+      const trackingCode = (updated as any).trackingCode ?? (order as any).trackingCode ?? null;
+      const courierProvider =
+        (updated as any).courierProvider ?? (order as any).courierProvider ?? null;
+      const trackingLink = buildCourierTrackingLink(
+        courierProvider,
+        trackingCode,
+        (updated as any).courierTrackingLink ?? (order as any).courierTrackingLink ?? null,
+      );
+      const fulfillioTrackingUrl = buildFulfillioTrackingUrl(
+        trackingCode,
+        this.getWebPublicBaseUrl(),
+      );
+
+      try {
+        await this.queueService.enqueueWebhook(
+          (updated as any).merchantId ?? order.merchantId,
+          'order.dispatched',
+          {
+            orderId: updated.id,
+            externalOrderId:
+              (updated as any).externalOrderId ?? (order as any).externalOrderId ?? null,
+            status: updated.status,
+            courierProvider,
+            courierDeliveryStatus:
+              (updated as any).courierDeliveryStatus ??
+              (order as any).courierDeliveryStatus ??
+              null,
+            consignmentId: (updated as any).consignmentId ?? (order as any).consignmentId ?? null,
+            trackingCode,
+            trackingLink,
+            courierTrackingLink: trackingLink,
+            fulfillioTrackingUrl,
+            codAmount: Number(
+              (updated as any).codAmount ??
+                (updated as any).totalAmount ??
+                (order as any).codAmount ??
+                (order as any).totalAmount ??
+                0,
+            ),
+            updatedAt: new Date().toISOString(),
+          },
+        );
+      } catch (err: any) {
+        console.warn('[OrderService] Dispatch webhook enqueue notice:', err?.message || err);
+      }
     }
 
     return updated;

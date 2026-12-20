@@ -256,7 +256,9 @@ export function StockManageApprovalsSection({
         (r.merchantName || '').toLowerCase().includes(q) ||
         (r.destination || '').toLowerCase().includes(q) ||
         (r.trackingRef || '').toLowerCase().includes(q) ||
-        (r.reason || '').toLowerCase().includes(q)
+        (r.externalRef || '').toLowerCase().includes(q) ||
+        (r.reason || '').toLowerCase().includes(q) ||
+        r.adjustments.some((adj) => (adj.variantSku || '').toLowerCase().includes(q))
       );
     });
     return [...list].sort((a, b) => {
@@ -308,16 +310,51 @@ export function StockManageApprovalsSection({
     }
 
     if (opType === 'RESTOCK') {
+      const restockAdjs = req.adjustments || [];
+      const singleAdjLabel =
+        restockAdjs.length === 1
+          ? [restockAdjs[0].color, restockAdjs[0].size].filter(Boolean).join(' / ')
+          : '';
+      const summaryLabel =
+        restockAdjs.length > 1
+          ? `${restockAdjs.length} variants`
+          : variantLabel || singleAdjLabel || 'Inbound restock';
+      const multiPreview =
+        restockAdjs.length > 1
+          ? restockAdjs
+              .slice(0, 3)
+              .map((adj) => {
+                const lbl =
+                  [adj.color, adj.size].filter(Boolean).join('/') || adj.variantSku || 'Variant';
+                const qty =
+                  Number(adj.addQuantity) > 0
+                    ? Number(adj.addQuantity)
+                    : Math.max(0, Number(adj.newQuantity ?? 0) - Number(adj.previousQuantity ?? 0));
+                return `${lbl} (+${qty})`;
+              })
+              .join(', ') + (restockAdjs.length > 3 ? ` +${restockAdjs.length - 3} more` : '')
+          : '';
+
       return (
         <div className="space-y-0.5">
           <div className="flex items-center gap-1.5">
             <span className="font-mono font-extrabold text-emerald-600 dark:text-emerald-400">
-              +{req.requestedQty || 0} pcs
+              +{netDelta || req.requestedQty || 0} pcs
             </span>
             <span className="text-slate-500 dark:text-slate-400 truncate max-w-[160px]">
-              {variantLabel || 'Inbound restock'}
+              {summaryLabel}
             </span>
           </div>
+          {multiPreview && (
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[230px]">
+              {multiPreview}
+            </div>
+          )}
+          {req.externalRef && (
+            <div className="text-[11px] font-mono text-indigo-500 dark:text-indigo-400 truncate max-w-[210px]">
+              Ext Ref: {req.externalRef}
+            </div>
+          )}
           {req.trackingRef && (
             <div className="text-[11px] font-mono text-slate-400 truncate max-w-[210px]">
               Ref: {req.trackingRef}
