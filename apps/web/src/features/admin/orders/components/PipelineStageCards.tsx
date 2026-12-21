@@ -49,7 +49,7 @@ export function PipelineStageCards({
     },
     {
       id: 'pack',
-      label: '2. Book Courier & Pack',
+      label: '2. Packing',
       count: counts.pack,
       subtitle:
         counts.pack > 0 && typeof counts.packBooked === 'number'

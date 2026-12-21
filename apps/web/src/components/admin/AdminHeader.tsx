@@ -96,7 +96,7 @@ export function AdminHeader({ onOpenMobileSidebar }: AdminHeaderProps) {
       return {
         title: 'Order Pipeline',
         icon: Layers,
-        subtitle: 'Pick List → Pack & Print → Courier Dispatch',
+        subtitle: 'Pick List → Packing → Courier Dispatch',
       };
     }
     if (pathname === '/admin/orders/all') {
