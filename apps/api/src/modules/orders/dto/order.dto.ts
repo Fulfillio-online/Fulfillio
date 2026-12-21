@@ -290,6 +290,12 @@ export class VerifyOrderItemDto {
   isVerified?: boolean;
 }
 
+export class PickOrderItemDto extends ActorMetadataDto {
+  @IsOptional()
+  @IsBoolean()
+  isPicked?: boolean;
+}
+
 export class BatchPrintLockDto extends ActorMetadataDto {
   @IsArray()
   @ArrayMinSize(1)

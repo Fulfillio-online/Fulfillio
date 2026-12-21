@@ -31,6 +31,7 @@ import {
   PendingConfirmationAction,
   PipelineMainTab,
   WarehousePipelineOrder,
+  getOrderPickProgress,
 } from './types';
 import { INITIAL_PIPELINE_ORDERS, STORAGE_KEY_ORDERS } from './mockData';
 import { STORAGE_KEY_BINS, cleanBinCode } from '@/features/admin/products/mockData';
@@ -417,6 +418,32 @@ export function OrdersPipelineManager({
     setIsNoteDesignStudioOpen(false);
     triggerIsolatedPrint('CUSTOMER_NOTE', [{ ...targetOrder, personalNote: trimmed }], options);
     showToast(`Printing separate personal note card (inside parcel) for ${targetOrder.id}.`);
+  };
+
+  const handlePrintOrderSkuLabel = (order: WarehousePipelineOrder) => {
+    triggerIsolatedPrint('ORDER_SKU_LABEL', [order]);
+    showToast(`Printing Order ID & SKU pick label for ${order.id}.`);
+  };
+
+  const handleRequestMarkPicked = (targetOrders: WarehousePipelineOrder[]) => {
+    if (targetOrders.length === 0) return;
+    const unpickedMultiOrders = targetOrders.filter(
+      (o) => !getOrderPickProgress(o).canMoveToPack
+    );
+    if (unpickedMultiOrders.length > 0) {
+      const sampleIds = unpickedMultiOrders
+        .slice(0, 3)
+        .map((o) => o.id)
+        .join(', ');
+      const extra =
+        unpickedMultiOrders.length > 3 ? ` (+${unpickedMultiOrders.length - 3} more)` : '';
+      showToast(
+        `Multi-item order(s) must have all items picked in Order Details before moving to Pack: ${sampleIds}${extra}.`,
+        'error'
+      );
+      return;
+    }
+    setPendingAction({ type: 'MARK_PICKED', orders: targetOrders });
   };
 
   const handleBulkPrintCustomerNotes = () => {
@@ -898,42 +925,78 @@ export function OrdersPipelineManager({
         break;
 
       case 'MARK_PICKED': {
+        const unpickedMulti = action.orders.filter(
+          (o) => !getOrderPickProgress(o).canMoveToPack
+        );
+        if (unpickedMulti.length > 0) {
+          showToast(
+            `Cannot move multi-item order(s) to Pack until all items are picked in Order Details (${unpickedMulti
+              .slice(0, 3)
+              .map((o) => o.id)
+              .join(', ')}).`,
+            'error'
+          );
+          return;
+        }
+        const pickResults = await Promise.all(
+          action.orders.map(async (ord) => ({
+            id: ord.id,
+            ok: await updateOrderStatusInDatabase(ord.dbId || ord.id, 'PACKED', {
+              isMemoPrinted: false,
+            }).catch(() => false),
+          }))
+        );
+        const succeededIds = pickResults.filter((r) => r.ok).map((r) => r.id);
+        const failedCount = ids.length - succeededIds.length;
+        if (succeededIds.length === 0) {
+          showToast(
+            'Could not move order(s) to Pack on server. Verify all items are picked and try again.',
+            'error'
+          );
+          return;
+        }
+        const nowIso = new Date().toISOString();
+        const actor = getCurrentActor();
         updateOrdersAndPersist((prev) =>
           prev.map((o) =>
-            ids.includes(o.id)
+            succeededIds.includes(o.id)
               ? {
                   ...o,
                   stage: 'PACK',
                   dbStatus: 'PACKED',
                   isMemoPrinted: false,
                   holdReason: undefined,
+                  items: o.items?.map((it) =>
+                    it.isPicked
+                      ? it
+                      : {
+                          ...it,
+                          isPicked: true,
+                          pickedAt: nowIso,
+                          pickedByStaffId: actor.id,
+                          pickedByStaffName: actor.name,
+                        }
+                  ),
                   ...stampOrderWithActor(o, 'PICKED', 'PACK', 'Items verified & picked from bin'),
                 }
               : o
           )
         );
         setSelectedIds([]);
-        const pickResults = await Promise.all(
-          action.orders.map((ord) =>
-            updateOrderStatusInDatabase(ord.dbId || ord.id, 'PACKED', {
-              isMemoPrinted: false,
-            }).catch(() => false)
-          )
-        );
-        if (pickResults.some((ok) => !ok)) {
+        if (failedCount > 0) {
           showToast(
-            'Could not save status to server. Please check connection and try again.',
+            `Moved ${succeededIds.length} order(s) to 2. Packing, but ${failedCount} failed on server.`,
             'error'
           );
         } else {
-          showToast(`${ids.length} order(s) verified from Bin & moved to 2. Pack List!`);
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(
-              new CustomEvent('fulfillio-warehouse-sync', {
-                detail: { source: 'OrdersPipelineManager', synced: true },
-              })
-            );
-          }
+          showToast(`${succeededIds.length} order(s) verified from Bin & moved to 2. Packing!`);
+        }
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('fulfillio-warehouse-sync', {
+              detail: { source: 'OrdersPipelineManager', synced: true },
+            })
+          );
         }
         break;
       }
@@ -1399,7 +1462,7 @@ export function OrdersPipelineManager({
               Order Pipeline
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Active warehouse workflow: 1. Pick List (Bin Verified) → 2. Book Courier &amp; Pack (4x6&quot; Print) → 3. Courier Dispatch.
+              Active warehouse workflow: 1. Pick List (Bin Verified) → 2. Packing (4x6&quot; Print) → 3. Courier Dispatch.
             </p>
           </div>
 
@@ -1558,7 +1621,7 @@ export function OrdersPipelineManager({
           triggerIsolatedPrint('PICK_SHEET', selectedOrders.length > 0 ? selectedOrders : filteredOrders)
         }
         onMarkWaiting={() => setPendingAction({ type: 'MARK_WAITING', orders: selectedOrders })}
-        onMarkPicked={() => setPendingAction({ type: 'MARK_PICKED', orders: selectedOrders })}
+        onMarkPicked={() => handleRequestMarkPicked(selectedOrders)}
         onResumePick={() => setPendingAction({ type: 'RESUME_PICK', orders: selectedOrders })}
         onPrintAndPack={() => {
           if (selectedOrders.some((o) => !o.isCourierBooked)) {
@@ -1627,6 +1690,7 @@ export function OrdersPipelineManager({
           onPageChange={setCurrentPage}
           onPreviewMemo={(ord) => setPreviewMemoOrder(ord)}
           onPreviewNote={(ord) => setPreviewNoteOrder(ord)}
+          onPrintOrderSkuLabel={handlePrintOrderSkuLabel}
           onInlineCourierChange={handleInlineCourierChange}
           onInlineStaffAssign={handleInlineStaffAssign}
           onAssignStaffModal={(ord) =>
@@ -1638,7 +1702,7 @@ export function OrdersPipelineManager({
           }
           onClaimOrder={handleClaimOrder}
           onMarkWaiting={(ord) => setPendingAction({ type: 'MARK_WAITING', orders: [ord] })}
-          onMarkPicked={(ord) => setPendingAction({ type: 'MARK_PICKED', orders: [ord] })}
+          onMarkPicked={(ord) => handleRequestMarkPicked([ord])}
           onResumePick={(ord) => setPendingAction({ type: 'RESUME_PICK', orders: [ord] })}
           onPrintAndPack={(ord) => setPendingAction({ type: 'PRINT_AND_PACK', orders: [ord] })}
           onBookCourier={(ord) => setPendingAction({ type: 'BOOK_COURIER', orders: [ord] })}

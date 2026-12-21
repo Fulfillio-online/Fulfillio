@@ -528,6 +528,30 @@ export class OrderRepository {
     });
   }
 
+  async updateOrderItemPickStatus(
+    orderId: string,
+    itemId: string,
+    data: {
+      isPicked: boolean;
+      pickedAt: Date | null;
+      pickedByStaffId: string | null;
+      pickedByStaffName: string | null;
+    },
+  ) {
+    return this.prisma.orderItem.updateMany({
+      where: {
+        id: itemId,
+        orderId,
+      },
+      data: {
+        isPicked: data.isPicked,
+        pickedAt: data.pickedAt,
+        pickedByStaffId: data.pickedByStaffId,
+        pickedByStaffName: data.pickedByStaffName,
+      },
+    });
+  }
+
   async lockBatchMemoPrintAndPack(
     orderIds: string[],
     packagingType: PackagingType,

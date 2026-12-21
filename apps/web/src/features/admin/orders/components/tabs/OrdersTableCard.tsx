@@ -9,6 +9,7 @@ import type { StaffProfileDto } from '@fulfillio/contracts';
 
 export interface OrdersTableCardProps {
   portalMode?: 'admin' | 'worker';
+  tableMode?: 'pick' | 'default';
   orders: WarehousePipelineOrder[];
   selectedIds: string[];
   staffOptions?: StaffProfileDto[];
@@ -30,6 +31,7 @@ export interface OrdersTableCardProps {
   // Action handlers
   onPreviewMemo: (order: WarehousePipelineOrder) => void;
   onPreviewNote?: (order: WarehousePipelineOrder) => void;
+  onPrintOrderSkuLabel?: (order: WarehousePipelineOrder) => void;
   onInlineCourierChange: (orderId: string, newCourier: CourierPartner) => void;
   onInlineStaffAssign?: (orderId: string, staffId: string | null) => void;
   onAssignStaffModal?: (order: WarehousePipelineOrder) => void;
@@ -51,6 +53,7 @@ export interface OrdersTableCardProps {
 
 export function OrdersTableCard({
   portalMode = 'admin',
+  tableMode = 'default',
   orders,
   selectedIds,
   staffOptions = [],
@@ -68,6 +71,7 @@ export function OrdersTableCard({
   emptyMessage = 'No active warehouse orders found in this stage matching your filter.',
   onPreviewMemo,
   onPreviewNote,
+  onPrintOrderSkuLabel,
   onInlineCourierChange,
   onInlineStaffAssign,
   onAssignStaffModal,
@@ -82,6 +86,7 @@ export function OrdersTableCard({
   onCancelOrder,
   onViewOrder,
 }: OrdersTableCardProps) {
+  const isPickTab = tableMode === 'pick';
   return (
     <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-navy-900 overflow-hidden shadow-lg">
       {/* 1. Top Attached Sub-header Row */}
@@ -125,6 +130,7 @@ export function OrdersTableCard({
             <OrdersMobileCard
               key={order.id}
               portalMode={portalMode}
+              isPickTab={isPickTab}
               order={order}
               isSelected={selectedIds.includes(order.id)}
               staffOptions={staffOptions}
@@ -132,6 +138,7 @@ export function OrdersTableCard({
               onToggleSelect={onToggleSelectRow}
               onPreviewMemo={onPreviewMemo}
               onPreviewNote={onPreviewNote}
+              onPrintOrderSkuLabel={onPrintOrderSkuLabel}
               onInlineCourierChange={onInlineCourierChange}
               onInlineStaffAssign={onInlineStaffAssign}
               onClaimOrder={onClaimOrder}
@@ -164,11 +171,13 @@ export function OrdersTableCard({
                 />
               </th>
               <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Order ID &amp; Merchant</th>
-              <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Memo / Invoice</th>
-              <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Customer</th>
+              {isPickTab ? (
+                <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Items</th>
+              ) : (
+                <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Memo / Invoice</th>
+              )}
               <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Bin &amp; Staff</th>
               <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Courier</th>
-              <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Total Amount</th>
               <th className="py-3 px-2 sm:px-3 whitespace-nowrap">Stage</th>
               <th className="py-3 px-2 sm:px-3 text-right whitespace-nowrap">Actions</th>
             </tr>
@@ -176,7 +185,10 @@ export function OrdersTableCard({
           <tbody className="divide-y divide-slate-100 dark:divide-white/5">
             {orders.length === 0 ? (
               <tr>
-                <td colSpan={9} className="p-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                <td
+                  colSpan={7}
+                  className="p-10 text-center text-xs text-slate-500 dark:text-slate-400"
+                >
                   {emptyMessage}
                 </td>
               </tr>
@@ -185,6 +197,7 @@ export function OrdersTableCard({
                 <OrdersTableRow
                   key={order.id}
                   portalMode={portalMode}
+                  isPickTab={isPickTab}
                   order={order}
                   isSelected={selectedIds.includes(order.id)}
                   isNearBottom={idx >= orders.length - 2}
@@ -193,6 +206,7 @@ export function OrdersTableCard({
                   onToggleSelect={onToggleSelectRow}
                   onPreviewMemo={onPreviewMemo}
                   onPreviewNote={onPreviewNote}
+                  onPrintOrderSkuLabel={onPrintOrderSkuLabel}
                   onInlineCourierChange={onInlineCourierChange}
                   onInlineStaffAssign={onInlineStaffAssign}
                   onAssignStaffModal={onAssignStaffModal}

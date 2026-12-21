@@ -33,6 +33,7 @@ import {
   BulkCreateOrdersDto,
   CancelOrderDto,
   CreateOrderDto,
+  PickOrderItemDto,
   RevertOrderToPendingDto,
   UpdateOrderCourierDto,
   UpdateOrderNotesDto,
@@ -376,6 +377,23 @@ export class OrderController {
     @Body() body: VerifyOrderItemDto,
   ) {
     return this.orderService.verifyOrderItem(orderId, itemId, body?.isVerified ?? true);
+  }
+
+  /**
+   * Mark or unmark an individual order line item as picked (Staff / Admin only)
+   */
+  @Patch(':id/items/:itemId/pick')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.WAREHOUSE_OPERATOR)
+  async pickItem(
+    @Request() req: any,
+    @Param('id') orderId: string,
+    @Param('itemId') itemId: string,
+    @Body() body?: PickOrderItemDto,
+  ) {
+    return this.orderService.pickOrderItem(orderId, itemId, body?.isPicked ?? true, {
+      actor: await this.extractActorFromRequest(req, body),
+    });
   }
 
   /**

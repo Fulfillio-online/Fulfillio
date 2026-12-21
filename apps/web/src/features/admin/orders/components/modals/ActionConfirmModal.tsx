@@ -9,7 +9,12 @@ import {
   saveMemoPrintFormat,
 } from '@/lib/printUtils';
 import { MemoFormatSelector } from '@/features/shared/thermal-print/MemoFormatSelector';
-import { CourierPartner, PendingConfirmationAction, WarehousePipelineOrder } from '../../types';
+import {
+  CourierPartner,
+  PendingConfirmationAction,
+  WarehousePipelineOrder,
+  getOrderPickProgress,
+} from '../../types';
 import { HOLD_REASON_PRESETS } from '../../mockData';
 import type { StaffProfileDto } from '@fulfillio/contracts';
 
@@ -184,7 +189,7 @@ export function ActionConfirmModal({
           <div className="space-y-1">
             <div className="font-bold text-navy-800 dark:text-white">
               {pendingAction.type === 'MARK_PICKED' &&
-                `Move ${pendingAction.orders.length} order(s) from 1. Pick List to 2. Book Courier & Pack.`}
+                `Move ${pendingAction.orders.length} order(s) from 1. Pick List to 2. Packing.`}
               {pendingAction.type === 'MARK_WAITING' &&
                 `Place ${pendingAction.orders.length} order(s) into Waiting / Not Found in Bin status.`}
               {pendingAction.type === 'RESUME_PICK' &&
@@ -209,7 +214,10 @@ export function ActionConfirmModal({
 
         {/* Affected Orders List */}
         <div className="max-h-52 overflow-y-auto space-y-2 pr-1">
-          {pendingAction.orders.map((ord) => (
+          {pendingAction.orders.map((ord) => {
+            const pickProgress =
+              pendingAction.type === 'MARK_PICKED' ? getOrderPickProgress(ord) : null;
+            return (
             <div
               key={ord.id}
               className="rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 p-2.5 flex items-center justify-between gap-3"
@@ -224,15 +232,26 @@ export function ActionConfirmModal({
                   className="h-9 w-9 rounded-lg object-cover border border-slate-200 dark:border-white/10 shrink-0"
                 />
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <span className="tabular-nums font-extrabold text-navy-800 dark:text-white">{ord.id}</span>
                     <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 tabular-nums text-[11px] font-bold">
                       Bin: {ord.bin}
                     </span>
+                    {pickProgress && (
+                      <span className="px-1.5 py-0.5 rounded bg-orange-500/10 text-orange-700 dark:text-orange-300 border border-orange-500/25 tabular-nums text-[10px] font-bold">
+                        {pickProgress.allPicked
+                          ? `All ${pickProgress.totalItems} Picked`
+                          : pickProgress.isSingleItem
+                          ? '1 Item · Auto-Picked'
+                          : `${pickProgress.pickedItems}/${pickProgress.totalItems} Picked`}
+                      </span>
+                    )}
                   </div>
                   <div className="text-xs text-slate-700 dark:text-slate-200 truncate">{ord.productTitle}</div>
                   <div className="text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
-                    {ord.sku} · Qty: {ord.qty} · Customer: {ord.customerName}
+                    {pendingAction.type === 'MARK_PICKED'
+                      ? `${ord.sku} · Qty: ${ord.qty} · ${ord.merchantName}`
+                      : `${ord.sku} · Qty: ${ord.qty} · Customer: ${ord.customerName}`}
                   </div>
                   {pendingAction.type === 'PRINT_AND_PACK' &&
                     (ord.trackingCode || ord.consignmentId) && (
@@ -279,13 +298,16 @@ export function ActionConfirmModal({
                 </div>
               </div>
               <div className="text-right shrink-0">
-                <span className="tabular-nums font-bold text-orange-600 dark:text-orange-400 block">
-                  ৳ {ord.codAmount.toLocaleString()}
-                </span>
+                {pendingAction.type !== 'MARK_PICKED' && (
+                  <span className="tabular-nums font-bold text-orange-600 dark:text-orange-400 block">
+                    ৳ {ord.codAmount.toLocaleString()}
+                  </span>
+                )}
                 <span className="text-[11px] font-semibold text-sky-700 dark:text-sky-300">{ord.courier || 'Unassigned'}</span>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* Extra Input: Assign Staff Selector */}

@@ -536,6 +536,47 @@ export class OrderService {
 
     const resolvedActor = await this.resolveActor(options?.actor);
     const now = new Date();
+
+    const prePackStatuses: OrderStatus[] = [
+      OrderStatus.PENDING,
+      OrderStatus.ON_HOLD_STOCK,
+      OrderStatus.ON_HOLD_FRAUD,
+      OrderStatus.ALLOCATED,
+      OrderStatus.PICKING,
+    ];
+    if (
+      status === OrderStatus.PACKED &&
+      prevStatus !== OrderStatus.PACKED &&
+      prePackStatuses.includes(prevStatus)
+    ) {
+      const orderItems = Array.isArray((order as any).items) ? (order as any).items : [];
+      if (orderItems.length > 1) {
+        const pickedCount = orderItems.filter((item: any) => item?.isPicked === true).length;
+        const totalCount = orderItems.length;
+        const remainingCount = totalCount - pickedCount;
+        if (remainingCount > 0) {
+          throw new BadRequestException(
+            `All items must be picked before moving this order to Pack (${pickedCount}/${totalCount} picked, ${remainingCount} remaining).`,
+          );
+        }
+      } else if (orderItems.length === 1) {
+        const singleItem = orderItems[0];
+        if (
+          singleItem &&
+          singleItem.isPicked !== true &&
+          singleItem.id &&
+          typeof (this.orderRepository as any)?.updateOrderItemPickStatus === 'function'
+        ) {
+          await this.orderRepository.updateOrderItemPickStatus(order.id, singleItem.id, {
+            isPicked: true,
+            pickedAt: now,
+            pickedByStaffId: resolvedActor?.staffId ?? null,
+            pickedByStaffName: resolvedActor?.staffName ?? null,
+          });
+        }
+      }
+    }
+
     const extraData: Record<string, any> = {};
     let activityAction = `STATUS_${status}`;
 
@@ -717,6 +758,112 @@ export class OrderService {
     }
 
     return updated;
+  }
+
+  private buildPickSummary(items?: any[]) {
+    const list = Array.isArray(items) ? items : [];
+    const totalItems = list.length;
+    const totalUnits = list.reduce(
+      (sum, item) => sum + Math.max(1, Number(item?.quantity) || 1),
+      0,
+    );
+    const pickedItems = list.filter((item) => item?.isPicked === true).length;
+    const remainingItems = Math.max(0, totalItems - pickedItems);
+    const isSingleItem = totalItems === 1;
+    const allPicked = totalItems > 0 && remainingItems === 0;
+    return {
+      totalItems,
+      totalUnits,
+      pickedItems,
+      remainingItems,
+      isSingleItem,
+      allPicked,
+    };
+  }
+
+  /**
+   * Mark or unmark an individual order line item as picked during warehouse picking
+   */
+  async pickOrderItem(
+    orderId: string,
+    itemId: string,
+    isPicked: boolean = true,
+    options?: {
+      actor?: {
+        userId?: string | null;
+        staffId?: string | null;
+        staffCode?: string | null;
+        name?: string | null;
+        role?: string | null;
+      };
+    },
+  ) {
+    const order = await this.orderRepository.findById(orderId);
+    if (!order) {
+      throw new NotFoundException(`Order '${orderId}' not found.`);
+    }
+
+    const orderItems = Array.isArray((order as any).items) ? (order as any).items : [];
+    const targetItem = orderItems.find((item: any) => item?.id === itemId);
+    if (!targetItem) {
+      throw new NotFoundException(
+        `Order item '${itemId}' not found on order '${order.externalOrderId || order.id}'.`,
+      );
+    }
+
+    const blockedStatuses: OrderStatus[] = [
+      OrderStatus.DISPATCHED,
+      OrderStatus.DELIVERED,
+      OrderStatus.PARTIAL_DELIVERED,
+      OrderStatus.CANCELLED,
+      OrderStatus.RETURNED,
+    ];
+    if (blockedStatuses.includes(order.status as OrderStatus)) {
+      throw new BadRequestException(
+        `Cannot update item picking status for order '${order.externalOrderId || order.id}' in status '${order.status}'.`,
+      );
+    }
+
+    const resolvedActor = await this.resolveActor(options?.actor);
+    const picked = isPicked !== false;
+    const now = new Date();
+
+    await this.orderRepository.updateOrderItemPickStatus(order.id, targetItem.id, {
+      isPicked: picked,
+      pickedAt: picked ? now : null,
+      pickedByStaffId: picked ? resolvedActor?.staffId ?? null : null,
+      pickedByStaffName: picked ? resolvedActor?.staffName ?? null : null,
+    });
+
+    const itemTitle =
+      targetItem.productTitle || targetItem.variant?.product?.title || 'Order Item';
+    const itemSku = targetItem.sku || targetItem.variant?.sku || null;
+    const itemDescriptor = itemSku ? `${itemTitle} (${itemSku})` : itemTitle;
+    const qty = Math.max(1, Number(targetItem.quantity) || 1);
+    const activityNotes = picked
+      ? `Picked item: ${itemDescriptor} x${qty}`
+      : `Unpicked item: ${itemDescriptor} x${qty}`;
+
+    if (typeof (this.orderRepository as any)?.recordStaffActivity === 'function') {
+      await this.orderRepository
+        .recordStaffActivity({
+          orderId: order.id,
+          staffId: resolvedActor?.staffId || null,
+          staffCode: resolvedActor?.staffCode || null,
+          staffName: resolvedActor?.staffName || 'Warehouse Staff',
+          action: picked ? 'ITEM_PICKED' : 'ITEM_UNPICKED',
+          fromStage: order.status,
+          toStage: order.status,
+          notes: activityNotes,
+        })
+        .catch(() => {});
+    }
+
+    const updatedOrder = await this.getOrderById(order.id);
+    return {
+      ...updatedOrder,
+      pickSummary: this.buildPickSummary((updatedOrder as any).items),
+    };
   }
 
   /**

@@ -32,6 +32,7 @@ export type DateRangePreset =
 export type CourierPartner = 'Steadfast' | 'Pathao' | 'RedX' | '';
 
 export interface OrderItem {
+  id?: string;
   sku: string;
   title: string;
   image: string;
@@ -40,6 +41,20 @@ export interface OrderItem {
   qty: number;
   unitPrice: number;
   bin: string;
+  isPicked?: boolean;
+  pickedAt?: string | null;
+  pickedByStaffId?: string | null;
+  pickedByStaffName?: string | null;
+}
+
+export interface OrderPickProgress {
+  totalItems: number;       // line items count (min 1)
+  totalUnits: number;       // total qty across line items
+  pickedItems: number;      // line items with isPicked === true
+  remainingItems: number;   // totalItems - pickedItems
+  isSingleItem: boolean;    // totalItems === 1
+  allPicked: boolean;       // remainingItems === 0
+  canMoveToPack: boolean;   // isSingleItem || allPicked
 }
 
 export interface OrderStaffActivityEntry {
@@ -255,6 +270,40 @@ export function formatFullOrderDate(
   if (diffDays === 0) return { label: `Today · ${shortDate}`, full };
   if (diffDays === 1) return { label: `Yesterday · ${shortDate}`, full };
   return { label: shortDate, full };
+}
+
+export function getOrderPickProgress(order: WarehousePipelineOrder): OrderPickProgress {
+  if (order.items && order.items.length > 0) {
+    const totalItems = order.items.length;
+    const totalUnits = order.items.reduce((sum, item) => sum + (Number(item.qty) || 1), 0);
+    const pickedItems = order.items.filter((item) => item.isPicked === true).length;
+    const remainingItems = Math.max(0, totalItems - pickedItems);
+    const isSingleItem = totalItems === 1;
+    const allPicked = remainingItems === 0;
+    return {
+      totalItems,
+      totalUnits,
+      pickedItems,
+      remainingItems,
+      isSingleItem,
+      allPicked,
+      canMoveToPack: isSingleItem || allPicked,
+    };
+  }
+
+  const totalItems = 1;
+  const totalUnits = Math.max(1, Number(order.qty) || 1);
+  const pickedItems = order.stage !== 'PICK' && order.stage !== 'WAITING' ? 1 : 0;
+  const remainingItems = totalItems - pickedItems;
+  return {
+    totalItems,
+    totalUnits,
+    pickedItems,
+    remainingItems,
+    isSingleItem: true,
+    allPicked: remainingItems === 0,
+    canMoveToPack: true,
+  };
 }
 
 export function getOrderHistoryStatus(

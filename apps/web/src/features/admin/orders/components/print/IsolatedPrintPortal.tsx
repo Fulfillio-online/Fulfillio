@@ -9,9 +9,100 @@ import {
   CustomerNotePrintOptions,
 } from '@/features/shared/thermal-print/CustomerNoteCard';
 import { getActiveCustomerNoteDesign } from '@/features/shared/thermal-print/customerNoteDesigns';
-import { WarehousePipelineOrder } from '../../types';
+import { WarehousePipelineOrder, getOrderPickProgress } from '../../types';
 
-export type IsolatedPrintMode = 'MEMOS' | 'PICK_SHEET' | 'MANIFEST' | 'CUSTOMER_NOTE' | null;
+export type IsolatedPrintMode =
+  | 'MEMOS'
+  | 'PICK_SHEET'
+  | 'MANIFEST'
+  | 'CUSTOMER_NOTE'
+  | 'ORDER_SKU_LABEL'
+  | null;
+
+// Standard Code 39 character patterns ('n' = narrow 1u, 'w' = wide 3u; alternating bar/space starting with bar)
+const CODE39_MAP: Record<string, string> = {
+  '0': 'nnnwwnwnn',
+  '1': 'wnnwnnnnw',
+  '2': 'nnwwnnnnw',
+  '3': 'wnwwnnnnn',
+  '4': 'nnnwwnnnw',
+  '5': 'wnnwwnnnn',
+  '6': 'nnwwwnnnn',
+  '7': 'nnnwnnwnw',
+  '8': 'wnnwnnwnn',
+  '9': 'nnwwnnwnn',
+  A: 'wnnnnwnnw',
+  B: 'nnwnnwnnw',
+  C: 'wnwnnwnnn',
+  D: 'nnnnwwnnw',
+  E: 'wnnnwwnnn',
+  F: 'nnwnwwnnn',
+  G: 'nnnnnwwnw',
+  H: 'wnnnnwwnn',
+  I: 'nnwnnwwnn',
+  J: 'nnnnwwwnn',
+  K: 'wnnnnnnww',
+  L: 'nnwnnnnww',
+  M: 'wnwnnnnwn',
+  N: 'nnnnwnnww',
+  O: 'wnnnwnnwn',
+  P: 'nnwnwnnwn',
+  Q: 'nnnnnnwww',
+  R: 'wnnnnnwwn',
+  S: 'nnwnnnwwn',
+  T: 'nnnnwnwwn',
+  U: 'wwnnnnnnw',
+  V: 'nwwnnnnnw',
+  W: 'wwwnnnnnn',
+  X: 'nwnnwnnnw',
+  Y: 'wwnnwnnnn',
+  Z: 'nwwnwnnnn',
+  '-': 'nwnnnnwnw',
+  '.': 'wwnnnnwnn',
+  ' ': 'nwwnnnwnn',
+  $: 'nwnwnwnnn',
+  '/': 'nwnwnnnwn',
+  '+': 'nwnnnwnwn',
+  '%': 'nnnwnwnwn',
+  '*': 'nwnnwnwnn',
+};
+
+function Code39BarcodeSvg({ value, height = 38 }: { value: string; height?: number }) {
+  const sanitized = String(value || '')
+    .toUpperCase()
+    .replace(/[^0-9A-Z\-. $/+%]/g, '')
+    .slice(0, 28);
+  const encoded = `*${sanitized || 'ORDER'}*`;
+
+  const bars: Array<{ x: number; w: number }> = [];
+  let cursor = 0;
+  for (let c = 0; c < encoded.length; c += 1) {
+    const pattern = CODE39_MAP[encoded[c]] || CODE39_MAP['-'];
+    for (let i = 0; i < pattern.length; i += 1) {
+      const unitWidth = pattern[i] === 'w' ? 3 : 1;
+      if (i % 2 === 0) {
+        bars.push({ x: cursor, w: unitWidth });
+      }
+      cursor += unitWidth;
+    }
+    // Inter-character narrow space
+    cursor += 1;
+  }
+
+  return (
+    <svg
+      viewBox={`0 0 ${Math.max(1, cursor)} ${height}`}
+      preserveAspectRatio="none"
+      className="w-full h-10 block"
+      aria-label={`Barcode for ${sanitized}`}
+      shapeRendering="crispEdges"
+    >
+      {bars.map((b, idx) => (
+        <rect key={idx} x={b.x} y={0} width={b.w} height={height} fill="#000000" />
+      ))}
+    </svg>
+  );
+}
 
 interface IsolatedPrintPortalProps {
   printMode: IsolatedPrintMode;
@@ -182,6 +273,172 @@ export function IsolatedPrintPortal({
                 font={customerNoteOptions?.font || resolvedDesign.font || 'signature'}
                 design={resolvedDesign}
               />
+            </div>
+          );
+        })}
+
+      {printMode === 'ORDER_SKU_LABEL' &&
+        orders.map((ord) => {
+          const cleanOrderId = ord.id.replace(/^#/, '').trim();
+          const progress = getOrderPickProgress(ord);
+          const labelItems =
+            ord.items && ord.items.length > 0
+              ? ord.items.map((item) => ({
+                  sku: item.sku || ord.sku || 'SKU',
+                  title: (item.title || 'Ordered Product')
+                    .replace(/\s*\(\+\d+\s*more\)/gi, '')
+                    .replace(/\s*\+\s*\d+\s*more/gi, '')
+                    .trim(),
+                  color: item.color,
+                  size: item.size,
+                  qty: item.qty || 1,
+                  bin: item.bin || ord.bin || 'Unassigned',
+                  isPicked: Boolean(item.isPicked),
+                }))
+              : [
+                  {
+                    sku: ord.sku || 'SKU',
+                    title: (ord.productTitle || 'Ordered Product')
+                      .replace(/\s*\(\+\d+\s*more\)/gi, '')
+                      .replace(/\s*\+\s*\d+\s*more/gi, '')
+                      .trim(),
+                    color: ord.color,
+                    size: ord.size,
+                    qty: ord.qty || 1,
+                    bin: ord.bin || 'Unassigned',
+                    isPicked: progress.allPicked,
+                  },
+                ];
+
+          const uniqueBins = Array.from(
+            new Set(
+              labelItems
+                .map((it) => String(it.bin || '').trim())
+                .filter((b) => Boolean(b) && b.toLowerCase() !== 'unassigned')
+            )
+          );
+
+          return (
+            <div key={ord.id} className="fulfillio-thermal-page-break">
+              <div
+                className="bg-white text-black mx-auto border-2 border-black font-sans select-none flex flex-col print:border-black print:w-[4in] print:max-w-full print:mx-0"
+                style={{
+                  width: '384px',
+                  padding: '12px',
+                  boxSizing: 'border-box',
+                  WebkitPrintColorAdjust: 'exact',
+                  printColorAdjust: 'exact',
+                }}
+              >
+                {/* Top Header Strip */}
+                <div className="flex items-center justify-between gap-2 border-b-2 border-black pb-1.5 mb-2">
+                  <div className="min-w-0">
+                    <span className="inline-block bg-black text-white text-[8.5px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-sm">
+                      ORDER &amp; SKU PICK LABEL
+                    </span>
+                    <p className="text-[10px] font-bold text-black truncate mt-1">
+                      {ord.merchantCode} · {ord.merchantName}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="text-[10px] font-black uppercase text-black leading-tight">
+                      {progress.totalItems} {progress.totalItems === 1 ? 'Item' : 'Items'}
+                    </p>
+                    <p className="text-[9px] font-mono font-bold text-neutral-700 leading-tight">
+                      {progress.totalUnits} {progress.totalUnits === 1 ? 'Unit' : 'Units'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Prominent Order ID + Scannable Code39 Barcode */}
+                <div className="border border-black rounded-md px-2.5 py-2 mb-2 text-center bg-white">
+                  <p className="text-[8px] font-bold uppercase tracking-widest text-neutral-600 leading-none">
+                    ORDER ID
+                  </p>
+                  <p className="text-lg font-mono font-black tracking-wide text-black leading-tight mt-0.5">
+                    #{cleanOrderId}
+                  </p>
+                  <div className="mt-1.5 px-1">
+                    <Code39BarcodeSvg value={cleanOrderId} height={36} />
+                  </div>
+                </div>
+
+                {/* Bin Locations Strip */}
+                <div className="flex items-center justify-between gap-2 bg-neutral-100 border border-black rounded px-2 py-1 mb-2 text-[10px]">
+                  <span className="font-black uppercase tracking-wider text-neutral-700 shrink-0">
+                    BIN(S):
+                  </span>
+                  <span className="font-mono font-black text-black text-right truncate">
+                    {uniqueBins.length > 0 ? uniqueBins.join(', ') : ord.bin || 'UNASSIGNED'}
+                  </span>
+                </div>
+
+                {/* SKU & Items Breakdown Table */}
+                <table className="w-full border-collapse border border-black text-left text-[10px]">
+                  <thead>
+                    <tr className="bg-black text-white text-[8.5px] uppercase tracking-wider">
+                      <th className="py-1 px-1.5 border-r border-neutral-600">SKU &amp; Product</th>
+                      <th className="py-1 px-1.5 border-r border-neutral-600 w-16">Bin</th>
+                      <th className="py-1 px-1.5 text-center w-10">Qty</th>
+                      <th className="py-1 px-1 text-center w-7">✓</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {labelItems.map((item, idx) => {
+                      const variantParts = [item.color, item.size]
+                        .filter((v) => v && v !== 'Standard' && v !== 'STD' && v !== 'FREE')
+                        .join(' / ');
+                      return (
+                        <tr
+                          key={`${item.sku}-${idx}`}
+                          className="border-t border-black align-top"
+                        >
+                          <td className="py-1.5 px-1.5 border-r border-black">
+                            <p className="font-mono font-black text-[11px] text-black leading-tight break-all">
+                              {item.sku}
+                            </p>
+                            <p className="text-[9.5px] font-semibold text-neutral-800 leading-tight mt-0.5">
+                              {item.title}
+                            </p>
+                            {variantParts ? (
+                              <p className="text-[8.5px] font-mono text-neutral-600 leading-tight mt-0.5">
+                                {variantParts}
+                              </p>
+                            ) : null}
+                          </td>
+                          <td className="py-1.5 px-1.5 border-r border-black font-mono font-bold text-[9.5px] text-black">
+                            {item.bin}
+                          </td>
+                          <td className="py-1.5 px-1.5 border-r border-black text-center font-mono font-black text-[11px] text-black">
+                            ×{item.qty}
+                          </td>
+                          <td className="py-1.5 px-1 text-center align-middle">
+                            <span
+                              className={`inline-block w-3.5 h-3.5 border border-black rounded-[2px] text-[9px] font-black leading-[12px] ${
+                                item.isPicked ? 'bg-black text-white' : 'bg-white text-black'
+                              }`}
+                            >
+                              {item.isPicked ? '✓' : ''}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+
+                {/* Minimal Footer */}
+                <div className="mt-2 pt-1.5 border-t border-dashed border-neutral-500 flex items-center justify-between text-[8px] font-mono font-bold text-neutral-700">
+                  <span>FULFILLIO WMS PICK TAG</span>
+                  <span>
+                    {new Date().toLocaleDateString('en-GB', {
+                      day: '2-digit',
+                      month: 'short',
+                      year: 'numeric',
+                    })}
+                  </span>
+                </div>
+              </div>
             </div>
           );
         })}

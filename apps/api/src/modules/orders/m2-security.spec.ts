@@ -80,6 +80,7 @@ describe('Milestone M2 Security Hardening Suite', () => {
         [OrderController, OrderController.prototype.updateCourier],
         [OrderController, OrderController.prototype.updateNotes],
         [OrderController, OrderController.prototype.verifyItem],
+        [OrderController, OrderController.prototype.pickItem],
         [OrderController, OrderController.prototype.batchPrintLock],
         [OrderController, OrderController.prototype.generateWavePick],
         [FulfillmentController, FulfillmentController.prototype.getAll],

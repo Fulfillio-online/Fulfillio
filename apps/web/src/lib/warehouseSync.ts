@@ -3612,10 +3612,62 @@ export async function updateOrderStatusInDatabase(
         body: JSON.stringify(payload),
       }
     );
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      const msg = Array.isArray(errBody?.message)
+        ? errBody.message.join(', ')
+        : errBody?.message || `HTTP ${res.status}`;
+      console.warn(`[Sync] Order status update rejected for ${cleanId}: ${msg}`);
+    }
     return res.ok;
   } catch (err) {
     console.warn('[Sync] Failed to update order status in PostgreSQL:', err);
     return false;
+  }
+}
+
+/**
+ * Mark or unmark an individual order line item as picked in PostgreSQL database
+ */
+export async function pickOrderItemInDatabase(
+  orderId: string,
+  itemId: string,
+  isPicked: boolean
+): Promise<{ ok: boolean; error?: string; order?: any; pickSummary?: any }> {
+  if (!orderId || !itemId) {
+    return { ok: false, error: 'Missing order ID or item ID.' };
+  }
+  const cleanOrderId = orderId.replace(/^#/, '').trim();
+  const cleanItemId = itemId.trim();
+  try {
+    const res = await authorizedPortalFetch(
+      `${API_BASE}/orders/${encodeURIComponent(cleanOrderId)}/items/${encodeURIComponent(cleanItemId)}/pick`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ isPicked }),
+      }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const message = Array.isArray(data?.message)
+        ? data.message.join(', ')
+        : data?.message || data?.error || `Failed to update item pick status (HTTP ${res.status})`;
+      return { ok: false, error: message };
+    }
+    return {
+      ok: true,
+      order: data?.order ?? data,
+      pickSummary: data?.pickSummary,
+    };
+  } catch (err: any) {
+    console.warn('[Sync] Failed to update order item pick status in PostgreSQL:', err);
+    return {
+      ok: false,
+      error: err?.message || 'Unable to reach server while updating item pick status.',
+    };
   }
 }
 
@@ -3850,6 +3902,7 @@ export function mapDbOrderToWarehouseOrder(o: any): WarehousePipelineOrder {
     const color = vLabel.includes('·') ? vLabel.split('·')[0].trim() : 'Standard';
     const size = vLabel.includes('·') ? vLabel.split('·')[1].trim() : 'Standard';
     return {
+      id: it.id ? String(it.id) : undefined,
       sku: it.sku || it.variant?.sku || '',
       title: it.productTitle || it.variant?.title || 'Product Item',
       image: it.variant?.imageUrl || it.variant?.product?.imageUrl || '',
@@ -3858,6 +3911,10 @@ export function mapDbOrderToWarehouseOrder(o: any): WarehousePipelineOrder {
       qty: it.quantity || 1,
       unitPrice: Number(it.unitPrice) || 0,
       bin: resolveDbOrderItemBin(it),
+      isPicked: Boolean(it.isPicked),
+      pickedAt: it.pickedAt ? new Date(it.pickedAt).toISOString() : null,
+      pickedByStaffId: it.pickedByStaffId ?? null,
+      pickedByStaffName: it.pickedByStaffName ?? null,
     };
   });
 

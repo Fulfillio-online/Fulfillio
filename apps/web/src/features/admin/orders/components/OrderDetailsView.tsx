@@ -21,6 +21,8 @@ import {
   Phone,
   User,
   Package,
+  PackageCheck,
+  Loader2,
   Layers,
   Banknote,
   FileText,
@@ -55,6 +57,7 @@ import {
   WarehousePipelineOrder,
   OrderItem,
   getOrderHistoryStatus,
+  getOrderPickProgress,
 } from '../types';
 import { INITIAL_PIPELINE_ORDERS, STORAGE_KEY_ORDERS } from '../mockData';
 import { ActionConfirmModal } from './modals/ActionConfirmModal';
@@ -84,6 +87,7 @@ import {
   getStoredMerchantProfileForCode,
   getStoredAdminProducts,
   fetchOrderByIdFromDatabase,
+  pickOrderItemInDatabase,
   updateOrderStatusInDatabase,
   updateOrderNotesInDatabase,
   cancelOrderInDatabase,
@@ -132,6 +136,7 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
   const [isTimelineMobileExpanded, setIsTimelineMobileExpanded] = useState(false);
   const [isSyncingCourier, setIsSyncingCourier] = useState(false);
   const [liveCourierStatus, setLiveCourierStatus] = useState<string | null>(null);
+  const [pickingItemKey, setPickingItemKey] = useState<string | null>(null);
 
   useEffect(() => {
     staffApi
@@ -266,7 +271,20 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
                 productTitle: converted.productTitle,
                 items:
                   converted.items && converted.items.length > 0
-                    ? converted.items
+                    ? converted.items.map((ci, ciIdx) => {
+                        const prevMatch =
+                          found?.items?.find((fi) => (ci.id && fi.id === ci.id) || fi.sku === ci.sku) ||
+                          found?.items?.[ciIdx];
+                        if (!prevMatch) return ci;
+                        return {
+                          ...ci,
+                          id: ci.id ?? prevMatch.id,
+                          isPicked: prevMatch.isPicked,
+                          pickedAt: prevMatch.pickedAt,
+                          pickedByStaffId: prevMatch.pickedByStaffId,
+                          pickedByStaffName: prevMatch.pickedByStaffName,
+                        };
+                      })
                     : found.items,
                 subtotal: matchedMerchantOrder.subtotal ?? converted.subtotal ?? found.subtotal,
                 deliveryFee:
@@ -370,7 +388,9 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
       const stored = localStorage.getItem(STORAGE_KEY_ORDERS);
       if (stored) {
         const list: WarehousePipelineOrder[] = JSON.parse(stored);
-        const next = list.map((o) => (o.id === updated.id ? updated : o));
+        const next = list.map((o) =>
+          o.id === updated.id || (Boolean(updated.dbId) && o.dbId === updated.dbId) ? updated : o
+        );
         localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(next));
         syncAdminOrdersToMerchant(next);
       }
@@ -378,6 +398,114 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
         new CustomEvent('fulfillio-warehouse-sync', { detail: { source: 'AdminOrderStage' } })
       );
     } catch {}
+  };
+
+  const handleToggleItemPicked = async (item: OrderItem, idx: number) => {
+    if (!order || order.stage !== 'PICK') return;
+    const itemKey = item.id || `${item.sku}-${idx}`;
+    if (pickingItemKey) return;
+
+    const nextIsPicked = !Boolean(item.isPicked);
+    const activeWorker = portalMode === 'worker' ? getActiveWorkerSession() : null;
+    const actorName =
+      activeWorker?.name || (portalMode === 'worker' ? 'Warehouse Staff' : 'Super Admin');
+    const actorId = activeWorker?.id || null;
+    const nowIso = new Date().toISOString();
+
+    const previousOrder = order;
+    const baseItems: OrderItem[] =
+      order.items && order.items.length > 0
+        ? order.items
+        : [
+            {
+              sku: order.sku,
+              title: order.productTitle,
+              image: order.productImage,
+              color: order.color || 'Standard',
+              size: order.size || 'L',
+              qty: order.qty || 1,
+              unitPrice: Math.round(order.codAmount / (order.qty || 1)),
+              bin: order.bin || 'A-01-02',
+            },
+          ];
+
+    const updatedItems: OrderItem[] = baseItems.map((it, i) => {
+      const matches = item.id ? it.id === item.id : i === idx;
+      if (!matches) return it;
+      return {
+        ...it,
+        isPicked: nextIsPicked,
+        pickedAt: nextIsPicked ? nowIso : null,
+        pickedByStaffId: nextIsPicked ? actorId : null,
+        pickedByStaffName: nextIsPicked ? actorName : null,
+      };
+    });
+
+    const optimisticOrder: WarehousePipelineOrder = {
+      ...order,
+      items: updatedItems,
+      ...buildActorStamp(
+        order,
+        nextIsPicked ? 'ITEM_PICKED' : 'ITEM_UNPICKED',
+        order.stage,
+        `${nextIsPicked ? 'Picked' : 'Unpicked'} ${item.sku} (${item.title})`
+      ),
+    };
+
+    const newPickedCount = updatedItems.filter((it) => Boolean(it.isPicked)).length;
+    const totalCount = updatedItems.length;
+
+    setPickingItemKey(itemKey);
+    persistUpdatedOrder(optimisticOrder);
+
+    try {
+      if (item.id) {
+        const res = await pickOrderItemInDatabase(
+          order.dbId || order.id,
+          item.id,
+          nextIsPicked
+        );
+        if (!res.ok) {
+          persistUpdatedOrder(previousOrder);
+          showToast(res.error || 'Failed to update item pick status', 'error');
+          return;
+        }
+        if (res.order && Array.isArray(res.order.items)) {
+          const serverItemsById = new Map<string, any>(
+            res.order.items.map((si: any) => [si.id, si])
+          );
+          const reconciledItems = updatedItems.map((it) => {
+            if (!it.id) return it;
+            const si = serverItemsById.get(it.id);
+            if (!si) return it;
+            return {
+              ...it,
+              isPicked: Boolean(si.isPicked),
+              pickedAt: si.pickedAt ?? null,
+              pickedByStaffId: si.pickedByStaffId ?? null,
+              pickedByStaffName: si.pickedByStaffName ?? null,
+            };
+          });
+          persistUpdatedOrder({
+            ...optimisticOrder,
+            items: reconciledItems,
+          });
+        }
+      }
+
+      showToast(
+        nextIsPicked
+          ? `Marked ${item.sku} as picked (${newPickedCount}/${totalCount})`
+          : `Unmarked ${item.sku} (${newPickedCount}/${totalCount} picked)`
+      );
+    } catch {
+      if (item.id) {
+        persistUpdatedOrder(previousOrder);
+        showToast('Failed to update item pick status. Please retry.', 'error');
+      }
+    } finally {
+      setPickingItemKey(null);
+    }
   };
 
   const buildActorStamp = (
@@ -441,8 +569,33 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
 
     switch (action.type) {
       case 'MARK_PICKED': {
+        const progress = getOrderPickProgress(order);
+        if (!progress.canMoveToPack) {
+          showToast(
+            `Pick all items first before moving to Pack (${progress.pickedItems}/${progress.totalItems} picked, ${progress.remainingItems} left).`,
+            'error'
+          );
+          return;
+        }
+        const previousOrder = order;
+        const activeWorker = portalMode === 'worker' ? getActiveWorkerSession() : null;
+        const actorName =
+          activeWorker?.name || (portalMode === 'worker' ? 'Warehouse Staff' : 'Super Admin');
+        const actorId = activeWorker?.id || null;
+        const nowIso = new Date().toISOString();
+        const pickedItemsList: OrderItem[] | undefined =
+          order.items && order.items.length > 0
+            ? order.items.map((it) => ({
+                ...it,
+                isPicked: true,
+                pickedAt: it.pickedAt || nowIso,
+                pickedByStaffId: it.pickedByStaffId || actorId,
+                pickedByStaffName: it.pickedByStaffName || actorName,
+              }))
+            : order.items;
         const updated: WarehousePipelineOrder = {
           ...order,
+          items: pickedItemsList,
           stage: 'PACK',
           dbStatus: 'PACKED',
           isMemoPrinted: false,
@@ -454,7 +607,11 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
           isMemoPrinted: false,
         }).catch(() => false);
         if (!ok) {
-          showToast('Could not save status to server. Please check connection and retry.', 'error');
+          persistUpdatedOrder(previousOrder);
+          showToast(
+            'Could not move order to Pack on server. Ensure all items are picked and retry.',
+            'error'
+          );
         } else {
           showToast(`Order ${order.id} verified from Bin & moved to Pack!`);
         }
@@ -646,6 +803,17 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
     );
   };
 
+  const handlePrintOrderSkuLabel = () => {
+    if (!order) return;
+    cancelPrintRef.current?.();
+    setCustomerNoteOptions(null);
+    setActivePrintMode('ORDER_SKU_LABEL');
+    cancelPrintRef.current = runIsolatedInvoicePrint(() => {
+      cancelPrintRef.current = null;
+      setActivePrintMode(null);
+    });
+  };
+
   const handlePrintCustomerNote = (
     targetOrder: WarehousePipelineOrder,
     options: CustomerNotePrintOptions
@@ -721,6 +889,7 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
   }));
 
   const totalItemCount = lineItems.reduce((acc, curr) => acc + curr.qty, 0);
+  const pickProgress = getOrderPickProgress(order);
 
   // Financial calculations
   const subtotal =
@@ -1075,11 +1244,39 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
           {order.stage === 'PICK' && (
             <button
               type="button"
-              onClick={() => setPendingAction({ type: 'MARK_PICKED', orders: [order] })}
-              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-indigo-500/20 transition-all cursor-pointer"
+              disabled={!pickProgress.canMoveToPack}
+              onClick={() => {
+                if (!pickProgress.canMoveToPack) return;
+                setPendingAction({ type: 'MARK_PICKED', orders: [order] });
+              }}
+              title={
+                pickProgress.canMoveToPack
+                  ? 'Mark order picked and move to Pack'
+                  : `All items must be picked before moving to Pack (${pickProgress.pickedItems}/${pickProgress.totalItems} picked)`
+              }
+              className={
+                pickProgress.canMoveToPack
+                  ? 'px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-indigo-500/20 transition-all cursor-pointer min-h-[38px]'
+                  : 'px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-navy-800 text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-white/10 font-bold text-xs flex items-center gap-1.5 cursor-not-allowed min-h-[38px]'
+              }
             >
               <Boxes className="w-4 h-4" />
-              <span>Mark Picked → Move to Pack</span>
+              <span>
+                {pickProgress.canMoveToPack
+                  ? 'Mark Picked → Move to Pack'
+                  : `Pick ${pickProgress.remainingItems} More to Pack`}
+              </span>
+            </button>
+          )}
+
+          {(order.stage === 'PICK' || order.stage === 'WAITING') && (
+            <button
+              type="button"
+              onClick={handlePrintOrderSkuLabel}
+              className="px-3.5 py-2 rounded-xl bg-orange-500/10 hover:bg-orange-500/15 border border-orange-500/30 text-xs font-bold text-orange-700 dark:text-orange-300 flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer min-h-[38px]"
+            >
+              <Printer className="w-4 h-4 text-orange-600 dark:text-orange-400" />
+              <span>Print Order ID &amp; SKU</span>
             </button>
           )}
 
@@ -1328,7 +1525,7 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
           {/* Card 1: Order Items & Variants (Merchant OrderItemsCard Style) */}
           <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-navy-900 overflow-hidden shadow-sm">
             {/* Header */}
-            <div className="p-4 sm:p-5 border-b border-slate-200/80 dark:border-white/10 flex justify-between items-center">
+            <div className="p-4 sm:p-5 border-b border-slate-200/80 dark:border-white/10 flex flex-wrap justify-between items-center gap-3">
               <div className="flex items-center gap-2.5">
                 <div className="h-8 w-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
                   <Package className="h-4 w-4" />
@@ -1343,66 +1540,180 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
                 </div>
               </div>
 
-              <span className="text-xs px-2.5 py-1 rounded-full bg-slate-100 dark:bg-navy-800 text-slate-700 dark:text-slate-300 font-semibold border border-slate-200 dark:border-white/10">
-                {totalItemCount} item{totalItemCount !== 1 ? 's' : ''}
-              </span>
+              <div className="flex items-center gap-2 flex-wrap">
+                {(order.stage === 'PICK' || order.stage === 'WAITING') &&
+                  (pickProgress.remainingItems === 0 ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-bold border border-emerald-500/30">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>All {pickProgress.totalItems} Picked</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-orange-500/10 text-orange-700 dark:text-orange-300 font-bold border border-orange-500/30 tabular-nums">
+                      <span className="h-1.5 w-1.5 rounded-full bg-orange-500" />
+                      <span>
+                        Picked {pickProgress.pickedItems}/{pickProgress.totalItems} · {pickProgress.remainingItems} Left
+                      </span>
+                    </span>
+                  ))}
+
+                <span className="text-xs px-2.5 py-1 rounded-full bg-slate-100 dark:bg-navy-800 text-slate-700 dark:text-slate-300 font-semibold border border-slate-200 dark:border-white/10">
+                  {totalItemCount} item{totalItemCount !== 1 ? 's' : ''}
+                </span>
+              </div>
             </div>
+
+            {order.stage === 'PICK' && !pickProgress.canMoveToPack && (
+              <div className="px-4 sm:px-5 py-2.5 bg-amber-50/80 dark:bg-amber-950/25 border-b border-amber-200/80 dark:border-amber-500/20 flex items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-300">
+                <span className="font-semibold">
+                  Pick all {pickProgress.totalItems} items below before moving this multi-item order to Pack.
+                </span>
+                <span className="font-mono font-bold shrink-0 tabular-nums">
+                  {pickProgress.remainingItems} left
+                </span>
+              </div>
+            )}
 
             {/* Items List */}
             <div className="p-4 sm:p-5 divide-y divide-slate-100 dark:divide-white/5">
-              {lineItems.map((item, idx) => (
-                <div
-                  key={`${item.sku}-${idx}`}
-                  className="py-4 first:pt-0 last:pb-0 flex items-center justify-between gap-3 sm:gap-4"
-                >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    {/* Thumbnail */}
-                    <img
-                      src={
-                        item.image ||
-                        'https://images.unsplash.com/photo-1556905055-8f358a7a47b2?auto=format&fit=crop&w=150&q=80'
-                      }
-                      alt={item.title}
-                      className="h-13 w-13 sm:h-16 sm:w-16 rounded-xl object-cover bg-slate-100 dark:bg-navy-800 border border-slate-200/80 dark:border-white/10 shrink-0"
-                    />
+              {lineItems.map((item, idx) => {
+                const itemKey = item.id || `${item.sku}-${idx}`;
+                const isItemPicked = Boolean(item.isPicked);
+                const isSavingThisItem = pickingItemKey === itemKey;
+                const pickedTooltip = isItemPicked
+                  ? [
+                      item.pickedByStaffName ? `Picked by ${item.pickedByStaffName}` : 'Picked',
+                      item.pickedAt ? formatTimelineDate(item.pickedAt, '') : '',
+                      order.stage === 'PICK' ? 'Click to unpick' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : 'Click to mark item picked & done';
 
-                    <div className="min-w-0 space-y-1">
-                      <h4 className="text-xs sm:text-sm font-bold text-navy-900 dark:text-white truncate">
-                        {item.title}
-                      </h4>
+                return (
+                  <div
+                    key={itemKey}
+                    className="py-4 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      {/* Thumbnail */}
+                      <img
+                        src={
+                          item.image ||
+                          'https://images.unsplash.com/photo-1556905055-8f358a7a47b2?auto=format&fit=crop&w=150&q=80'
+                        }
+                        alt={item.title}
+                        className="h-13 w-13 sm:h-16 sm:w-16 rounded-xl object-cover bg-slate-100 dark:bg-navy-800 border border-slate-200/80 dark:border-white/10 shrink-0"
+                      />
 
-                      {/* Variant and Bin Pill */}
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 dark:bg-navy-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-white/10">
-                          <span className="h-2 w-2 rounded-full bg-orange-500 shrink-0" />
-                          <span>
-                            {item.color} · {item.size}
+                      <div className="min-w-0 space-y-1">
+                        <h4 className="text-xs sm:text-sm font-bold text-navy-900 dark:text-white truncate">
+                          {item.title}
+                        </h4>
+
+                        {/* Variant and Bin Pill */}
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 dark:bg-navy-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-white/10">
+                            <span className="h-2 w-2 rounded-full bg-orange-500 shrink-0" />
+                            <span>
+                              {item.color} · {item.size}
+                            </span>
                           </span>
-                        </span>
 
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                          <MapPin className="h-3 w-3" />
-                          <span>Bin: {item.bin || 'Unassigned'}</span>
-                        </span>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                            <MapPin className="h-3 w-3" />
+                            <span>Bin: {item.bin || 'Unassigned'}</span>
+                          </span>
+                        </div>
+
+                        <p className="text-[10px] sm:text-[11px] font-mono text-slate-400">
+                          SKU: <span className="font-semibold text-slate-600 dark:text-slate-300">{item.sku}</span>
+                        </p>
+
+                        {isItemPicked && (item.pickedByStaffName || item.pickedAt) && (
+                          <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
+                            {item.pickedByStaffName ? `Picked by ${item.pickedByStaffName}` : 'Picked'}
+                            {item.pickedAt ? ` · ${formatTimelineDate(item.pickedAt, '')}` : ''}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Quantity, Price & Per-Item Pick Control */}
+                    <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-4 shrink-0 pl-16 sm:pl-0">
+                      <div className="text-left sm:text-right shrink-0">
+                        <div className="text-xs sm:text-sm font-bold text-navy-900 dark:text-white tabular-nums">
+                          ৳{(item.unitPrice * item.qty).toLocaleString()}
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-0.5 font-mono tabular-nums">
+                          ৳{item.unitPrice.toLocaleString()} × {item.qty}
+                        </div>
                       </div>
 
-                      <p className="text-[10px] sm:text-[11px] font-mono text-slate-400">
-                        SKU: <span className="font-semibold text-slate-600 dark:text-slate-300">{item.sku}</span>
-                      </p>
-                    </div>
-                  </div>
+                      {order.stage === 'PICK' &&
+                        (isItemPicked ? (
+                          <button
+                            type="button"
+                            disabled={Boolean(pickingItemKey)}
+                            onClick={() => handleToggleItemPicked(item, idx)}
+                            title={pickedTooltip}
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35 font-bold text-xs transition-all cursor-pointer disabled:opacity-60 disabled:cursor-wait min-w-[104px]"
+                          >
+                            {isSavingThisItem ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                            ) : (
+                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            )}
+                            <span>{isSavingThisItem ? 'Saving...' : 'Picked'}</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={Boolean(pickingItemKey)}
+                            onClick={() => handleToggleItemPicked(item, idx)}
+                            title={pickedTooltip}
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 active:scale-95 text-white font-bold text-xs shadow-sm shadow-orange-500/20 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-wait min-w-[104px]"
+                          >
+                            {isSavingThisItem ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                            ) : (
+                              <PackageCheck className="h-3.5 w-3.5 shrink-0" />
+                            )}
+                            <span>{isSavingThisItem ? 'Saving...' : 'Pick / Done'}</span>
+                          </button>
+                        ))}
 
-                  {/* Quantity and Price */}
-                  <div className="text-right shrink-0">
-                    <div className="text-xs sm:text-sm font-bold text-navy-900 dark:text-white">
-                      ৳{(item.unitPrice * item.qty).toLocaleString()}
-                    </div>
-                    <div className="text-[11px] text-slate-400 mt-0.5 font-mono">
-                      ৳{item.unitPrice.toLocaleString()} × {item.qty}
+                      {(order.stage === 'PACK' ||
+                        order.stage === 'DISPATCH' ||
+                        order.stage === 'HANDED_OVER') &&
+                        isItemPicked && (
+                          <span
+                            title={pickedTooltip}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 text-[11px] font-bold"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            <span>Picked</span>
+                          </span>
+                        )}
+
+                      {order.stage === 'WAITING' &&
+                        (isItemPicked ? (
+                          <span
+                            title={pickedTooltip}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 text-[11px] font-bold"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            <span>Picked</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-navy-800 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-white/10 text-[11px] font-semibold">
+                            <Clock className="h-3 w-3 shrink-0" />
+                            <span>Unpicked</span>
+                          </span>
+                        ))}
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Financial Breakdown Table (Exact Merchant OrderDetails style) */}

@@ -12,12 +12,21 @@ import {
   PackageCheck,
   CheckCircle2,
   XCircle,
+  Barcode,
+  ClipboardList,
 } from 'lucide-react';
-import { CourierPartner, OrderStage, WarehousePipelineOrder, formatOrderDate } from '../../types';
+import {
+  CourierPartner,
+  OrderStage,
+  WarehousePipelineOrder,
+  formatOrderDate,
+  getOrderPickProgress,
+} from '../../types';
 import type { StaffProfileDto } from '@fulfillio/contracts';
 
 export interface OrdersMobileCardProps {
   portalMode?: 'admin' | 'worker';
+  isPickTab?: boolean;
   order: WarehousePipelineOrder;
   isSelected: boolean;
   staffOptions?: StaffProfileDto[];
@@ -25,6 +34,7 @@ export interface OrdersMobileCardProps {
   onToggleSelect: (id: string) => void;
   onPreviewMemo: (order: WarehousePipelineOrder) => void;
   onPreviewNote?: (order: WarehousePipelineOrder) => void;
+  onPrintOrderSkuLabel?: (order: WarehousePipelineOrder) => void;
   onInlineCourierChange: (orderId: string, newCourier: CourierPartner) => void;
   onInlineStaffAssign?: (orderId: string, staffId: string | null) => void;
   onClaimOrder?: (order: WarehousePipelineOrder) => void;
@@ -45,11 +55,13 @@ export interface OrdersMobileCardProps {
 
 export function OrdersMobileCard({
   portalMode = 'admin',
+  isPickTab = false,
   order,
   isSelected,
   onToggleSelect,
   onPreviewMemo,
   onPreviewNote,
+  onPrintOrderSkuLabel,
   onInlineCourierChange,
   onMarkWaiting,
   onMarkPicked,
@@ -76,6 +88,7 @@ export function OrdersMobileCard({
     onPreviewMemo(order);
   };
 
+  const pickProgress = getOrderPickProgress(order);
   const hasPersonalNote = Boolean(order.personalNote && order.personalNote.trim().length > 0);
   const hasCourierNote = Boolean(order.courierNote && order.courierNote.trim().length > 0);
 
@@ -132,12 +145,12 @@ export function OrdersMobileCard({
               <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-orange-500/10 text-orange-600 dark:text-orange-400 border border-orange-500/20 tabular-nums">
                 ×{order.qty}
               </span>
-              {order.trackingCode && (
+              {!isPickTab && order.trackingCode && (
                 <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 truncate max-w-[130px]">
                   {order.trackingCode}
                 </span>
               )}
-              {hasPersonalNote && (
+              {!isPickTab && hasPersonalNote && (
                 <span
                   className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-orange-500/10 text-orange-700 dark:text-orange-300 border border-orange-500/25"
                   title={`Personal Note (Inside Parcel): ${order.personalNote}`}
@@ -146,7 +159,7 @@ export function OrdersMobileCard({
                   <span>Personal Note</span>
                 </span>
               )}
-              {hasCourierNote && (
+              {!isPickTab && hasCourierNote && (
                 <span
                   className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/25"
                   title={`Courier Note (Invoice & Rider): ${order.courierNote}`}
@@ -158,15 +171,52 @@ export function OrdersMobileCard({
             </div>
           </div>
 
-          {/* Row 3: Customer, Merchant & Amount */}
-          <div className="flex items-center justify-between text-xs pt-1">
-            <span className="text-slate-600 dark:text-slate-300 font-medium truncate max-w-[180px]">
-              {order.customerName} · <span className="text-slate-400">{order.merchantName}</span>
-            </span>
-            <span className="font-black text-navy-900 dark:text-white tabular-nums">
-              ৳ {order.codAmount.toLocaleString()}
-            </span>
-          </div>
+          {/* Row 3: Pick Progress (Pick Tab) OR Merchant & Memo Code (Pack/Dispatch) */}
+          {isPickTab ? (
+            <div className="flex items-center justify-between gap-2 text-xs pt-1 flex-wrap">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[11px] font-extrabold text-navy-900 dark:text-white tabular-nums">
+                  {pickProgress.totalItems} {pickProgress.totalItems === 1 ? 'Item' : 'Items'}
+                  {pickProgress.totalUnits !== pickProgress.totalItems
+                    ? ` · ${pickProgress.totalUnits} pcs`
+                    : ''}
+                </span>
+                {pickProgress.allPicked ? (
+                  <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                    <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                    <span>All Picked</span>
+                  </span>
+                ) : (
+                  <>
+                    <span
+                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full border tabular-nums ${
+                        pickProgress.pickedItems > 0
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                          : 'bg-slate-100 dark:bg-navy-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10'
+                      }`}
+                    >
+                      {pickProgress.pickedItems} Picked
+                    </span>
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 tabular-nums">
+                      {pickProgress.remainingItems} Left
+                    </span>
+                  </>
+                )}
+              </div>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium truncate max-w-[130px]">
+                {order.merchantName}
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2 text-xs pt-1">
+              <span className="text-slate-600 dark:text-slate-300 font-medium truncate max-w-[180px]">
+                {order.merchantName}
+              </span>
+              <span className="tabular-nums font-bold px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 font-mono text-[10px] shrink-0">
+                {order.memoCode.replace(/^MEMO-?/i, '')}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Right: Stage Badge & Dropdown Arrow */}
@@ -213,16 +263,28 @@ export function OrdersMobileCard({
       {/* 1-Tap Quick Action Strip (Always accessible without expanding in Staff Portal) */}
       {portalMode === 'worker' && !isExpanded && order.stage !== 'CANCELLED' && order.stage !== 'HANDED_OVER' && (
         <div className="px-3.5 pb-3 pt-0 flex items-center gap-2">
-          {order.stage === 'PICK' && (
-            <button
-              type="button"
-              onClick={() => onMarkPicked(order)}
-              className="flex-1 h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition-all cursor-pointer"
-            >
-              <PackageCheck className="w-3.5 h-3.5" />
-              <span>Mark Picked</span>
-            </button>
-          )}
+          {order.stage === 'PICK' &&
+            (isPickTab && !pickProgress.canMoveToPack ? (
+              <button
+                type="button"
+                onClick={handleView}
+                className="flex-1 h-9 px-3 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition-all cursor-pointer"
+              >
+                <ClipboardList className="w-3.5 h-3.5" />
+                <span>
+                  Pick Items ({pickProgress.pickedItems}/{pickProgress.totalItems})
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onMarkPicked(order)}
+                className="flex-1 h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition-all cursor-pointer"
+              >
+                <PackageCheck className="w-3.5 h-3.5" />
+                <span>Mark Picked</span>
+              </button>
+            ))}
           {order.stage === 'WAITING' && (
             <button
               type="button"
@@ -301,19 +363,51 @@ export function OrdersMobileCard({
       {/* Expanded Details */}
       {isExpanded && (
         <div className="px-4 pb-4 pt-2 border-t border-slate-100 dark:border-white/5 space-y-3 text-xs bg-slate-50/50 dark:bg-navy-950/50">
-          {/* Customer info */}
-          <div className="space-y-1">
-            <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-              Customer Details
-            </span>
-            <div className="font-semibold text-navy-900 dark:text-white">
-              {order.customerName} ({order.customerPhone})
+          {/* Notes (Pack/Dispatch) OR Pick Items Summary (Pick Tab) */}
+          {isPickTab ? (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
+                  Pick Progress
+                </span>
+                <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                  {order.merchantCode} · {order.merchantName}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-xs font-extrabold text-navy-900 dark:text-white tabular-nums">
+                  {pickProgress.totalItems} {pickProgress.totalItems === 1 ? 'Item' : 'Items'} ({pickProgress.totalUnits} pcs)
+                </span>
+                {pickProgress.allPicked ? (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                    <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                    <span>All Picked</span>
+                  </span>
+                ) : (
+                  <>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 tabular-nums">
+                      {pickProgress.pickedItems} Picked
+                    </span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 tabular-nums">
+                      {pickProgress.remainingItems} Left
+                    </span>
+                  </>
+                )}
+              </div>
+              {!pickProgress.canMoveToPack && (
+                <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                  Multi-item order: pick all items inside Order Details before moving to Pack.
+                </p>
+              )}
+              {pickProgress.isSingleItem && !pickProgress.allPicked && (
+                <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                  Single-item order: Direct Pack OK without opening details.
+                </p>
+              )}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">
-              {order.customerAddress || order.city}
-            </div>
-            {(hasPersonalNote || hasCourierNote) && (
-              <div className="space-y-1.5 pt-1.5">
+          ) : (
+            (hasPersonalNote || hasCourierNote) && (
+              <div className="space-y-1.5">
                 {hasPersonalNote && (
                   <div className="rounded-lg bg-orange-500/10 border border-orange-500/25 px-2.5 py-1.5 text-[11px] text-orange-800 dark:text-orange-200">
                     <span className="font-bold uppercase text-[10px] tracking-wider block text-orange-700 dark:text-orange-300">
@@ -331,8 +425,8 @@ export function OrdersMobileCard({
                   </div>
                 )}
               </div>
-            )}
-          </div>
+            )
+          )}
 
           {/* Staff Handling Audit */}
           {(order.pickedByStaffName || order.packedByStaffName || order.dispatchedByStaffName) && (
@@ -385,33 +479,73 @@ export function OrdersMobileCard({
               )}
             </div>
 
-            <div>
-              <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider block">
-                Memo
-              </span>
-              <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400 block mt-1">
-                {order.memoCode}
-              </span>
-              {order.stage === 'WAITING' && (
-                <span className="text-[10px] text-amber-700 dark:text-amber-300 block truncate mt-0.5">
-                  {order.holdReason || 'Awaiting merchant stock delivery'}
+            {!isPickTab ? (
+              <div>
+                <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider block">
+                  Memo
                 </span>
-              )}
-            </div>
+                <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400 block mt-1">
+                  {order.memoCode}
+                </span>
+                {order.stage === 'WAITING' && (
+                  <span className="text-[10px] text-amber-700 dark:text-amber-300 block truncate mt-0.5">
+                    {order.holdReason || 'Awaiting merchant stock delivery'}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <div>
+                <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider block">
+                  Bin Location
+                </span>
+                <span className="font-mono font-bold text-amber-700 dark:text-amber-300 block mt-1">
+                  {order.bin || 'No Bin'}
+                </span>
+                {order.stage === 'WAITING' && (
+                  <span className="text-[10px] text-amber-700 dark:text-amber-300 block truncate mt-0.5">
+                    {order.holdReason || 'Awaiting merchant stock delivery'}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Stage-Scoped Pipeline Action Pills */}
           <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-200/50 dark:border-white/5">
             {order.stage === 'PICK' && (
               <>
-                <button
-                  type="button"
-                  onClick={() => onMarkPicked(order)}
-                  className="px-2.5 py-1 rounded-lg bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                >
-                  <PackageCheck className="w-3 h-3" />
-                  <span>Mark Picked → Pack</span>
-                </button>
+                {isPickTab && !pickProgress.canMoveToPack ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleView}
+                      className="px-2.5 py-1 rounded-lg bg-orange-600 hover:bg-orange-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <ClipboardList className="w-3 h-3" />
+                      <span>Pick Items (Details)</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled
+                      title={`Pick all items first (${pickProgress.pickedItems}/${pickProgress.totalItems})`}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-navy-800 text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-white/10 text-[11px] font-bold flex items-center gap-1 cursor-not-allowed opacity-70"
+                    >
+                      <PackageCheck className="w-3 h-3" />
+                      <span>
+                        Mark Picked ({pickProgress.pickedItems}/{pickProgress.totalItems})
+                      </span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onMarkPicked(order)}
+                    className="px-2.5 py-1 rounded-lg bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <PackageCheck className="w-3 h-3" />
+                    <span>Mark Picked → Pack</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onMarkWaiting(order)}
@@ -505,30 +639,54 @@ export function OrdersMobileCard({
             <button
               type="button"
               onClick={handleView}
-              className="flex-1 py-2 px-3 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm"
+              className="flex-1 py-2 px-3 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
             >
-              <Eye className="w-3.5 h-3.5" />
-              <span>View Details</span>
+              {isPickTab && !pickProgress.canMoveToPack ? (
+                <>
+                  <ClipboardList className="w-3.5 h-3.5" />
+                  <span>Pick Items (Details)</span>
+                </>
+              ) : (
+                <>
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>View Details</span>
+                </>
+              )}
             </button>
 
-            <button
-              type="button"
-              onClick={handlePrintMemo}
-              className="py-2 px-3 rounded-xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:bg-slate-100 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-              <span>Print Memo</span>
-            </button>
+            {isPickTab ? (
+              onPrintOrderSkuLabel && (
+                <button
+                  type="button"
+                  onClick={() => onPrintOrderSkuLabel(order)}
+                  className="py-2 px-3 rounded-xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-navy-800 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Barcode className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400" />
+                  <span>Print Order &amp; SKU</span>
+                </button>
+              )
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={handlePrintMemo}
+                  className="py-2 px-3 rounded-xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:bg-slate-100 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <span>Print Memo</span>
+                </button>
 
-            {onPreviewNote && hasPersonalNote && (
-              <button
-                type="button"
-                onClick={() => onPreviewNote(order)}
-                className="py-2 px-3 rounded-xl bg-orange-500/10 dark:bg-orange-500/15 border border-orange-500/30 text-orange-700 dark:text-orange-300 hover:bg-orange-500/20 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Feather className="w-3.5 h-3.5" />
-                <span>Print Personal Note</span>
-              </button>
+                {onPreviewNote && hasPersonalNote && (
+                  <button
+                    type="button"
+                    onClick={() => onPreviewNote(order)}
+                    className="py-2 px-3 rounded-xl bg-orange-500/10 dark:bg-orange-500/15 border border-orange-500/30 text-orange-700 dark:text-orange-300 hover:bg-orange-500/20 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Feather className="w-3.5 h-3.5" />
+                    <span>Print Personal Note</span>
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>

@@ -33,6 +33,7 @@ export interface OrdersPickTabProps {
   // Action callbacks
   onPreviewMemo: (order: WarehousePipelineOrder) => void;
   onPreviewNote?: (order: WarehousePipelineOrder) => void;
+  onPrintOrderSkuLabel?: (order: WarehousePipelineOrder) => void;
   onInlineCourierChange: (orderId: string, newCourier: CourierPartner) => void;
   onInlineStaffAssign?: (orderId: string, staffId: string | null) => void;
   onAssignStaffModal?: (order: WarehousePipelineOrder) => void;
@@ -74,6 +75,7 @@ export function OrdersPickTab({
   onPageChange,
   onPreviewMemo,
   onPreviewNote,
+  onPrintOrderSkuLabel,
   onInlineCourierChange,
   onInlineStaffAssign,
   onAssignStaffModal,
@@ -200,6 +202,7 @@ export function OrdersPickTab({
       {/* Orders Table Card with Integrated Header & Footer */}
       <OrdersTableCard
         portalMode={portalMode}
+        tableMode="pick"
         orders={orders}
         selectedIds={selectedIds}
         staffOptions={staffOptions}
@@ -222,6 +225,7 @@ export function OrdersPickTab({
         }
         onPreviewMemo={onPreviewMemo}
         onPreviewNote={onPreviewNote}
+        onPrintOrderSkuLabel={onPrintOrderSkuLabel}
         onInlineCourierChange={onInlineCourierChange}
         onInlineStaffAssign={onInlineStaffAssign}
         onAssignStaffModal={onAssignStaffModal}
