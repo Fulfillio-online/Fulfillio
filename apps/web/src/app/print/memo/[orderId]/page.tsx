@@ -33,8 +33,9 @@ import {
   getStoredMerchantMemosForCode,
   convertMerchantOrderToWarehouse,
 } from '@/lib/warehouseSync';
+import { getApiBaseUrl } from '@/lib/api/baseUrl';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
+const API_BASE = getApiBaseUrl();
 
 function buildStickerItemsFromOrder(order: WarehousePipelineOrder): ThermalStickerItem[] {
   if (order.items && order.items.length > 0) {

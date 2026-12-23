@@ -1676,6 +1676,12 @@ function mapCategoryToAdmin(
 function normalizeFullSku(sku: string, merchantCode: string): { shortSku: string; fullSku: string } {
   const cleanCode = (merchantCode || '').trim().toUpperCase();
   const cleanSku = (sku || 'SKU-001').trim().toUpperCase();
+  if (!cleanCode) {
+    return {
+      shortSku: cleanSku,
+      fullSku: cleanSku,
+    };
+  }
   if (cleanSku.startsWith(`${cleanCode}-`)) {
     return {
       shortSku: cleanSku.slice(cleanCode.length + 1),
@@ -2284,7 +2290,7 @@ export function convertMerchantOrderToWarehouse(
     productTitle: cleanPrimaryTitle,
     productImage:
       orderItems[0]?.image || primaryLine?.imageUrl || primaryProduct?.imageUrl || PRESET_THUMBNAILS[0]?.url || '',
-    bin: orderItems[0]?.bin || primaryProduct?.bin?.split('-').slice(0, 3).join('-') || 'A-01-02',
+    bin: orderItems[0]?.bin || primaryProduct?.bin?.split('-').slice(0, 3).join('-') || 'Unassigned',
     color: orderItems[0]?.color || color,
     size: orderItems[0]?.size || size,
     sku: orderItems[0]?.sku || fullSku,
@@ -2293,7 +2299,7 @@ export function convertMerchantOrderToWarehouse(
     items: orderItems,
     memoCode: order.memoCode || 'MEMO-DEFAULT',
     resellerName: matchedMemo?.resellerName || merchantName,
-    resellerPhone: matchedMemo?.phone || profile.phone || '01712-345678',
+    resellerPhone: matchedMemo?.phone || profile.phone || '',
     resellerEmail: (matchedMemo as { email?: string } | undefined)?.email || profile.email || undefined,
     resellerAddress: matchedMemo?.address || profile.location || 'Dhaka, Bangladesh',
     resellerLogo: matchedMemo?.logoUrl || profile.logoUrl,
@@ -2367,7 +2373,6 @@ export function syncAdminOrdersToMerchant(adminOrders: WarehousePipelineOrder[])
       const storageKey = getMerchantOrdersKey(code);
       const rawExisting = localStorage.getItem(storageKey);
       if (
-        code !== 'MC-101' &&
         rawExisting === null &&
         !adminOrders.some((ao) => ao.merchantCode.toUpperCase() === code)
       ) {

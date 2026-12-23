@@ -28,6 +28,9 @@ export function getApiBaseUrl(): string {
     if (internal) {
       return internal.replace(/\/+$/, '');
     }
+    if (process.env.NODE_ENV === 'production') {
+      return 'https://api.fulfillio.online/api';
+    }
   }
 
   return 'http://localhost:4000/api';
