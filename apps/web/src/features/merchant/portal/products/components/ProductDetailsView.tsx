@@ -1166,7 +1166,7 @@ export function ProductDetailsView({
       <ProductOrderListSection
         product={product}
         storeName={storeName}
-        merchantCode={merchantCode || 'MC-101'}
+        merchantCode={merchantCode || ''}
         memos={memos || []}
         hideQuickAddForm={true}
         onCreateOrder={onCreateOrder}

@@ -29,8 +29,9 @@ import { ReturnsStockLedgerTab } from './components/ReturnsStockLedgerTab';
 import { QcInspectionModal, QcItemDecisionPayload } from './components/modals/QcInspectionModal';
 import { LogNewReturnModal } from './components/modals/LogNewReturnModal';
 import { authorizedPortalFetch } from '@/lib/warehouseSync';
+import { getApiBaseUrl } from '@/lib/api/baseUrl';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
+const API_BASE = getApiBaseUrl();
 
 export function WarehouseReturnsManager({
   onOpenProducts,
@@ -41,7 +42,7 @@ export function WarehouseReturnsManager({
   const [returnsList, setReturnsList] = useState<WarehouseReturnRecord[]>([]);
   const [cancelledOrders, setCancelledOrders] = useState<CancelledOrderItemRecord[]>([]);
   const [ledgerEntries, setLedgerEntries] = useState<RecoveryLedgerEntry[]>([]);
-  const [availableBins, setAvailableBins] = useState<string[]>(['A-01-01']);
+  const [availableBins, setAvailableBins] = useState<string[]>([]);
   const [merchantsList, setMerchantsList] = useState<Array<{ code: string; name: string }>>([]);
   const [liveProducts] = useState<WarehouseProductItem[]>([]);
   const [scanInput, setScanInput] = useState('');
@@ -103,7 +104,7 @@ export function WarehouseReturnsManager({
               returnTrackingCode: r.returnTrackingCode || null,
               courierStatus: r.courierStatus || null,
               source: r.source || 'COURIER_RTO',
-              merchantCode: r.merchantCode || 'MC-101',
+              merchantCode: r.merchantCode || '',
               merchantName: r.merchantName || 'Merchant',
               productTitle: firstItem.title || 'Returned Product',
               fullSku: firstItem.sku || 'SKU-N/A',
@@ -162,7 +163,7 @@ export function WarehouseReturnsManager({
               referenceId: m.orderId || '—',
               internalOrderId: m.internalOrderId || undefined,
               externalOrderId: m.externalOrderId || undefined,
-              merchantCode: m.merchantCode || 'MC-101',
+              merchantCode: m.merchantCode || '',
               merchantName: m.merchantName || 'Merchant',
               productTitle: m.productTitle || 'Product',
               sku: m.fullSku || 'SKU-N/A',
@@ -197,7 +198,7 @@ export function WarehouseReturnsManager({
         const items = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
         setMerchantsList(
           items.map((m: any) => ({
-            code: m.merchantCode || m.code || 'MC-101',
+            code: m.merchantCode || m.code || '',
             name: m.businessName || m.storeName || m.name || 'Merchant',
           }))
         );

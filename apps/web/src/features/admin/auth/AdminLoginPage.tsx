@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Lock, Eye, EyeOff, AlertCircle, Sun, Moon } from 'lucide-react';
 import { useTheme } from '@/lib/hooks/useTheme';
+import { getApiBaseUrl } from '@/lib/api/baseUrl';
 
 export function AdminLoginPage() {
   const router = useRouter();
@@ -42,7 +43,7 @@ export function AdminLoginPage() {
       return;
     }
 
-    const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
+    const apiBase = getApiBaseUrl();
 
     try {
       const res = await fetch(`${apiBase}/auth/login`, {

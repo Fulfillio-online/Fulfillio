@@ -20,7 +20,7 @@ export function AddProductModal({
   onAddProduct,
 }: AddProductModalProps) {
   const [confirmStep, setConfirmStep] = useState(false);
-  const [formMerchantCode, setFormMerchantCode] = useState('MC-101');
+  const [formMerchantCode, setFormMerchantCode] = useState(MERCHANTS[0]?.code || '');
   const [formTitle, setFormTitle] = useState('');
   const [formCategory] = useState<'Apparel' | 'Footwear' | 'Electronics' | 'Accessories'>('Apparel');
   const [formShortSku, setFormShortSku] = useState('');
@@ -50,7 +50,7 @@ export function AddProductModal({
 
   const handleSave = () => {
     const merchantObj = MERCHANTS.find((m) => m.code === formMerchantCode) ||
-      MERCHANTS[0] || { code: formMerchantCode || 'MC-101', name: formMerchantCode || 'Merchant' };
+      MERCHANTS[0] || { code: formMerchantCode || '', name: formMerchantCode || 'Merchant' };
     const finalBin = formBinCode || bins[0]?.code || 'A-01-02';
 
     const newProd: WarehouseProductItem = {

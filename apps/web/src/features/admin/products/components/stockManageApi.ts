@@ -2,8 +2,9 @@
 
 import type { StockManageRequestRecord } from '@/features/merchant/portal/products/types';
 import { authorizedPortalFetch } from '@/lib/warehouseSync';
+import { getApiBaseUrl } from '@/lib/api/baseUrl';
 
-export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
+export const API_BASE = getApiBaseUrl();
 
 export function mapApiStockManageRequest(r: any): StockManageRequestRecord {
   const changes = r.requestedChanges || {};

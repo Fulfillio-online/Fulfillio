@@ -68,7 +68,7 @@ export function ThermalStickerModal({
   product,
   isOpen,
   onClose,
-  merchantCode = 'MC-101',
+  merchantCode = '',
 }: ThermalStickerModalProps) {
   const [dimension, setDimension] = useState<StickerDimension>('50x30');
   const [showPrice, setShowPrice] = useState(true);

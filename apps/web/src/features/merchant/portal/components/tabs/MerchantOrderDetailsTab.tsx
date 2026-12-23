@@ -16,6 +16,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { authorizedPortalFetch } from '@/lib/warehouseSync';
+import { getApiBaseUrl } from '@/lib/api/baseUrl';
 import { MerchantOrderItem, isOrderCancellable } from '../../types';
 import { OrderItemsCard } from './order-details/OrderItemsCard';
 import { OrderCustomerShippingCard } from './order-details/OrderCustomerShippingCard';
@@ -53,7 +54,7 @@ export function MerchantOrderDetailsTab({
 
   const handleSubmitReturnRequest = async (e: React.FormEvent) => {
     e.preventDefault();
-    const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
+    const apiBase = getApiBaseUrl();
     const targetOrderId = (order.id || order.orderNumber || '').replace(/^#/, '').trim();
     if (!targetOrderId) return;
     setIsSubmittingReturn(true);

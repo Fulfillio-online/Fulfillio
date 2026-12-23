@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Store, Plus, ChevronRight, ChevronLeft, PackageOpen, ShoppingCart } from 'lucide-react';
 import { MerchantOrderItem, MerchantProductItem } from '../types';
 import { useMerchant } from '../MerchantContext';
+import { getApiBaseUrl } from '@/lib/api/baseUrl';
 import {
   ProductFilterTab,
   ProductSortOption,
@@ -723,7 +724,7 @@ export function MerchantProductsTab({
             await requestEditAccess(productId, reason);
           } else {
             try {
-              const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
+              const apiBase = getApiBaseUrl();
               await authorizedPortalFetch(`${apiBase}/inventory/products/${productId}/request-edit`, {
                 portal: 'merchant',
                 method: 'POST',

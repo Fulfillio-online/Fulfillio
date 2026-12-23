@@ -85,6 +85,7 @@ import {
   getStoredMerchantProductsForCode,
   getStoredMerchantMemosForCode,
   getStoredMerchantProfileForCode,
+  getStoredMerchantDirectory,
   getStoredAdminProducts,
   fetchOrderByIdFromDatabase,
   pickOrderItemInDatabase,
@@ -155,7 +156,7 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
       preferLiveCatalog = false,
     ): WarehousePipelineOrder => {
       const adminProds = getStoredAdminProducts();
-      const mProds = getStoredMerchantProductsForCode(target.merchantCode || 'MC-101');
+      const mProds = target.merchantCode ? getStoredMerchantProductsForCode(target.merchantCode) : [];
       const resolveBin = (sku?: string, title?: string, currentBin?: string) => {
         const cleanSku = String(sku || '').trim().toUpperCase();
         const cleanTitle = String(title || '')
@@ -245,7 +246,9 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
         );
 
         // 3. Cross-reference Merchant Orders to ensure multi-item/multi-variant & bin integrity
-        const merchantCodes = ['MC-101', 'MC-102', 'MC-103', 'MC-104', 'MC-107'];
+        const merchantCodes = getStoredMerchantDirectory()
+          .map((m) => m.merchantCode)
+          .filter(Boolean);
         for (const code of merchantCodes) {
           const merchantOrders = getStoredMerchantOrdersForCode(code);
           const matchedMerchantOrder = merchantOrders.find(
@@ -318,7 +321,7 @@ export function OrderDetailsView({ orderId, portalMode = 'admin' }: OrderDetails
       } catch (e) {
         console.error('Failed to load order details:', e);
         if (!cancelled) {
-          setOrder(INITIAL_PIPELINE_ORDERS[0]);
+          setOrder(null);
         }
       } finally {
         if (!cancelled) {

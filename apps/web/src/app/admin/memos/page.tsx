@@ -13,8 +13,9 @@ import {
 } from '@/lib/printUtils';
 import { authorizedPortalFetch, SyncedAdminMemoItem } from '@/lib/warehouseSync';
 import { sanitizeSafeMediaSrc } from '@/lib/urlSafety';
+import { getApiBaseUrl } from '@/lib/api/baseUrl';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
+const API_BASE = getApiBaseUrl();
 
 function formatPaperSizeLabel(raw?: string): string {
   const upper = String(raw || '').trim().toUpperCase();

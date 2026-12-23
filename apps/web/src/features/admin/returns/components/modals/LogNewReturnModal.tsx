@@ -18,25 +18,30 @@ export function LogNewReturnModal({
   onLogReturn,
   liveProducts,
 }: LogNewReturnModalProps) {
-  const [orderId, setOrderId] = useState('ORD-9849');
-  const [trackingCode, setTrackingCode] = useState('SF-8842910');
+  const [orderId, setOrderId] = useState('');
+  const [trackingCode, setTrackingCode] = useState('');
   const [courier, setCourier] = useState<'Steadfast' | 'Pathao' | 'RedX'>('Steadfast');
-  const [selectedSku, setSelectedSku] = useState(
-    liveProducts[0]?.fullSku || 'MC-101-HOODIE-BLK-XL'
-  );
+  const [selectedSku, setSelectedSku] = useState(liveProducts[0]?.fullSku || '');
   const [qty, setQty] = useState('1');
-  const [reason, setReason] = useState('Customer unreachable on phone');
+  const [reason, setReason] = useState('');
+
+  React.useEffect(() => {
+    if (liveProducts.length > 0 && !selectedSku) {
+      setSelectedSku(liveProducts[0].fullSku);
+    }
+  }, [liveProducts, selectedSku]);
 
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedSku) return;
     const product = liveProducts.find((p) => p.fullSku === selectedSku);
-    const merchantCode = product?.merchantCode || 'MC-101';
-    const merchantName = product?.merchantName || "Sabbir's Store";
+    const merchantCode = product?.merchantCode || '';
+    const merchantName = product?.merchantName || 'Merchant';
     const productTitle = product?.title || 'Returned Warehouse Item';
-    const targetBin = product?.binCode || 'A-01-02';
-    const currentStock = product?.stock || 50;
+    const targetBin = product?.binCode || '';
+    const currentStock = product?.stock || 0;
 
     const newRecord: WarehouseReturnRecord = {
       id: `RTO-${Math.floor(500 + Math.random() * 500)}`,
@@ -136,11 +141,15 @@ export function LogNewReturnModal({
               onChange={(e) => setSelectedSku(e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-navy-800 dark:text-white tabular-nums text-xs"
             >
-              {liveProducts.map((p) => (
-                <option key={p.id} value={p.fullSku}>
-                  {p.fullSku} — {p.title} ({p.color} / {p.size})
-                </option>
-              ))}
+              {liveProducts.length === 0 ? (
+                <option value="">No warehouse products available yet</option>
+              ) : (
+                liveProducts.map((p) => (
+                  <option key={p.id} value={p.fullSku}>
+                    {p.fullSku} — {p.title} ({p.color} / {p.size})
+                  </option>
+                ))
+              )}
             </select>
           </div>
 
@@ -165,7 +174,8 @@ export function LogNewReturnModal({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold cursor-pointer"
+              disabled={!selectedSku}
+              className="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold cursor-pointer"
             >
               Log Return Parcel
             </button>

@@ -9,6 +9,7 @@ import {
   runIsolatedInvoicePrint,
   saveMemoPrintFormat,
 } from '@/lib/printUtils';
+import { getApiBaseUrl } from '@/lib/api/baseUrl';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -896,7 +897,7 @@ export function OrdersPipelineManager({
           : o
       )
     );
-    const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
+    const API_BASE = getApiBaseUrl();
     authorizedPortalFetch(`${API_BASE}/orders/${encodeURIComponent(orderId)}/courier`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },

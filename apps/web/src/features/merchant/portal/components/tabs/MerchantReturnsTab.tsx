@@ -33,7 +33,8 @@ import {
   RecoveryLedgerEntry,
 } from '@/features/admin/returns/types';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
+import { getApiBaseUrl } from '@/lib/api/baseUrl';
+const API_BASE = getApiBaseUrl();
 
 interface MerchantReturnsTabProps {
   profile: MerchantProfileData;
@@ -58,10 +59,11 @@ export function MerchantReturnsTab({
   const [cancelledOrders, setCancelledOrders] = useState<CancelledOrderItemRecord[]>([]);
   const [ledgerEntries, setLedgerEntries] = useState<RecoveryLedgerEntry[]>([]);
 
-  const merchantCode = profile.merchantCode || 'MC-101';
+  const merchantCode = profile.merchantCode || '';
 
   // Load live data directly from Neon PostgreSQL strictly for this merchant
   useEffect(() => {
+    if (!merchantCode) return;
     const syncData = async () => {
       try {
         const qs = `merchantCode=${encodeURIComponent(merchantCode)}`;

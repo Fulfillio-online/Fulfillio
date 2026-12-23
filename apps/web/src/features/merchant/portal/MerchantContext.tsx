@@ -11,6 +11,7 @@ import React, {
   ReactNode,
 } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { getApiBaseUrl } from '@/lib/api/baseUrl';
 import {
   MerchantAsnRecord,
   MerchantOrderItem,
@@ -937,7 +938,7 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
     if (!target) return false;
 
     try {
-      const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
+      const apiBase = getApiBaseUrl();
       const res = await authorizedPortalFetch(`${apiBase}/inventory/products/${productId}/request-edit`, {
         portal: 'merchant',
         method: 'POST',

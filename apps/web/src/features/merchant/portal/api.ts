@@ -1,4 +1,5 @@
 ﻿import { authorizedPortalFetch, getActiveMerchantSession } from '@/lib/warehouseSync';
+import { getApiBaseUrl } from '@/lib/api/baseUrl';
 import { buildCourierTrackingLink } from '@fulfillio/contracts';
 import {
   extractPendingEditFromApiProduct,
@@ -25,7 +26,7 @@ import {
   TestWebhookPingResponseDto,
 } from './types';
 
-const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
+const API_BASE = getApiBaseUrl();
 
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {

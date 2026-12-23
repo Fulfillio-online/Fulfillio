@@ -1,6 +1,7 @@
 ﻿'use client';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
+import { getApiBaseUrl } from '@/lib/api/baseUrl';
+const API_BASE = getApiBaseUrl();
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -273,7 +274,7 @@ export function useMerchantDirectory() {
               storeName: m.businessName,
               ownerName: m.ownerName || m.users?.[0]?.name || 'Store Owner',
               email: m.email,
-              phone: m.phone || '01700-000000',
+              phone: m.phone || '',
               location: m.location || 'Dhaka, Bangladesh',
               personalAddress: m.personalAddress || '',
               kycData: m.kycData || undefined,

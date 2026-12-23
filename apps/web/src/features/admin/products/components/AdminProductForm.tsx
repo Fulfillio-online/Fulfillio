@@ -26,6 +26,7 @@ import {
   syncAdminProductsToMerchant,
   authorizedPortalFetch,
 } from '@/lib/warehouseSync';
+import { getApiBaseUrl } from '@/lib/api/baseUrl';
 import { MerchantRecord } from '@/features/admin/merchants/types';
 
 export function AdminProductForm() {
@@ -38,13 +39,13 @@ export function AdminProductForm() {
 
   // Merchants & Bins
   const [merchants, setMerchants] = useState<MerchantRecord[]>([]);
-  const [selectedMerchantCode, setSelectedMerchantCode] = useState<string>('MC-101');
+  const [selectedMerchantCode, setSelectedMerchantCode] = useState<string>('');
   const [bins, setBins] = useState<WarehouseBin[]>(INITIAL_BINS);
-  const [selectedBin, setSelectedBin] = useState<string>('A-01-01');
+  const [selectedBin, setSelectedBin] = useState<string>('');
 
   // Basic Information
   const [title, setTitle] = useState('');
-  const [masterSku, setMasterSku] = useState('MC-101-PRD-101');
+  const [masterSku, setMasterSku] = useState('');
   const [category, setCategory] = useState<'Apparel' | 'Footwear' | 'Electronics' | 'Accessories' | 'Beauty' | 'Grocery'>('Apparel');
   const [description, setDescription] = useState('');
   const [declaredValue, setDeclaredValue] = useState<string>('1250');
@@ -388,7 +389,7 @@ export function AdminProductForm() {
     };
 
     try {
-      const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
+      const apiBase = getApiBaseUrl();
       authorizedPortalFetch(`${apiBase}/inventory/products`, {
         portal: 'admin',
         method: 'POST',

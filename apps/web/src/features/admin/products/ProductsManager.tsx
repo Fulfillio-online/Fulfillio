@@ -1,6 +1,7 @@
 'use client';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
+import { getApiBaseUrl } from '@/lib/api/baseUrl';
+const API_BASE = getApiBaseUrl();
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';

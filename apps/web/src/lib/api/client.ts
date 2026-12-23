@@ -5,9 +5,7 @@
  */
 
 import { authorizedPortalFetch } from '@/lib/warehouseSync';
-
-const API_BASE_URL =
-  (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
+import { getApiBaseUrl } from './baseUrl';
 
 export interface ApiFetchOptions extends RequestInit {
   params?: Record<string, string | number | boolean | undefined>;
@@ -30,7 +28,7 @@ export async function fetchApi<T = any>(
 ): Promise<T> {
   const { params, headers, ...rest } = options;
 
-  let url = `${API_BASE_URL}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+  let url = `${getApiBaseUrl()}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
 
   if (params) {
     const query = new URLSearchParams();

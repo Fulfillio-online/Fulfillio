@@ -1,12 +1,16 @@
 /** @type {import('next').NextConfig} */
+const rawPublicApiUrl = process.env.NEXT_PUBLIC_API_URL?.trim() || '';
+const isProd = process.env.NODE_ENV === 'production';
+
 const apiBaseUrl = (
   process.env.INTERNAL_API_URL ||
-  process.env.NEXT_PUBLIC_API_URL ||
+  rawPublicApiUrl ||
   'http://localhost:4000/api'
 ).replace(/\/$/, '');
 
 const publicApiUrl = (
-  process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api'
+  rawPublicApiUrl ||
+  (isProd ? 'https://api.fulfillio.online/api' : 'http://localhost:4000/api')
 ).replace(/\/$/, '');
 
 let publicApiOrigin = '';
@@ -15,8 +19,6 @@ try {
 } catch {
   publicApiOrigin = '';
 }
-
-const isProd = process.env.NODE_ENV === 'production';
 
 const connectSources = Array.from(
   new Set(
@@ -61,9 +63,7 @@ const nextConfig = {
   experimental: {
     optimizePackageImports: ['lucide-react', '@tanstack/react-query', 'recharts'],
   },
-  env: {
-    NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api',
-  },
+  ...(rawPublicApiUrl ? { env: { NEXT_PUBLIC_API_URL: rawPublicApiUrl } } : {}),
   images: {
     formats: ['image/avif', 'image/webp'],
     remotePatterns: [],

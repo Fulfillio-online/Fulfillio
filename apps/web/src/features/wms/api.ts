@@ -1,7 +1,8 @@
 import { WmsOrder, WmsStage } from './types';
 import { authorizedPortalFetch } from '@/lib/warehouseSync';
+import { getApiBaseUrl } from '@/lib/api/baseUrl';
 
-const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
+const API_BASE = getApiBaseUrl();
 
 async function safeFetch<T>(endpoint: string, options: RequestInit = {}): Promise<T | null> {
   try {
@@ -129,7 +130,7 @@ export function mapBackendOrderToWms(order: BackendOrder): WmsOrder {
     id: order.id,
     date: `Today, ${createdDate}`,
     customer: order.customerName || 'Anonymous Customer',
-    phone: order.customerPhone || '01700000000',
+    phone: order.customerPhone || '',
     address: order.customerAddress || 'Dhaka',
     city: order.city || 'Dhaka',
     itemTitle: variant?.product?.title || variant?.title || 'Retail Product',
@@ -139,7 +140,7 @@ export function mapBackendOrderToWms(order: BackendOrder): WmsOrder {
     qty: firstItem?.quantity || 1,
     memoCode: order.memoCode || 'MEMO-DEFAULT',
     memoNote: order.memoBranding?.note?.trim() || undefined,
-    reseller: order.memoBranding?.resellerName || order.merchant?.businessName || 'Urban Threads BD',
+    reseller: order.memoBranding?.resellerName || order.merchant?.businessName || 'Fulfillio Merchant',
     courier: courierFormatted,
     amount: Number(order.totalAmount || 0),
     stage,

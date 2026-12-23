@@ -13,8 +13,9 @@ import {
 import { WarehouseBinsTab } from '@/features/admin/products/components/tabs/WarehouseBinsTab';
 import { CreateBinModal } from '@/features/admin/products/components/modals/CreateBinModal';
 import { authorizedPortalFetch } from '@/lib/warehouseSync';
+import { getApiBaseUrl } from '@/lib/api/baseUrl';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
+const API_BASE = getApiBaseUrl();
 
 export function WarehouseBinsManager() {
   const [bins, setBins] = useState<WarehouseBin[]>(INITIAL_BINS);

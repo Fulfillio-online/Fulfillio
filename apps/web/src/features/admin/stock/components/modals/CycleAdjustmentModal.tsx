@@ -22,9 +22,7 @@ export function CycleAdjustmentModal({
   products,
   onApplyAdjustment,
 }: CycleAdjustmentModalProps) {
-  const [selectedSku, setSelectedSku] = useState(
-    products[0]?.fullSku || 'MC-101-HOODIE-BLK-XL'
-  );
+  const [selectedSku, setSelectedSku] = useState(products[0]?.fullSku || '');
   const [adjustType, setAdjustType] = useState<
     'CYCLE_SURPLUS' | 'MANUAL_RESTOCK' | 'DAMAGE_WRITEOFF'
   >('CYCLE_SURPLUS');
@@ -43,6 +41,7 @@ export function CycleAdjustmentModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedSku) return;
     const qtyNum = Math.max(1, Number(adjustQty) || 1);
     onApplyAdjustment(selectedSku, adjustType, qtyNum, adjustReason);
     onClose();
@@ -70,11 +69,15 @@ export function CycleAdjustmentModal({
               onChange={(e) => setSelectedSku(e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 text-navy-800 dark:text-white tabular-nums text-xs"
             >
-              {products.map((p) => (
-                <option key={p.id} value={p.fullSku}>
-                  {p.fullSku} (Bin {p.binCode} • Current: {p.stock} pcs)
-                </option>
-              ))}
+              {products.length === 0 ? (
+                <option value="">No products available yet</option>
+              ) : (
+                products.map((p) => (
+                  <option key={p.id} value={p.fullSku}>
+                    {p.fullSku} (Bin {p.binCode} • Current: {p.stock} pcs)
+                  </option>
+                ))
+              )}
             </select>
           </div>
 
@@ -125,7 +128,8 @@ export function CycleAdjustmentModal({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold cursor-pointer"
+              disabled={!selectedSku}
+              className="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold cursor-pointer"
             >
               Confirm Adjustment
             </button>

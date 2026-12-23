@@ -21,26 +21,6 @@ const POPULAR_COLORS = [
 
 const POPULAR_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', 'Free Size'];
 
-const DEFAULT_FALLBACK_PRODUCT: CatalogProductItem = {
-  sku: 'MC-101-HOODIE-BLK-XL',
-  title: 'Heavyweight Winter Fleece Hoodie',
-  price: 1650,
-  merchantCode: 'MC-101',
-  merchantName: "Sabbir's Store",
-  productImage: '',
-  bin: 'A-01-02',
-  color: 'Black',
-  size: 'XL',
-  stock: 42,
-};
-
-const DEFAULT_FALLBACK_MEMO: ResellerMemoItem = {
-  code: 'MEMO-DEFAULT',
-  resellerName: "Sabbir's Store Official",
-  phone: '+880 1711-234567',
-  address: 'Gulshan-1, Dhaka',
-};
-
 interface CreateOrderModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -55,26 +35,18 @@ export function CreateOrderModal({
   onCreateOrder,
 }: CreateOrderModalProps) {
   const memoList: ResellerMemoItem[] = useMemo(() => {
-    if (Array.isArray(RESELLER_MEMOS) && RESELLER_MEMOS.length > 0) {
-      return RESELLER_MEMOS;
-    }
-    return [DEFAULT_FALLBACK_MEMO];
+    return Array.isArray(RESELLER_MEMOS) ? RESELLER_MEMOS : [];
   }, []);
 
   const [availableProducts, setAvailableProducts] = useState<CatalogProductItem[]>(() => {
-    if (Array.isArray(PRODUCT_CATALOG) && PRODUCT_CATALOG.length > 0) {
-      return PRODUCT_CATALOG;
-    }
-    return [DEFAULT_FALLBACK_PRODUCT];
+    return Array.isArray(PRODUCT_CATALOG) ? PRODUCT_CATALOG : [];
   });
 
   const [newCustomerName, setNewCustomerName] = useState('');
   const [newCustomerPhone, setNewCustomerPhone] = useState('');
   const [newCustomerAddress, setNewCustomerAddress] = useState('');
   const [newCity, setNewCity] = useState('Dhaka');
-  const [newSku, setNewSku] = useState(
-    (PRODUCT_CATALOG && PRODUCT_CATALOG[0]?.sku) || DEFAULT_FALLBACK_PRODUCT.sku
-  );
+  const [newSku, setNewSku] = useState(PRODUCT_CATALOG?.[0]?.sku || '');
   const [newColor, setNewColor] = useState('Red');
   const [newSize, setNewSize] = useState('XXL');
   const [newQty, setNewQty] = useState(1);
@@ -96,27 +68,22 @@ export function CreateOrderModal({
           for (const item of parsed) {
             if (item.status === 'PUBLISHED' || item.status === 'ACTIVE' || !item.status) {
               liveItems.push({
-                merchantCode: item.merchantCode || 'MC-101',
-                merchantName: item.merchantName || "Sabbir's Store",
+                merchantCode: item.merchantCode || '',
+                merchantName: item.merchantName || 'Merchant',
                 title: item.title || item.name || 'Warehouse Product',
                 productImage: item.thumbnail || item.productImage || '',
-                bin: item.bin || 'A-01-01',
+                bin: item.bin || 'Unassigned',
                 color: item.color || 'Black',
                 size: item.size || 'XL',
                 sku: item.sku || `SKU-${item.id || Math.random().toString(36).slice(2, 6)}`,
-                price: Number(item.price) || 1200,
-                stock: Number(item.stock) || Number(item.availableStock) || 10,
+                price: Number(item.price) || 0,
+                stock: Number(item.stock) || Number(item.availableStock) || 0,
               });
             }
           }
           if (liveItems.length > 0) {
-            const combined = [...liveItems];
-            for (const base of (PRODUCT_CATALOG || [])) {
-              if (!combined.some((c) => c.sku === base.sku)) {
-                combined.push(base);
-              }
-            }
-            setAvailableProducts(combined);
+            setAvailableProducts(liveItems);
+            setNewSku((prev) => prev || liveItems[0].sku);
           }
         }
       }
@@ -126,11 +93,7 @@ export function CreateOrderModal({
   }, []);
 
   const selectedProduct = useMemo(() => {
-    return (
-      availableProducts.find((p) => p.sku === newSku) ||
-      availableProducts[0] ||
-      DEFAULT_FALLBACK_PRODUCT
-    );
+    return availableProducts.find((p) => p.sku === newSku) || availableProducts[0] || null;
   }, [availableProducts, newSku]);
 
   // Sync color/size when sku selection changes
@@ -141,27 +104,30 @@ export function CreateOrderModal({
     }
   }, [selectedProduct]);
 
-  const [newUnitPrice, setNewUnitPrice] = useState<number | ''>(selectedProduct.price);
+  const [newUnitPrice, setNewUnitPrice] = useState<number | ''>(selectedProduct?.price ?? 0);
 
   useEffect(() => {
-    setNewUnitPrice(selectedProduct.price);
-  }, [selectedProduct.sku, selectedProduct.price]);
+    setNewUnitPrice(selectedProduct?.price ?? 0);
+  }, [selectedProduct?.sku, selectedProduct?.price]);
 
-  const effectivePrice = typeof newUnitPrice === 'number' ? newUnitPrice : selectedProduct.price;
+  const effectivePrice = typeof newUnitPrice === 'number' ? newUnitPrice : (selectedProduct?.price ?? 0);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submittingRef.current) return;
-    if (!newCustomerName.trim() || !newCustomerPhone.trim() || !newCustomerAddress.trim()) {
+    if (!selectedProduct || !newCustomerName.trim() || !newCustomerPhone.trim() || !newCustomerAddress.trim()) {
       return;
     }
     submittingRef.current = true;
     setIsSubmitting(true);
     try {
       const product = selectedProduct;
-      const memo = memoList.find((m) => m.code === newMemoCode) ||
-        memoList[0] ||
-        DEFAULT_FALLBACK_MEMO;
+      const memo = memoList.find((m) => m.code === newMemoCode) || {
+        code: newMemoCode || 'MEMO-DEFAULT',
+        resellerName: product.merchantName || 'Merchant',
+        phone: '',
+        address: '',
+      };
       const nextOrderNum = 9833 + ordersCount;
 
       const colorCode = newColor.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'RED';
@@ -289,11 +255,15 @@ export function CreateOrderModal({
             aria-label="Product Catalog"
             className="w-full rounded-xl bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-white/10 px-3 py-2 text-navy-800 dark:text-white focus:outline-none focus:border-orange-500 shadow-2xs cursor-pointer"
           >
-            {availableProducts.map((p) => (
-              <option key={p.sku} value={p.sku}>
-                {p.title} ({p.merchantName}) · Bin: {p.bin} · Stock: {p.stock}
-              </option>
-            ))}
+            {availableProducts.length === 0 ? (
+              <option value="">No published catalog products available yet</option>
+            ) : (
+              availableProducts.map((p) => (
+                <option key={p.sku} value={p.sku}>
+                  {p.title} ({p.merchantName}) · Bin: {p.bin} · Stock: {p.stock}
+                </option>
+              ))
+            )}
           </select>
         </div>
 
@@ -473,7 +443,7 @@ export function CreateOrderModal({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || !selectedProduct}
               className="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold cursor-pointer shadow-md shadow-orange-500/20 active:scale-95 transition-all flex items-center gap-2"
             >
               {isSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}

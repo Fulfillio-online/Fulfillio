@@ -40,8 +40,9 @@ import {
   rejectAdminStockWithdrawal,
   authorizedPortalFetch,
 } from '@/lib/warehouseSync';
+import { getApiBaseUrl } from '@/lib/api/baseUrl';
 
-const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
+const API_BASE = getApiBaseUrl();
 
 function isDbUuid(id?: string): boolean {
   return Boolean(id && /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(id.trim()));

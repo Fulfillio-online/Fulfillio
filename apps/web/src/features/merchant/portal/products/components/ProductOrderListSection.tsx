@@ -50,8 +50,8 @@ export function ProductOrderListSection({
 }: ProductOrderListSectionProps) {
   const merchantCtx = useMerchant();
   const effectiveCreateOrder = onCreateOrder || merchantCtx.createOrder;
-  const effectiveStoreName = storeName || merchantCtx.profile.storeName || "Sabbir's Store";
-  const effectiveMerchantCode = merchantCode || merchantCtx.profile.merchantCode || 'MC-101';
+  const effectiveStoreName = storeName || merchantCtx.profile.storeName || 'Merchant';
+  const effectiveMerchantCode = merchantCode || merchantCtx.profile.merchantCode || '';
   const effectiveMemos = memos && memos.length > 0 ? memos : merchantCtx.memoList || [];
   const effectiveToast = onTriggerToast || merchantCtx.showToast;
   // Available colors

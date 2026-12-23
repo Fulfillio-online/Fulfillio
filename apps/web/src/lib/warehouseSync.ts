@@ -88,7 +88,8 @@ export function purgeStalePortalCachesIfNeeded(): boolean {
 
 export type PortalKind = 'admin' | 'merchant' | 'worker';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
+import { getApiBaseUrl } from '@/lib/api/baseUrl';
+const API_BASE = getApiBaseUrl();
 
 export interface ActiveMerchantSession {
   merchantCode: string;
@@ -454,10 +455,10 @@ export function getActiveWorkerSession(): ActiveWorkerSession | null {
     const parsed = JSON.parse(raw);
     if (parsed && (parsed.email || parsed.staffCode || parsed.name)) {
       return {
-        id: parsed.id || parsed.staffCode || 'stf-seed-001',
-        staffCode: parsed.staffCode || 'STF-001',
+        id: parsed.id || parsed.staffCode || '',
+        staffCode: parsed.staffCode || '',
         name: parsed.name || 'Station Operator',
-        email: parsed.email || 'jasim@fulfillio.online',
+        email: parsed.email || '',
         phone: parsed.phone || '',
         role: parsed.role || 'WAREHOUSE_OPERATOR',
         designation: parsed.designation || 'Warehouse Operator',
@@ -1673,7 +1674,7 @@ function mapCategoryToAdmin(
 }
 
 function normalizeFullSku(sku: string, merchantCode: string): { shortSku: string; fullSku: string } {
-  const cleanCode = (merchantCode || 'MC-101').trim().toUpperCase();
+  const cleanCode = (merchantCode || '').trim().toUpperCase();
   const cleanSku = (sku || 'SKU-001').trim().toUpperCase();
   if (cleanSku.startsWith(`${cleanCode}-`)) {
     return {
@@ -1692,8 +1693,8 @@ export function convertMerchantProductToWarehouse(
   profile: MerchantProfileData = INITIAL_MERCHANT_PROFILE,
   status: WarehouseProductItem['status'] = 'PENDING_APPROVAL'
 ): WarehouseProductItem {
-  const merchantCode = (item as any).merchantCode || profile.merchantCode || 'MC-101';
-  const merchantName = (item as any).storeName || profile.storeName || "Sabbir's Store";
+  const merchantCode = (item as any).merchantCode || profile.merchantCode || '';
+  const merchantName = (item as any).storeName || profile.storeName || 'Merchant';
   const { shortSku, fullSku } = normalizeFullSku(item.sku, merchantCode);
 
   const variantParts = (item.variantLabel || '').split('/').map((s) => s.trim());
@@ -1798,7 +1799,7 @@ export function findMatchingMerchantProductForAdmin(
 ): MerchantProductItem | null {
   if (typeof window === 'undefined') return null;
   try {
-    const merchantProducts = getStoredMerchantProductsForCode(adminProd.merchantCode || 'MC-101');
+    const merchantProducts = adminProd.merchantCode ? getStoredMerchantProductsForCode(adminProd.merchantCode) : [];
     return merchantProducts.find((mp) => isMatchingProduct(mp, adminProd)) || null;
   } catch {
     return null;
@@ -1860,7 +1861,6 @@ export function syncAdminProductsToMerchant(
     const directory = getStoredMerchantDirectory();
     const merchantCodes = new Set<string>(
       [
-        'MC-101',
         ...directory.map((m) => (m.merchantCode || '').trim().toUpperCase()),
         ...adminProducts.map((ap) => (ap.merchantCode || '').trim().toUpperCase()),
         ...deletedAdminProducts.map((ap) => (ap.merchantCode || '').trim().toUpperCase()),
@@ -1871,9 +1871,7 @@ export function syncAdminProductsToMerchant(
       if (!code || code === 'UNKNOWN') continue;
       const storageKey = getMerchantProductsKey(code);
       const rawExisting = localStorage.getItem(storageKey);
-      // Only initialize/touch non-MC-101 merchants if they have stored products or matching admin products
       if (
-        code !== 'MC-101' &&
         rawExisting === null &&
         !adminProducts.some((ap) => ap.merchantCode.toUpperCase() === code)
       ) {
@@ -2013,16 +2011,15 @@ export function reconcileAdminProductsWithMerchant(
     });
 
     const directory = getStoredMerchantDirectory();
-    const merchantCodes = new Set<string>([
-      'MC-101',
-      ...directory.map((m) => m.merchantCode.toUpperCase()),
-    ]);
+    const merchantCodes = new Set<string>(
+      directory.map((m) => (m.merchantCode || '').trim().toUpperCase()).filter(Boolean)
+    );
 
     const newlyConverted: WarehouseProductItem[] = [];
 
     for (const code of merchantCodes) {
       const raw = localStorage.getItem(getMerchantProductsKey(code));
-      if (code !== 'MC-101' && raw === null) continue;
+      if (raw === null) continue;
 
       const merchantProducts = getStoredMerchantProductsForCode(code);
       const profile = getStoredMerchantProfileForCode(code);
@@ -2076,8 +2073,8 @@ export function convertMerchantOrderToWarehouse(
   memoList: ResellerMemo[],
   profile: MerchantProfileData = INITIAL_MERCHANT_PROFILE
 ): WarehousePipelineOrder {
-  const merchantCode = profile.merchantCode || 'MC-101';
-  const merchantName = profile.storeName || "Sabbir's Store";
+  const merchantCode = profile.merchantCode || '';
+  const merchantName = profile.storeName || 'Merchant';
   const primaryLine = order.lineItems?.[0];
   const primaryProduct =
     merchantProducts.find((p) => p.id === (primaryLine?.id || order.productId)) ||
@@ -2327,11 +2324,12 @@ export function syncAdminOrdersToMerchant(adminOrders: WarehousePipelineOrder[])
   if (typeof window === 'undefined') return;
   try {
     const directory = getStoredMerchantDirectory();
-    const merchantCodes = new Set<string>([
-      'MC-101',
-      ...directory.map((m) => m.merchantCode.toUpperCase()),
-      ...adminOrders.map((ao) => ao.merchantCode.toUpperCase()),
-    ]);
+    const merchantCodes = new Set<string>(
+      [
+        ...directory.map((m) => (m.merchantCode || '').trim().toUpperCase()),
+        ...adminOrders.map((ao) => (ao.merchantCode || '').trim().toUpperCase()),
+      ].filter(Boolean)
+    );
 
     const stageToStatus: Record<OrderStage, MerchantOrderItem['status']> = {
       PICK: 'PENDING',
@@ -2446,16 +2444,15 @@ export function reconcileAdminOrdersWithMerchant(
   if (typeof window === 'undefined') return adminOrders;
   try {
     const directory = getStoredMerchantDirectory();
-    const merchantCodes = new Set<string>([
-      'MC-101',
-      ...directory.map((m) => m.merchantCode.toUpperCase()),
-    ]);
+    const merchantCodes = new Set<string>(
+      directory.map((m) => (m.merchantCode || '').trim().toUpperCase()).filter(Boolean)
+    );
 
     const newlyConverted: WarehousePipelineOrder[] = [];
 
     for (const code of merchantCodes) {
       const raw = localStorage.getItem(getMerchantOrdersKey(code));
-      if (code !== 'MC-101' && raw === null) continue;
+      if (raw === null) continue;
 
       const merchantOrders = getStoredMerchantOrdersForCode(code);
       const merchantProducts = getStoredMerchantProductsForCode(code);

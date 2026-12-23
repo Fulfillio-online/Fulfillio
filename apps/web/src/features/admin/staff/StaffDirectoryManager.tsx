@@ -204,63 +204,14 @@ export function StaffDirectoryManager() {
   };
 
   const handleSaveStaff = async (payload: CreateStaffDto | UpdateStaffDto, editingId?: string) => {
-    try {
-      if (editingId) {
-        const updated = await staffApi.updateStaff(editingId, payload as UpdateStaffDto);
-        setStaffList((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-        showToast(`Updated profile for ${updated.name} (${updated.staffCode}).`);
-      } else {
-        const created = await staffApi.createStaff(payload as CreateStaffDto);
-        setStaffList((prev) => [...prev, created]);
-        showToast(`Created staff account: ${created.name} (${created.staffCode}).`);
-      }
-    } catch (err: any) {
-      // Offline demo fallback if backend is unreachable (status 0)
-      if (err?.status === 0) {
-        if (editingId) {
-          const updatedList = staffList.map((s) =>
-            s.id === editingId
-              ? {
-                  ...s,
-                  ...(payload as UpdateStaffDto),
-                  updatedAt: new Date().toISOString(),
-                }
-              : s
-          );
-          setStaffList(updatedList);
-          setCachedStaffDirectory(updatedList);
-          showToast('Staff profile updated (local cache).');
-          return;
-        }
-        const createDto = payload as CreateStaffDto;
-        const nextNum = staffList.length + 1;
-        const localStaff: StaffProfileDto = {
-          id: `stf-local-${Date.now()}`,
-          staffCode: createDto.staffCode || `STF-${String(nextNum).padStart(3, '0')}`,
-          name: createDto.name,
-          email: createDto.email,
-          phone: createDto.phone || null,
-          role: createDto.role || ('WAREHOUSE_OPERATOR' as any),
-          designation: createDto.designation || 'Warehouse Operator',
-          department: createDto.department || 'Warehouse Operations',
-          shift: createDto.shift || 'Morning (08:00 - 16:00)',
-          assignedStation: createDto.assignedStation || 'Pack Station 01',
-          assignedZone: createDto.assignedZone || 'All Zones',
-          assignedBins: Array.isArray(createDto.assignedBins) ? createDto.assignedBins : [],
-          workerPin: createDto.workerPin || null,
-          isActive: createDto.isActive !== false,
-          notes: createDto.notes || null,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          stats: { assignedActive: 0, pickedCount: 0, packedCount: 0, dispatchedCount: 0, totalHandled: 0 },
-        };
-        const nextList = [...staffList, localStaff];
-        setStaffList(nextList);
-        setCachedStaffDirectory(nextList);
-        showToast(`Created staff profile: ${localStaff.name} (${localStaff.staffCode}).`);
-        return;
-      }
-      throw err;
+    if (editingId) {
+      const updated = await staffApi.updateStaff(editingId, payload as UpdateStaffDto);
+      setStaffList((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      showToast(`Updated profile for ${updated.name} (${updated.staffCode}).`);
+    } else {
+      const created = await staffApi.createStaff(payload as CreateStaffDto);
+      setStaffList((prev) => [...prev, created]);
+      showToast(`Created staff account: ${created.name} (${created.staffCode}).`);
     }
   };
 
@@ -275,17 +226,8 @@ export function StaffDirectoryManager() {
           ? `${staff.name} (${staff.staffCode}) activated on roster.`
           : `${staff.name} (${staff.staffCode}) suspended.`
       );
-    } catch {
-      const nextList = staffList.map((s) =>
-        s.id === staff.id ? { ...s, isActive: nextActive } : s
-      );
-      setStaffList(nextList);
-      setCachedStaffDirectory(nextList);
-      showToast(
-        nextActive
-          ? `${staff.name} activated.`
-          : `${staff.name} suspended.`
-      );
+    } catch (err: any) {
+      showToast(err?.message || `Failed to update status for ${staff.name}.`, 'error');
     }
   };
 
@@ -303,11 +245,8 @@ export function StaffDirectoryManager() {
       await staffApi.deleteStaff(staff.id);
       setStaffList((prev) => prev.filter((s) => s.id !== staff.id));
       showToast(`Deleted staff profile ${staff.name} (${staff.staffCode}).`);
-    } catch {
-      const nextList = staffList.filter((s) => s.id !== staff.id);
-      setStaffList(nextList);
-      setCachedStaffDirectory(nextList);
-      showToast(`Removed staff profile ${staff.name}.`);
+    } catch (err: any) {
+      showToast(err?.message || `Failed to delete staff profile ${staff.name}.`, 'error');
     }
   };
 
