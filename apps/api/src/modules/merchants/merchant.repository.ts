@@ -1,6 +1,6 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import { MerchantStatus } from '@fulfillio/contracts';
+import { MerchantStatus, UserRole } from '@fulfillio/contracts';
 
 @Injectable()
 export class MerchantRepository {
@@ -145,6 +145,103 @@ export class MerchantRepository {
       where: { id: existing.id },
       data,
     });
+  }
+
+  async updateProfileWithEmail(
+    merchantId: string,
+    merchantData: Record<string, any>,
+    emailChange: { newEmail: string; oldEmail?: string | null; actingUserId?: string },
+  ) {
+    const newEmail = emailChange.newEmail;
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const merchantRoles = [UserRole.MERCHANT, UserRole.RESELLER];
+        let targetUser: { id: string; email: string } | null = null;
+
+        if (emailChange.actingUserId) {
+          targetUser = await tx.user.findFirst({
+            where: {
+              id: emailChange.actingUserId,
+              merchantId,
+              role: { in: merchantRoles },
+            },
+            select: { id: true, email: true },
+          });
+        }
+
+        if (!targetUser && emailChange.oldEmail?.trim()) {
+          targetUser = await tx.user.findFirst({
+            where: {
+              merchantId,
+              role: { in: merchantRoles },
+              email: { equals: emailChange.oldEmail.trim(), mode: 'insensitive' },
+            },
+            select: { id: true, email: true },
+          });
+        }
+
+        if (!targetUser) {
+          targetUser = await tx.user.findFirst({
+            where: {
+              merchantId,
+              role: { in: merchantRoles },
+            },
+            orderBy: { createdAt: 'asc' },
+            select: { id: true, email: true },
+          });
+        }
+
+        const existingMerchantConflict = await tx.merchant.findFirst({
+          where: {
+            email: { equals: newEmail, mode: 'insensitive' },
+            id: { not: merchantId },
+          },
+          select: { id: true },
+        });
+        if (existingMerchantConflict) {
+          throw new ConflictException(
+            `Email '${newEmail}' is already in use by another account.`,
+          );
+        }
+
+        const existingUserConflict = await tx.user.findFirst({
+          where: {
+            email: { equals: newEmail, mode: 'insensitive' },
+            ...(targetUser ? { id: { not: targetUser.id } } : {}),
+          },
+          select: { id: true },
+        });
+        if (existingUserConflict) {
+          throw new ConflictException(
+            `Email '${newEmail}' is already in use by another account.`,
+          );
+        }
+
+        const updatedMerchant = await tx.merchant.update({
+          where: { id: merchantId },
+          data: {
+            ...merchantData,
+            email: newEmail,
+          },
+        });
+
+        if (targetUser) {
+          await tx.user.update({
+            where: { id: targetUser.id },
+            data: { email: newEmail },
+          });
+        }
+
+        return updatedMerchant;
+      });
+    } catch (err: any) {
+      if (err?.code === 'P2002') {
+        throw new ConflictException(
+          `Email '${newEmail}' is already in use by another account.`,
+        );
+      }
+      throw err;
+    }
   }
 
   async getDashboardCounts(merchantId: string) {

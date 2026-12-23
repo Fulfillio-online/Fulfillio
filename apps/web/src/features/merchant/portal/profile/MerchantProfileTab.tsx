@@ -35,15 +35,28 @@ export function MerchantProfileTab({
   const handleSaveProfileDetails = async (updated: {
     ownerName: string;
     storeName: string;
+    email: string;
     phone: string;
     location: string;
     personalAddress?: string;
     logoUrl?: string;
   }) => {
-    const ok = await onUpdateProfile(updated);
+    const normalizedEmail = updated.email.trim().toLowerCase();
+    const emailChanged =
+      normalizedEmail !== (profile.email || '').trim().toLowerCase();
+    const ok = await onUpdateProfile({
+      ...updated,
+      email: normalizedEmail,
+    });
     if (ok !== false) {
-      onTriggerToast('Store profile details updated successfully.');
+      onTriggerToast(
+        emailChanged
+          ? `Profile updated! Your new login email is ${normalizedEmail}.`
+          : 'Store profile details updated successfully.'
+      );
+      return true;
     }
+    return false;
   };
 
   const handleSavePayout = async (updatedAccount: PayoutAccount) => {
@@ -156,6 +169,7 @@ export function MerchantProfileTab({
         initialData={{
           ownerName: profile.ownerName,
           storeName: profile.storeName,
+          email: profile.email || '',
           phone: profile.phone,
           location: profile.location,
           personalAddress: profile.personalAddress || '',

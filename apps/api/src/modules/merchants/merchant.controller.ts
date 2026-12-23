@@ -165,7 +165,11 @@ export class MerchantController {
       req,
       body?.merchantId || body?.merchantCode || merchantCode,
     );
-    return this.merchantService.updateProfile(scopedMerchant, body);
+    return this.merchantService.updateProfile(
+      scopedMerchant,
+      body,
+      req?.user?.sub ? String(req.user.sub) : undefined,
+    );
   }
 
   /**

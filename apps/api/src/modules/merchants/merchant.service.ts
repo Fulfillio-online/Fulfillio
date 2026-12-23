@@ -202,11 +202,21 @@ export class MerchantService {
   /**
    * Update merchant profile, payout account & social channels in PostgreSQL
    */
-  async updateProfile(merchantId: string, data: any) {
+  async updateProfile(merchantId: string, data: any, actingUserId?: string) {
     const existing = await this.merchantRepository.findByIdOrCode(merchantId);
     if (!existing) {
       throw new NotFoundException(`Merchant '${merchantId}' not found`);
     }
+
+    const rawEmail = typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
+    if (
+      data.email !== undefined &&
+      (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail))
+    ) {
+      throw new BadRequestException('Please provide a valid email address.');
+    }
+    const existingEmail = String(existing.email || '').trim().toLowerCase();
+    const emailChanged = Boolean(rawEmail && rawEmail !== existingEmail);
 
     const resolvedBusinessName = data.businessName || data.storeName;
     const rawLogoUrl = data.logoUrl || data.avatarUrl;
@@ -314,7 +324,7 @@ export class MerchantService {
       };
     }
 
-    const updated = await this.merchantRepository.update(existing.id, {
+    const updateData = {
       ...(resolvedBusinessName && { businessName: resolvedBusinessName }),
       ...(data.ownerName && { ownerName: data.ownerName }),
       ...(data.phone && { phone: data.phone }),
@@ -326,7 +336,15 @@ export class MerchantService {
       ...(payoutPayload && { payoutAccount: payoutPayload }),
       ...(kycPayload && { kycData: kycPayload }),
       ...(data.socialChannels && { socialChannels: data.socialChannels }),
-    });
+    };
+
+    const updated = emailChanged
+      ? await this.merchantRepository.updateProfileWithEmail(existing.id, updateData, {
+          newEmail: rawEmail,
+          oldEmail: existing.email,
+          actingUserId,
+        })
+      : await this.merchantRepository.update(existing.id, updateData);
 
     return {
       message: 'Profile updated successfully',

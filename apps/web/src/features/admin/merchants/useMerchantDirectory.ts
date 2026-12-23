@@ -715,6 +715,7 @@ export function useMerchantDirectory() {
         merchantCode: targetIdentifier,
         businessName: updatedMerchant.storeName,
         ownerName: updatedMerchant.ownerName,
+        ...(updatedMerchant.email ? { email: updatedMerchant.email.trim().toLowerCase() } : {}),
         phone: updatedMerchant.phone,
         location: updatedMerchant.location,
         personalAddress: updatedMerchant.personalAddress ?? '',

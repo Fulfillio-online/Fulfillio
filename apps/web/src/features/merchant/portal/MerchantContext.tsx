@@ -32,6 +32,7 @@ import {
 import {
   ActiveMerchantSession,
   getActiveMerchantSession,
+  setActiveMerchantSession,
   getStoredMerchantCategoriesForCode,
   saveMerchantCategoriesForCode,
   authorizedPortalFetch,
@@ -409,12 +410,19 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
         {
           ...updated,
           merchantCode: effectiveCode,
+          ...(updated.email ? { email: updated.email.trim().toLowerCase() } : {}),
           ...(updated.storeName ? { storeName: updated.storeName } : {}),
           ...(normalizedPayout ? { payoutAccount: normalizedPayout } : {}),
         },
         effectiveCode
       );
       queryClient.setQueryData(merchantQueryKeys.profile(effectiveCode), saved);
+      setActiveMerchantSession({
+        merchantCode: saved.merchantCode || effectiveCode,
+        email: saved.email || session.email,
+        storeName: saved.storeName || session.storeName,
+        ownerName: saved.ownerName || session.ownerName,
+      });
       await queryClient.invalidateQueries({
         queryKey: merchantQueryKeys.profile(effectiveCode),
       });
