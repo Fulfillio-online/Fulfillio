@@ -2,6 +2,14 @@ import { PrismaClient } from '@prisma/client';
 import { UserRole, MerchantStatus, OrderStatus, CourierProvider } from '@fulfillio/contracts';
 import * as bcrypt from 'bcrypt';
 
+if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_SEED !== 'true') {
+  console.error(
+    '❌ Refusing to run apps/api/prisma/seed.ts in production (NODE_ENV=production). ' +
+      'Set ALLOW_DEMO_SEED=true explicitly if you truly intend to seed demo data.',
+  );
+  process.exit(1);
+}
+
 const prisma = new PrismaClient();
 
 async function main() {

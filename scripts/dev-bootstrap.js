@@ -26,7 +26,13 @@ function setDatabaseUrl(filePath, newUrl) {
 
 function isLocalUrl(url) {
   if (!url) return true;
-  return url.includes('localhost') || url.includes('127.0.0.1');
+  try {
+    const parsed = new URL(url);
+    const host = (parsed.hostname || '').toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  } catch {
+    return false;
+  }
 }
 
 function ensureEnvFiles() {
@@ -98,12 +104,15 @@ async function main() {
     console.warn('⚠️  prisma generate notice:', err.message);
   }
 
+  const isProdEnv = process.env.NODE_ENV === 'production';
   const isRemoteDb = Boolean(activeDbUrl && !isLocalUrl(activeDbUrl));
   const allowRemoteBootstrap = process.env.ALLOW_REMOTE_DEV_BOOTSTRAP === 'true';
 
-  if (isRemoteDb && !allowRemoteBootstrap) {
+  if ((isProdEnv || isRemoteDb) && !allowRemoteBootstrap) {
     console.warn(
-      '🛡️  Skipping destructive prisma db push & demo seed because DATABASE_URL points to a remote host.'
+      isProdEnv
+        ? '🛡️  Skipping destructive prisma db push & demo seed because NODE_ENV=production.'
+        : '🛡️  Skipping destructive prisma db push & demo seed because DATABASE_URL points to a remote host.'
     );
     console.warn(
       '   Run "pnpm --filter=@fulfillio/api exec prisma migrate deploy" for safe remote migrations,'

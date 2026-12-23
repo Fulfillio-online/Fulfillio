@@ -32,10 +32,16 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
   async ensureCoreSeedData() {
     const isProd = process.env.NODE_ENV === 'production';
+    const isDev = process.env.NODE_ENV === 'development';
     const allowDemoSeed = process.env.ALLOW_DEMO_SEED === 'true';
 
+    if (!isDev && !allowDemoSeed) {
+      console.log('[Prisma] Non-development mode: skipping demo/default auto-seeding.');
+      return;
+    }
+
     try {
-      // Always ensure the default warehouse receiving bin exists
+      // Only seed default receiving bin & demo accounts in development or explicit ALLOW_DEMO_SEED=true
       await this.inventoryLocation.upsert({
         where: { binCode: 'A-01-01' },
         update: {},
@@ -48,12 +54,6 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
           isDamaged: false,
         },
       });
-
-      const isDev = process.env.NODE_ENV === 'development';
-      if (!isDev && !allowDemoSeed) {
-        console.log('[Prisma] Non-development mode: skipping demo account auto-seeding.');
-        return;
-      }
 
       const seedPassword = (process.env.SEED_ADMIN_PASSWORD || '').trim();
       if (isProd && (!seedPassword || seedPassword === 'admin123' || seedPassword.length < 12)) {

@@ -182,8 +182,8 @@ export class MerchantService {
       storeName: merchant.businessName,
       ownerName,
       email: merchant.email,
-      phone: merchant.phone || '+880 1711-000000',
-      location: merchant.location || 'Dhaka, Bangladesh',
+      phone: merchant.phone || '',
+      location: merchant.location || '',
       personalAddress: (merchant as any).personalAddress || '',
       logoUrl: (merchant as any).logoUrl || null,
       status: merchant.status,
@@ -195,18 +195,7 @@ export class MerchantService {
       payoutSchedule: resolvedPayout.frequency || 'Weekly',
       payoutAccount: resolvedPayout,
       kycData: resolvedKyc,
-      socialChannels: (merchant.socialChannels as Array<any>) || [
-        {
-          id: '1',
-          platform: 'Facebook',
-          url: `https://facebook.com/${merchant.businessName.toLowerCase().replace(/\s+/g, '')}`,
-        },
-        {
-          id: '2',
-          platform: 'Instagram',
-          url: `https://instagram.com/${merchant.businessName.toLowerCase().replace(/\s+/g, '')}`,
-        },
-      ],
+      socialChannels: (merchant.socialChannels as Array<any>) || [],
     };
   }
 

@@ -7,6 +7,14 @@ import {
   OrderStatus,
 } from '@fulfillio/contracts';
 
+if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_SEED !== 'true') {
+  console.error(
+    '❌ Refusing to run apps/api/prisma/seed-demo-finance-ops.ts in production (NODE_ENV=production). ' +
+      'Set ALLOW_DEMO_SEED=true explicitly if you truly intend to seed demo data.',
+  );
+  process.exit(1);
+}
+
 const prisma = new PrismaClient();
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;

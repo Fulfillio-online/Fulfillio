@@ -26,6 +26,8 @@ export class PackingService {
           select: {
             merchantCode: true,
             businessName: true,
+            phone: true,
+            location: true,
           },
         },
         items: {
@@ -52,8 +54,8 @@ export class PackingService {
       merchantName: o.merchant.businessName,
       memoCode: o.memoCode || 'MEMO-DEFAULT',
       resellerName: o.merchant.businessName,
-      resellerPhone: '01711-223344',
-      resellerAddress: 'Tejgaon Central Hub, Dhaka',
+      resellerPhone: o.merchant.phone || '',
+      resellerAddress: o.merchant.location || '',
       brandColor: '#059669',
       customerName: o.customerName,
       customerPhone: o.customerPhone,
@@ -68,7 +70,7 @@ export class PackingService {
       packedAt: o.memoPrintedAt
         ? o.memoPrintedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         : undefined,
-      pickedRack: o.items[0]?.variant?.defaultBinCode || 'Z1-R02-S1-B04',
+      pickedRack: o.items[0]?.variant?.defaultBinCode || 'Unassigned',
       items: o.items.map((i) => ({
         sku: i.variant?.sku || i.sku || 'SKU-N/A',
         title: i.variant?.product?.title || i.productTitle || 'Order Item',
