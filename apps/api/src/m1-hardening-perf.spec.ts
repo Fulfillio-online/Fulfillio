@@ -621,7 +621,7 @@ describe('Milestone M1 — Security, Performance & Quality Hardening Suite', () 
       await assert.rejects(
         () =>
           pipe.transform(
-            { logoUrl: 'a'.repeat(2_000_001) },
+            { logoUrl: 'a'.repeat(3_000_001) },
             { type: 'body', metatype: MemoHeaderDto },
           ),
         BadRequestException,

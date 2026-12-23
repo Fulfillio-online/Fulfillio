@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { Printer, ArrowLeft, Loader2, ShieldAlert, Feather } from 'lucide-react';
+import { Loader2, ShieldAlert, Feather } from 'lucide-react';
 import {
   UnifiedThermalSticker,
   ThermalStickerItem,
@@ -293,8 +293,19 @@ export default function DedicatedThermalMemoPrintPage() {
     }
   };
 
+  const handleClose = () => {
+    if (typeof window !== 'undefined' && window.opener) {
+      window.close();
+      return;
+    }
+    router.back();
+  };
+
+  const controlWidthClass =
+    memoFormat === 'POS_80MM' ? 'max-w-[302px]' : 'max-w-[384px]';
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 py-8 px-4 print:bg-white print:p-0 print:m-0">
+    <div className="min-h-screen bg-neutral-100 text-neutral-900 py-6 px-4 print:bg-white print:p-0 print:m-0">
       <style>{`
         @media print {
           @page {
@@ -309,20 +320,30 @@ export default function DedicatedThermalMemoPrintPage() {
         }
       `}</style>
 
-      {/* Top Controls (Hidden when printing on Thermal Printer) */}
-      <div className="max-w-lg mx-auto mb-6 flex flex-wrap items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-xl p-3 print:hidden">
-        <button
-          type="button"
-          onClick={() => router.back()}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
-        >
-          <ArrowLeft className="w-4 h-4" /> Go Back
-        </button>
-        <div className="flex flex-wrap items-center gap-2">
+      {/* Top Controls (Hidden when printing) */}
+      <div className={`${controlWidthClass} mx-auto mb-4 space-y-2 print:hidden`}>
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={() => handlePrintTarget('MEMO')}
+            disabled={isLoading || !order}
+            className="w-full py-2 px-3 rounded-sm border border-neutral-400 bg-white hover:bg-neutral-50 disabled:opacity-50 text-xs font-medium text-neutral-900 transition-colors cursor-pointer"
+          >
+            Print
+          </button>
+          <button
+            type="button"
+            onClick={handleClose}
+            className="w-full py-2 px-3 rounded-sm border border-neutral-400 bg-white hover:bg-neutral-50 text-xs font-medium text-neutral-900 transition-colors cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <MemoFormatSelector
             value={memoFormat}
             onChange={handleFormatChange}
-            darkSurface
             size="sm"
           />
           {hasPersonalNote && (
@@ -330,39 +351,30 @@ export default function DedicatedThermalMemoPrintPage() {
               type="button"
               onClick={() => handlePrintTarget('NOTE')}
               disabled={isLoading || !order}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 disabled:opacity-50 px-3 py-2 text-xs font-bold text-white shadow-lg cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-orange-300 bg-orange-50 hover:bg-orange-100 disabled:opacity-50 px-2.5 py-1.5 text-[11px] font-semibold text-orange-700 cursor-pointer"
             >
-              <Feather className="w-3.5 h-3.5" /> Print Personal Note
+              <Feather className="w-3 h-3" /> Print Personal Note
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => handlePrintTarget('MEMO')}
-            disabled={isLoading || !order}
-            className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2 text-xs font-bold text-white shadow-lg cursor-pointer"
-          >
-            <Printer className="w-4 h-4" />{' '}
-            {memoFormat === 'POS_80MM' ? 'Print 80mm Receipt' : 'Print 4×6" Memo'}
-          </button>
         </div>
       </div>
 
       {isLoading ? (
-        <div className="max-w-md mx-auto py-16 flex flex-col items-center justify-center gap-3 text-slate-400 text-xs">
-          <Loader2 className="w-6 h-6 animate-spin text-emerald-400" />
+        <div className="max-w-sm mx-auto py-16 flex flex-col items-center justify-center gap-3 text-neutral-600 text-xs">
+          <Loader2 className="w-6 h-6 animate-spin text-neutral-500" />
           <span>Loading order items &amp; invoice breakdown...</span>
         </div>
       ) : authRequired ? (
-        <div className="max-w-md mx-auto py-12 px-6 bg-slate-900 border border-slate-800 rounded-2xl text-center space-y-3">
-          <ShieldAlert className="w-8 h-8 text-amber-400 mx-auto" />
-          <h2 className="text-sm font-bold text-white">Authentication Required</h2>
-          <p className="text-xs text-slate-400">
+        <div className="max-w-sm mx-auto py-10 px-6 bg-white border border-neutral-200 rounded-xl text-center space-y-3 shadow-sm">
+          <ShieldAlert className="w-8 h-8 text-amber-500 mx-auto" />
+          <h2 className="text-sm font-bold text-neutral-900">Authentication Required</h2>
+          <p className="text-xs text-neutral-600">
             Please sign in to your Merchant, Staff, or Admin portal to view and print order invoices.
           </p>
           <button
             type="button"
             onClick={() => router.replace('/login')}
-            className="px-4 py-2 rounded-lg bg-orange-600 hover:bg-orange-500 text-xs font-bold text-white cursor-pointer"
+            className="px-4 py-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-xs font-semibold text-white cursor-pointer"
           >
             Go to Sign In
           </button>
@@ -390,11 +402,7 @@ export default function DedicatedThermalMemoPrintPage() {
               advancePayment={order.advancePayment}
               advancePaymentMethod={order.advancePaymentMethod}
               paymentStatus={order.paymentStatus}
-              orderDate={
-                order.createdAtIso
-                  ? new Date(order.createdAtIso).toLocaleDateString('en-GB')
-                  : undefined
-              }
+              orderDate={order.createdAtIso}
               courierProvider={courierLabel}
               consignmentId={order.consignmentId || 'PENDING'}
               trackingCode={order.trackingCode || 'PENDING'}
@@ -408,7 +416,7 @@ export default function DedicatedThermalMemoPrintPage() {
 
           {hasPersonalNote && (
             <div className={printTarget === 'NOTE' ? 'fulfillio-thermal-page-break' : 'print:hidden'}>
-              <div className="max-w-sm mx-auto mb-2 text-center text-[11px] font-semibold text-amber-300 print:hidden">
+              <div className="max-w-sm mx-auto mb-2 text-center text-[11px] font-semibold text-orange-700 print:hidden">
                 Separate Personal Note Card (Inside Parcel — Prints Only via &quot;Print Personal Note&quot;)
               </div>
               <CustomerNoteCard
@@ -436,11 +444,11 @@ export default function DedicatedThermalMemoPrintPage() {
           )}
         </div>
       ) : (
-        <div className="max-w-md mx-auto py-12 px-6 bg-slate-900 border border-slate-800 rounded-2xl text-center space-y-2">
-          <ShieldAlert className="w-8 h-8 text-rose-400 mx-auto" />
-          <h2 className="text-sm font-bold text-white">Order Invoice Not Found</h2>
-          <p className="text-xs text-slate-400">
-            Could not load verified order <span className="font-mono text-slate-200">{displayOrderId}</span> from the database.
+        <div className="max-w-sm mx-auto py-10 px-6 bg-white border border-neutral-200 rounded-xl text-center space-y-2 shadow-sm">
+          <ShieldAlert className="w-8 h-8 text-rose-500 mx-auto" />
+          <h2 className="text-sm font-bold text-neutral-900">Order Invoice Not Found</h2>
+          <p className="text-xs text-neutral-600">
+            Could not load verified order <span className="font-mono text-neutral-900">{displayOrderId}</span> from the database.
           </p>
         </div>
       )}

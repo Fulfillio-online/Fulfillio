@@ -302,6 +302,7 @@ export async function processPdfJob(job: Job<PdfJobData>) {
     },
     items: (order.items || []).map((item: any) => ({
       productTitle: item.productTitle || item.variant?.product?.title || item.variant?.title || 'Order Item',
+      variantLabel: item.variantLabel || item.variant?.title || undefined,
       sku: item.sku || item.variant?.sku || 'SKU-N/A',
       quantity: item.quantity,
       unitPrice: Number(item.unitPrice),
@@ -312,6 +313,9 @@ export async function processPdfJob(job: Job<PdfJobData>) {
       deliveryFee: Number(order.deliveryFee ?? 0),
       discount: Number(order.discount ?? 0),
       advancePayment: Number(order.advancePayment ?? 0),
+      advancePaymentMethod: order.advancePaymentMethod || undefined,
+      paymentMethod: order.paymentMethod || undefined,
+      paymentStatus: order.paymentStatus || undefined,
       totalAmount: Number(order.totalAmount),
       codAmount: Number(order.codAmount),
       packagingCost: Number(order.packagingCost),
@@ -322,6 +326,7 @@ export async function processPdfJob(job: Job<PdfJobData>) {
       consignmentId: order.consignmentId || undefined,
     },
     courierNote: order.courierNote?.trim() || undefined,
+    orderDate: order.createdAt ? new Date(order.createdAt).toISOString() : undefined,
     compiledAt: new Date().toISOString(),
   };
 

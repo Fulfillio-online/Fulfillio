@@ -239,11 +239,11 @@ export default function AdminMemosPage() {
               </span>
             </div>
 
-            {/* Card Body — Visual 4x6 Thermal Sticker Preview */}
-            <div className="p-4 flex-1">
-              <div className="rounded-xl border-2 border-dashed border-slate-300 dark:border-white/15 bg-white text-slate-950 p-4 shadow-inner space-y-3 font-sans text-xs">
-                {/* Reseller Branding Header */}
-                <div className="text-center pb-2 border-b border-slate-200 dark:border-white/15">
+            {/* Card Body — Minimalist Receipt Preview */}
+            <div className="p-4 flex-1 bg-neutral-50/70 dark:bg-navy-950/30">
+              <div className="rounded-lg border border-neutral-200 bg-white text-neutral-900 p-4 font-sans text-[10.5px] leading-[1.4]">
+                {/* Centered Store Header */}
+                <div className="text-center space-y-0.5">
                   {(() => {
                     const safeLogoSrc = sanitizeSafeMediaSrc(memo.logoUrl);
                     if (!safeLogoSrc) return null;
@@ -258,54 +258,104 @@ export default function AdminMemosPage() {
                       </div>
                     );
                   })()}
-                  <div
-                    className="font-extrabold text-sm uppercase tracking-wide"
-                    style={{ color: memo.color }}
-                  >
+                  <div className="font-bold text-[13.5px] text-black leading-tight">
                     {memo.resellerName}
                   </div>
-                  <div className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">{memo.phone}</div>
-                  {memo.email ? (
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                      {memo.email}
-                    </div>
+                  {memo.address ? (
+                    <div className="text-neutral-800 leading-snug break-words">{memo.address}</div>
                   ) : null}
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">{memo.address}</div>
+                  {memo.phone ? (
+                    <div className="text-neutral-800 tabular-nums">{memo.phone}</div>
+                  ) : null}
+                  {memo.email ? (
+                    <div className="text-neutral-700 break-all">{memo.email}</div>
+                  ) : null}
                 </div>
 
-                {/* Sample Order Data */}
-                <div className="space-y-1.5 py-1">
-                  <div className="flex justify-between text-xs font-semibold text-slate-300 dark:text-slate-600">
-                    <span>Customer: Tariqul Islam</span>
-                    <span className="tabular-nums">#ORD-9824</span>
+                <div className="border-t border-dashed border-neutral-500 my-2" />
+
+                {/* Metadata */}
+                <div className="space-y-0.5">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-neutral-700">Invoice</span>
+                    <span className="font-bold text-black tabular-nums">ORD-9824</span>
                   </div>
-                  <div className="text-[11px] text-slate-400 dark:text-slate-500">Banani Block-D, Dhaka</div>
-                </div>
-
-                {/* Line Items Table Mockup */}
-                <div className="border-t border-b border-slate-200 dark:border-white/15 py-1.5 space-y-1">
-                  {memo.sampleItems.map((item, idx) => (
-                    <div key={idx} className="flex justify-between text-xs">
-                      <span>
-                        {item.name} x {item.qty}
-                      </span>
-                      <span className="tabular-nums font-bold">{item.price}</span>
-                    </div>
-                  ))}
-                </div>
-
-                {/* COD Amount Banner */}
-                <div className="bg-slate-100 dark:bg-slate-300 rounded p-1.5 flex justify-between items-center font-bold text-xs">
-                  <span>Cash on Delivery (COD):</span>
-                  <span className="tabular-nums text-sm text-slate-100 dark:text-slate-800">৳ 3,450</span>
-                </div>
-
-                {/* Reseller Policy Footer */}
-                {memo.note ? (
-                  <div className="text-[11px] text-center text-slate-500 dark:text-slate-400 italic pt-1">
-                    &quot;{memo.note}&quot;
+                  <div className="flex justify-between gap-2">
+                    <span className="text-neutral-700">Customer</span>
+                    <span className="text-neutral-900 text-right">Tariqul Islam</span>
                   </div>
-                ) : null}
+                </div>
+
+                <div className="border-t border-dashed border-neutral-500 my-2" />
+
+                {/* Stacked Line Items */}
+                <div className="space-y-2">
+                  {memo.sampleItems.map((item, idx) => {
+                    const numericPrice = Number(String(item.price).replace(/[^\d.]/g, '')) || 1500;
+                    const formattedUnit = numericPrice.toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    });
+                    const formattedTotal = (numericPrice * (item.qty || 1)).toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    });
+                    return (
+                      <div key={idx} className="space-y-0.5">
+                        <div className="font-bold text-black leading-snug">{item.name}</div>
+                        <div className="text-neutral-700">
+                          {memo.merchantCode}-ITEM-0{idx + 1}
+                        </div>
+                        <div className="flex justify-between gap-2 tabular-nums">
+                          <span className="text-neutral-800">
+                            {item.qty} pcs × {formattedUnit}
+                          </span>
+                          <span className="font-bold text-black">{formattedTotal}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="border-t border-dashed border-neutral-500 my-2" />
+
+                {/* Totals */}
+                <div className="space-y-0.5 tabular-nums">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-neutral-800">Subtotal</span>
+                    <span>1,500.00</span>
+                  </div>
+                  <div className="flex justify-between gap-2 pt-0.5 font-bold text-[12px] text-black">
+                    <span>TOTAL (BDT)</span>
+                    <span>1,500.00</span>
+                  </div>
+                </div>
+
+                <div className="border-t border-dashed border-neutral-500 my-2" />
+
+                {/* Payment */}
+                <div className="space-y-0.5 tabular-nums">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-neutral-800">Cash on Delivery</span>
+                    <span>1,500.00</span>
+                  </div>
+                  <div className="flex justify-between gap-2 font-bold text-black">
+                    <span>COD Payable</span>
+                    <span>1,500.00</span>
+                  </div>
+                </div>
+
+                <div className="border-t border-dashed border-neutral-500 my-2" />
+
+                {/* Footer */}
+                <div className="text-center space-y-1 text-neutral-800">
+                  {memo.note ? (
+                    <div className="leading-snug break-words">{memo.note}</div>
+                  ) : null}
+                  <div className="text-neutral-700 tabular-nums">
+                    {memo.sampleItems.length} line(s)
+                  </div>
+                </div>
               </div>
             </div>
 

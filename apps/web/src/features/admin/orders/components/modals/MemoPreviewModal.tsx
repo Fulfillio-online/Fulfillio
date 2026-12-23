@@ -85,9 +85,7 @@ export function MemoPreviewModal({
   const stickerItems = resolveStickerItems(order);
   const courierLabel = (order.courier || 'STANDARD').toUpperCase();
   const hasPersonalNote = Boolean(order.personalNote && order.personalNote.trim());
-  const orderDate = order.createdAtIso
-    ? new Date(order.createdAtIso).toLocaleDateString('en-GB')
-    : undefined;
+  const orderDate = order.createdAtIso;
   const isPos80 = selectedFormat === 'POS_80MM';
 
   return (

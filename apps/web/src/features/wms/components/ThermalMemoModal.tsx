@@ -131,7 +131,7 @@ export function ThermalMemoModal({ order, onClose }: ThermalMemoModalProps) {
           </div>
 
           {/* Printable Thermal Slip Container */}
-          <div className="p-4 overflow-y-auto flex-1 bg-slate-950">
+          <div className="p-4 overflow-y-auto flex-1 bg-neutral-100">
             <WmsThermalSticker order={order} memoFormat={memoFormat} />
           </div>
 

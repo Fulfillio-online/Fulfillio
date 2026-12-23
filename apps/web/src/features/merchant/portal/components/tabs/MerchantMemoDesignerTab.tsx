@@ -210,53 +210,76 @@ export function MerchantMemoDesignerTab({
     printWin.document.write(`<!DOCTYPE html>
 <html>
 <head>
-  <title>Memo Print Preview - ${safeHtml(memoData.code || spec.shortLabel)}</title>
+  <title>Invoice Preview - ${safeHtml(memoData.code || spec.shortLabel)}</title>
   <style>
-    @page { size: ${spec.pageCss}; margin: 4mm; }
-    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
-    body { margin: 0; padding: 12px; display: flex; justify-content: center; background: #f8fafc; }
-    .slip {
-      width: ${spec.bodyWidthCss};
-      background: #fff;
-      color: #0f172a;
-      border: 1px dashed #cbd5e1;
-      padding: ${memoData.paperSize === 'POS_80MM' ? '10px' : '18px'};
-    }
+    @page { size: ${spec.pageCss}; margin: 0mm; }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    body { margin: 0; padding: 20px 12px; display: flex; flex-direction: column; align-items: center; background: #f5f5f5; color: #111827; font-size: ${memoData.paperSize === 'POS_80MM' ? '10.5px' : memoData.paperSize === 'A4' ? '13.5px' : memoData.paperSize === 'A5' ? '12.5px' : '11.5px'}; line-height: 1.45; }
+    .controls { width: 100%; max-width: ${spec.bodyWidthCss}; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+    .btn { width: 100%; padding: 8px 12px; border: 1px solid #9ca3af; border-radius: 3px; background: #ffffff; color: #111827; font-size: 12px; font-weight: 500; cursor: pointer; }
+    .btn:hover { background: #f9fafb; }
+    .slip { width: 100%; max-width: ${spec.bodyWidthCss}; background: #ffffff; color: #111827; padding: ${memoData.paperSize === 'POS_80MM' ? '12px 10px' : memoData.paperSize === 'A4' ? '30px 26px' : memoData.paperSize === 'A5' ? '22px 18px' : '16px 14px'}; border: 1px solid #e5e7eb; }
     .center { text-align: center; }
-    .brand { color: #4f46e5; font-weight: 900; font-size: ${memoData.paperSize === 'A4' ? '20px' : '15px'}; text-transform: uppercase; margin: 4px 0; }
-    .muted { color: #64748b; font-size: 11px; margin: 2px 0; }
-    hr { border: none; border-top: 1px solid #e2e8f0; margin: 10px 0; }
-    .row { display: flex; justify-content: space-between; align-items: flex-start; font-size: 12px; }
-    .cod { background: #f1f5f9; border-radius: 8px; padding: 10px; display: flex; justify-content: space-between; font-weight: 800; margin-top: 10px; font-size: 13px; }
-    .note { font-size: 11px; font-style: italic; color: #64748b; text-align: center; margin-top: 12px; }
-    @media print { body { background: #fff; padding: 0; } .slip { border: none; } }
+    .brand { font-weight: 700; font-size: ${memoData.paperSize === 'POS_80MM' ? '14px' : memoData.paperSize === 'A4' ? '20px' : memoData.paperSize === 'A5' ? '18px' : '16px'}; color: #000000; margin: 0 0 2px 0; }
+    .sub { color: #1f2937; margin: 1px 0; word-break: break-word; }
+    .divider { border: none; border-top: 1px dashed #6b7280; margin: 10px 0; }
+    .kv { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin: 2px 0; }
+    .kv-label { color: #374151; flex-shrink: 0; }
+    .kv-val { color: #111827; text-align: right; word-break: break-word; font-variant-numeric: tabular-nums; }
+    .bold { font-weight: 700; color: #000000; }
+    .num { font-variant-numeric: tabular-nums; }
+    .item-title { font-weight: 700; color: #000000; }
+    .item-sku { color: #374151; margin-top: 1px; }
+    .item-calc { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .total-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-weight: 700; color: #000000; font-size: ${memoData.paperSize === 'POS_80MM' ? '12.5px' : memoData.paperSize === 'A4' ? '16px' : memoData.paperSize === 'A5' ? '14.5px' : '13.5px'}; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .footer-note { text-align: center; color: #1f2937; margin: 0 0 6px 0; white-space: pre-line; word-break: break-word; }
+    .footer-lines { text-align: center; color: #374151; margin: 0; font-variant-numeric: tabular-nums; }
+    @media print {
+      body { background: #ffffff; padding: 0; }
+      .controls { display: none !important; }
+      .slip { border: none; max-width: 100%; width: ${spec.bodyWidthCss}; }
+    }
   </style>
 </head>
 <body>
+  <div class="controls">
+    <button type="button" class="btn" onclick="window.print()">Print</button>
+    <button type="button" class="btn" onclick="window.close()">Close</button>
+  </div>
   <div class="slip">
     <div class="center">
-      ${safeLogoUrl ? `<img src="${safeLogoUrl}" alt="Logo" style="max-height:48px;max-width:160px;object-fit:contain;margin-bottom:6px;" />` : ''}
-      <div class="brand">${safeHtml(memoData.storeName || 'STORE NAME')}</div>
-      <div class="muted">${safeHtml(memoData.phone)}</div>
-      <div class="muted">Return: ${safeHtml(memoData.address)}</div>
+      ${safeLogoUrl ? `<img src="${safeLogoUrl}" alt="Logo" style="max-height:40px;max-width:140px;object-fit:contain;margin:0 auto 6px auto;display:block;" />` : ''}
+      <div class="brand">${safeHtml(memoData.storeName || 'Store Name')}</div>
+      ${memoData.address ? `<div class="sub">${safeHtml(memoData.address)}</div>` : ''}
+      ${memoData.phone ? `<div class="sub num">${safeHtml(memoData.phone)}</div>` : ''}
     </div>
-    <hr />
-    <div class="row">
-      <div><strong>Customer: Tariqul Islam</strong><div class="muted">Banani Block-D, Dhaka</div></div>
-      <strong>#ORD-9824</strong>
+    <hr class="divider" />
+    <div class="kv"><span class="kv-label">Invoice</span><span class="kv-val bold">ORD-9824</span></div>
+    <div class="kv"><span class="kv-label">Date</span><span class="kv-val">18 Dec 2026, 08:20 PM</span></div>
+    ${memoData.code ? `<div class="kv"><span class="kv-label">Memo</span><span class="kv-val">${safeHtml(memoData.code)}</span></div>` : ''}
+    <div class="kv"><span class="kv-label">Customer</span><span class="kv-val">Tariqul Islam</span></div>
+    <div class="kv"><span class="kv-label">Phone</span><span class="kv-val">01711-234567</span></div>
+    <div class="kv"><span class="kv-label">Address</span><span class="kv-val">Banani Block-D, Dhaka</span></div>
+    <hr class="divider" />
+    <div>
+      <div class="item-title">Overcoat Caramel Olive — M</div>
+      <div class="item-sku">03189-1</div>
+      <div class="item-calc">
+        <span>1 pcs × 3,050.00 (−900.00)</span>
+        <span class="bold">2,150.00</span>
+      </div>
     </div>
-    <hr />
-    <div class="row">
-      <span>Heavyweight Hoodie (XL) x 1</span>
-      <strong>৳ 3,450</strong>
-    </div>
-    <div class="cod">
-      <span>Cash on Delivery (COD):</span>
-      <span>৳ 3,450</span>
-    </div>
-    ${memoData.note ? `<div class="note">"${safeHtml(memoData.note)}"</div>` : ''}
+    <hr class="divider" />
+    <div class="kv"><span class="kv-label">Subtotal</span><span class="kv-val">3,050.00</span></div>
+    <div class="kv"><span class="kv-label">Discount</span><span class="kv-val">−900.00</span></div>
+    <div class="total-row"><span>TOTAL (BDT)</span><span>2,150.00</span></div>
+    <hr class="divider" />
+    <div class="kv"><span class="kv-label">Cash on Delivery</span><span class="kv-val">2,150.00</span></div>
+    <div class="kv"><span class="kv-label bold">COD Payable</span><span class="kv-val bold">2,150.00</span></div>
+    <hr class="divider" />
+    ${memoData.note ? `<p class="footer-note">${safeHtml(memoData.note)}</p>` : ''}
+    <p class="footer-lines">1 line(s)</p>
   </div>
-  <script>window.onload = function() { window.print(); };</script>
 </body>
 </html>`);
     printWin.document.close();
@@ -668,94 +691,38 @@ export function MerchantMemoDesignerTab({
             </div>
 
             {/* Dynamic Paper Size Simulation */}
-            <div className="overflow-x-auto py-2">
-              {paperSize === 'THERMAL_4X6' || paperSize === 'POS_80MM' ? (
-                <UnifiedThermalSticker
-                  orderId="ORD-9824"
-                  memoCode={editingMemo?.code || 'MEMO-PREVIEW'}
-                  resellerName={resellerStoreName || 'STORE NAME'}
-                  resellerPhone={resellerPhone}
-                  resellerEmail={profile?.email}
-                  resellerAddress={resellerAddress}
-                  logoUrl={resellerLogo || undefined}
-                  customerName="Tariqul Islam"
-                  customerPhone="01711-234567"
-                  customerAddress="Banani Block-D, Dhaka"
-                  city="Dhaka"
-                  codAmount={3450}
-                  subtotal={3350}
-                  deliveryFee={100}
-                  courierProvider="STEADFAST"
-                  packagingType="POLY_SMALL"
-                  items={[
-                    {
-                      sku: 'HD-BLK-XL',
-                      title: 'Heavyweight Hoodie',
-                      color: 'Black',
-                      size: 'XL',
-                      qty: 1,
-                      price: 3350,
-                    },
-                  ]}
-                  footerTerms={resellerNote}
-                  paperFormat={paperSize === 'POS_80MM' ? 'POS_80MM' : 'THERMAL_4X6'}
-                />
-              ) : (
-                <div
-                  className={`mx-auto w-full ${currentSpec.previewClass} bg-white text-slate-800 rounded-2xl shadow-xl font-sans border-2 border-dashed border-slate-300 transition-all duration-200 flex flex-col justify-between`}
-                >
-                  {/* Header */}
-                  <div className="text-center space-y-0.5">
-                    {sanitizeSafeMediaSrc(resellerLogo) ? (
-                      <div className="flex justify-center mb-2">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={sanitizeSafeMediaSrc(resellerLogo)!}
-                          alt={resellerStoreName}
-                          className="max-h-12 max-w-[180px] object-contain"
-                        />
-                      </div>
-                    ) : null}
-                    <h4 className="text-indigo-600 font-black text-base tracking-wider uppercase">
-                      {resellerStoreName || 'STORE NAME'}
-                    </h4>
-                    <p className="text-xs text-slate-500 font-medium">{resellerPhone}</p>
-                    <p className="text-xs text-slate-500 font-medium">Return: {resellerAddress}</p>
-                  </div>
-
-                  <hr className="border-t border-slate-200 my-3" />
-
-                  {/* Customer Details */}
-                  <div className="flex justify-between items-start text-xs">
-                    <div>
-                      <p className="font-bold text-slate-800">Customer: Tariqul Islam</p>
-                      <p className="text-[11px] text-slate-500 mt-0.5">Banani Block-D, Dhaka</p>
-                    </div>
-                    <span className="font-bold text-slate-700">#ORD-9824</span>
-                  </div>
-
-                  <hr className="border-t border-slate-200 my-3" />
-
-                  {/* Order Item */}
-                  <div className="flex justify-between items-center text-xs">
-                    <span className="font-medium text-slate-800">Heavyweight Hoodie (XL) x 1</span>
-                    <span className="font-bold text-slate-800">৳ 3,450</span>
-                  </div>
-
-                  {/* COD Highlight Box */}
-                  <div className="bg-slate-100 rounded-xl p-3 flex justify-between items-center text-xs mt-3">
-                    <span className="text-slate-600 font-semibold">Cash on Delivery (COD):</span>
-                    <span className="font-black text-slate-900 text-sm">৳ 3,450</span>
-                  </div>
-
-                  {/* Footer Note */}
-                  {resellerNote && (
-                    <p className="text-[11px] italic text-slate-400 text-center mt-3 leading-relaxed">
-                      &ldquo;{resellerNote}&rdquo;
-                    </p>
-                  )}
-                </div>
-              )}
+            <div className="overflow-x-auto py-3 px-2 rounded-xl bg-neutral-100 border border-slate-200/80 dark:border-white/10">
+              <UnifiedThermalSticker
+                orderId="ORD-9824"
+                memoCode={editingMemo?.code || 'MEMO-PREVIEW'}
+                resellerName={resellerStoreName || 'Store Name'}
+                resellerPhone={resellerPhone}
+                resellerEmail={profile?.email}
+                resellerAddress={resellerAddress}
+                logoUrl={resellerLogo || undefined}
+                customerName="Tariqul Islam"
+                customerPhone="01711-234567"
+                customerAddress="Banani Block-D"
+                city="Dhaka"
+                subtotal={3050}
+                discount={900}
+                totalAmount={2150}
+                codAmount={2150}
+                orderDate="2026-12-18T14:20:00Z"
+                packagingType="POLY_SMALL"
+                items={[
+                  {
+                    sku: '03189-1',
+                    title: 'Overcoat Caramel Olive',
+                    size: 'M',
+                    qty: 1,
+                    price: 3050,
+                    discount: 900,
+                  },
+                ]}
+                footerTerms={resellerNote}
+                paperFormat={paperSize as 'THERMAL_4X6' | 'POS_80MM' | 'A5' | 'A4'}
+              />
             </div>
 
             {/* Bottom Controls matching Screenshot_35.png */}
@@ -876,58 +843,96 @@ export function MerchantMemoDesignerTab({
                 </div>
               </div>
 
-              {/* Thermal Slip Simulation matching Screenshot_35.png */}
-              <div className="bg-white text-slate-800 p-4 rounded-xl font-sans border-2 border-dashed border-slate-300 shadow-sm space-y-2 text-left">
-                {/* Header */}
+              {/* Receipt Preview matching Invoice Reference */}
+              <div className="bg-white text-neutral-900 p-4 rounded-lg font-sans border border-neutral-200 text-[10.5px] leading-[1.4] text-left">
+                {/* Centered Store Header */}
                 <div className="text-center space-y-0.5">
                   {sanitizeSafeMediaSrc(memo.logoUrl) ? (
-                    <div className="flex justify-center mb-1.5">
+                    <div className="flex justify-center mb-1">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={sanitizeSafeMediaSrc(memo.logoUrl)!}
                         alt={memo.resellerName}
-                        className="max-h-8 max-w-[140px] object-contain"
+                        className="max-h-8 max-w-[120px] object-contain"
                       />
                     </div>
                   ) : null}
-                  <h5 className="text-indigo-600 font-black text-xs tracking-wider uppercase">
+                  <h5 className="text-black font-bold text-[13px] leading-tight">
                     {memo.resellerName}
                   </h5>
-                  <p className="text-[10px] text-slate-500 font-medium">{memo.phone}</p>
-                  <p className="text-[10px] text-slate-500 font-medium">Return: {memo.address}</p>
+                  {memo.address ? (
+                    <p className="text-neutral-800 leading-snug break-words">{memo.address}</p>
+                  ) : null}
+                  {memo.phone ? (
+                    <p className="text-neutral-800 tabular-nums">{memo.phone}</p>
+                  ) : null}
                 </div>
 
-                <hr className="border-t border-slate-200 my-2" />
+                <div className="border-t border-dashed border-neutral-500 my-2" />
 
-                {/* Customer Details */}
-                <div className="flex justify-between items-start text-[10px]">
-                  <div>
-                    <p className="font-bold text-slate-800">Customer: Tariqul Islam</p>
-                    <p className="text-[9px] text-slate-500">Banani Block-D, Dhaka</p>
+                {/* Metadata */}
+                <div className="space-y-0.5">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-neutral-700">Invoice</span>
+                    <span className="font-bold text-black tabular-nums">ORD-9824</span>
                   </div>
-                  <span className="font-bold text-slate-700">#ORD-9824</span>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-neutral-700">Customer</span>
+                    <span className="text-neutral-900 text-right">Tariqul Islam</span>
+                  </div>
                 </div>
 
-                <hr className="border-t border-slate-200 my-2" />
+                <div className="border-t border-dashed border-neutral-500 my-2" />
 
-                {/* Items */}
-                <div className="flex justify-between items-center text-[10px]">
-                  <span className="font-medium text-slate-800">Heavyweight Hoodie (XL) x 1</span>
-                  <span className="font-bold text-slate-800">৳ 3,450</span>
+                {/* Stacked Item */}
+                <div className="space-y-0.5">
+                  <div className="font-bold text-black leading-snug">
+                    Overcoat Caramel Olive — M
+                  </div>
+                  <div className="text-neutral-700">03189-1</div>
+                  <div className="flex justify-between gap-2 tabular-nums">
+                    <span className="text-neutral-800">1 pcs × 3,050.00 (−900.00)</span>
+                    <span className="font-bold text-black">2,150.00</span>
+                  </div>
                 </div>
 
-                {/* COD Box */}
-                <div className="bg-slate-100 rounded-lg p-2 flex justify-between items-center text-[10px] mt-2">
-                  <span className="text-slate-600 font-semibold">Cash on Delivery (COD):</span>
-                  <span className="font-black text-slate-900 text-xs">৳ 3,450</span>
+                <div className="border-t border-dashed border-neutral-500 my-2" />
+
+                {/* Totals */}
+                <div className="space-y-0.5 tabular-nums">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-neutral-800">Subtotal</span>
+                    <span>3,050.00</span>
+                  </div>
+                  <div className="flex justify-between gap-2 pt-0.5 font-bold text-[12px] text-black">
+                    <span>TOTAL (BDT)</span>
+                    <span>2,150.00</span>
+                  </div>
                 </div>
 
-                {/* Footer Note */}
-                {memo.note && (
-                  <p className="text-[9px] italic text-slate-400 text-center mt-2 leading-relaxed">
-                    &ldquo;{memo.note}&rdquo;
-                  </p>
-                )}
+                <div className="border-t border-dashed border-neutral-500 my-2" />
+
+                {/* Payment */}
+                <div className="space-y-0.5 tabular-nums">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-neutral-800">Cash on Delivery</span>
+                    <span>2,150.00</span>
+                  </div>
+                  <div className="flex justify-between gap-2 font-bold text-black">
+                    <span>COD Payable</span>
+                    <span>2,150.00</span>
+                  </div>
+                </div>
+
+                <div className="border-t border-dashed border-neutral-500 my-2" />
+
+                {/* Footer */}
+                <div className="text-center space-y-1 text-neutral-800">
+                  {memo.note ? (
+                    <p className="leading-snug break-words">{memo.note}</p>
+                  ) : null}
+                  <p className="text-neutral-700 tabular-nums">1 line(s)</p>
+                </div>
               </div>
 
               {/* Bottom Actions */}

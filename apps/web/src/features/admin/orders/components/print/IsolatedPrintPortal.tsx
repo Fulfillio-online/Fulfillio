@@ -177,11 +177,7 @@ export function IsolatedPrintPortal({
                 advancePayment={ord.advancePayment}
                 advancePaymentMethod={ord.advancePaymentMethod}
                 paymentStatus={ord.paymentStatus}
-                orderDate={
-                  ord.createdAtIso
-                    ? new Date(ord.createdAtIso).toLocaleDateString('en-GB')
-                    : undefined
-                }
+                orderDate={ord.createdAtIso}
                 courierProvider={courierLabel}
                 consignmentId={ord.consignmentId || 'PENDING'}
                 trackingCode={ord.trackingCode || 'PENDING'}

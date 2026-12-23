@@ -18,6 +18,45 @@ function sanitizeCssColor(raw?: string | null): string {
   return /^#[0-9a-fA-F]{3,8}$/.test(clean) ? clean : '#1e3a8a';
 }
 
+function formatReceiptAmount(value: number): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  return safe.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+function formatDateToReceipt(date: Date): string {
+  const day = String(date.getDate()).padStart(2, '0');
+  const months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  const month = months[date.getMonth()];
+  const year = date.getFullYear();
+  const hours24 = date.getHours();
+  const period = hours24 >= 12 ? 'PM' : 'AM';
+  const hours12 = String(hours24 % 12 || 12).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${day} ${month} ${year}, ${hours12}:${minutes} ${period}`;
+}
+
+function formatReceiptDateTime(raw?: string): string {
+  if (!raw || !raw.trim()) {
+    return formatDateToReceipt(new Date());
+  }
+  const trimmed = raw.trim();
+  const looksIso = /^\d{4}-\d{2}-\d{2}([T\s].*)?$/.test(trimmed);
+  if (!looksIso) {
+    return trimmed;
+  }
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    return trimmed;
+  }
+  return formatDateToReceipt(parsed);
+}
+
 /**
  * Generate a standalone SVG barcode for any alphanumeric text (Code 128 subset B)
  */
@@ -102,6 +141,7 @@ export interface InvoiceTemplateData {
   };
   items: Array<{
     productTitle: string;
+    variantLabel?: string;
     sku: string;
     quantity: number;
     unitPrice: string | number;
@@ -112,6 +152,9 @@ export interface InvoiceTemplateData {
     deliveryFee?: string | number;
     discount?: string | number;
     advancePayment?: string | number;
+    advancePaymentMethod?: string;
+    paymentMethod?: string;
+    paymentStatus?: string;
     totalAmount: string | number;
     codAmount: string | number;
     packagingCost?: string | number;
@@ -122,6 +165,7 @@ export interface InvoiceTemplateData {
     consignmentId?: string;
   };
   courierNote?: string;
+  orderDate?: string;
   compiledAt: string;
 }
 
@@ -132,447 +176,172 @@ export function compileInvoiceHtml(data: InvoiceTemplateData): string {
   const paperSize = data.template?.paperSize || MemoPaperSize.A4;
   const isPos80 = paperSize === MemoPaperSize.POS_80MM;
   const isThermal4x6 = paperSize === MemoPaperSize.THERMAL_4X6;
-  const isThermal = isThermal4x6 || isPos80;
+  const isA5 = paperSize === MemoPaperSize.A5;
+
   const pageSizeCss = isPos80
     ? '80mm auto'
     : isThermal4x6
       ? '4in 6in'
-      : paperSize === MemoPaperSize.A5
+      : isA5
         ? 'A5'
         : 'A4';
-  const pageMarginCss = isPos80 ? '3mm' : isThermal4x6 ? '4mm' : paperSize === MemoPaperSize.A5 ? '10mm' : '12mm';
-  const barcodeSvg = fields.showBarcode ? generateSvgBarcode(String(data.orderId || '').substring(0, 16), isPos80 ? 34 : 42) : '';
-  const trackingBarcodeSvg = data.courier?.trackingCode ? generateSvgBarcode(String(data.courier.trackingCode), 32) : '';
+  const pageMarginCss = isPos80 ? '3mm' : isThermal4x6 ? '4mm' : isA5 ? '10mm' : '12mm';
+  const maxWidthCss = isPos80 ? '78mm' : isThermal4x6 ? '4in' : isA5 ? '148mm' : '560px';
+  const bodyFontSize = isPos80 ? '10.5px' : isThermal4x6 ? '11.5px' : isA5 ? '12.5px' : '13.5px';
+  const brandFontSize = isPos80 ? '14px' : isThermal4x6 ? '16px' : isA5 ? '18px' : '20px';
+  const totalFontSize = isPos80 ? '12.5px' : isThermal4x6 ? '13.5px' : isA5 ? '14.5px' : '16px';
+  const bodyPadding = isPos80 ? '8px 6px' : isThermal4x6 ? '12px 10px' : isA5 ? '16px 14px' : '20px 18px';
 
   const brandColor = sanitizeCssColor(header.brandColor || (data.template as any)?.accentColor);
   const safeLogoUrl = header.showLogo !== false
     ? sanitizeInvoiceMediaUrl(header.logoUrl || (data.template as any)?.logoUrl)
     : '';
-  const safeStoreName = escapeHtml(header.storeName || (data.template as any)?.resellerName || data.merchant?.name || 'Fulfillio Store');
-  const safeContactPhone = escapeHtml(String(header.phone || (data.template as any)?.phone || data.merchant?.phone || '').trim());
-  const safeContactEmail = escapeHtml(String(header.email || (data.template as any)?.email || '').trim());
-  const safeContactAddress = escapeHtml(String(header.address || (data.template as any)?.address || data.merchant?.address || '').trim());
-  const contactParts = [
-    safeContactPhone ? `Tel: ${safeContactPhone}` : '',
-    safeContactEmail,
-    safeContactAddress,
-  ].filter(Boolean);
-  const safeOrderId = escapeHtml(data.orderId);
-  const safeMemoCode = escapeHtml(data.memoCode);
-  const formattedDate = escapeHtml(new Date(data.compiledAt).toLocaleDateString('en-GB'));
+  const safeStoreName = escapeHtml(
+    header.storeName || (data.template as any)?.resellerName || data.merchant?.name || 'Fulfillio Store',
+  );
+  const rawAddress = String(header.address || (data.template as any)?.address || data.merchant?.address || '').trim();
+  const rawPhone = String(header.phone || (data.template as any)?.phone || data.merchant?.phone || '').trim();
+  const rawEmail = String(header.email || (data.template as any)?.email || '').trim();
+
+  const rawOrderId = String(data.orderId || '').replace(/^#/, '').trim();
+  const safeOrderId = escapeHtml(rawOrderId);
+  const safeMemoCode = escapeHtml(String(data.memoCode || '').trim());
+  const formattedDate = escapeHtml(formatReceiptDateTime(data.orderDate || data.compiledAt));
+
+  const cleanCity = String(data.customer?.city || '').trim();
+  const cleanCustomerAddress = String(data.customer?.address || '').trim();
+  const displayCustomerAddress =
+    cleanCity &&
+    cleanCustomerAddress &&
+    !cleanCustomerAddress.toLowerCase().includes(cleanCity.toLowerCase())
+      ? `${cleanCustomerAddress}, ${cleanCity}`
+      : cleanCustomerAddress || cleanCity;
+
+  const cleanCourierProvider =
+    data.courier?.provider &&
+    data.courier.provider.trim() &&
+    data.courier.provider.trim().toUpperCase() !== 'STANDARD'
+      ? data.courier.provider.trim()
+      : '';
+  const cleanTrackingCode =
+    data.courier?.trackingCode &&
+    data.courier.trackingCode.trim() &&
+    data.courier.trackingCode.trim().toUpperCase() !== 'PENDING'
+      ? data.courier.trackingCode.trim()
+      : '';
+  const courierLine = [cleanCourierProvider, cleanTrackingCode].filter(Boolean).join(' · ');
+
+  const barcodeSvg = fields.showBarcode
+    ? generateSvgBarcode(rawOrderId.substring(0, 16), isPos80 ? 30 : 38)
+    : '';
+  const trackingBarcodeSvg = cleanTrackingCode
+    ? generateSvgBarcode(cleanTrackingCode, isPos80 ? 28 : 32)
+    : '';
+
   const subtotalNum = Number(data.financials.subtotal ?? data.financials.totalAmount) || 0;
   const deliveryFeeNum = Number(data.financials.deliveryFee) || 0;
   const discountNum = Number(data.financials.discount) || 0;
+  const packagingCostNum = Number(data.financials.packagingCost) || 0;
   const advanceNum = Number(data.financials.advancePayment) || 0;
   const totalAmountNum = Number(data.financials.totalAmount) || 0;
-  const packagingCostNum = Number(data.financials.packagingCost) || 0;
   const codAmountNum = Number(data.financials.codAmount) || 0;
-  const isPaidInFull = codAmountNum <= 0;
+
+  const isPaidInFull =
+    data.financials.paymentStatus === 'Paid' ||
+    (codAmountNum <= 0 && totalAmountNum > 0);
+  const isPartialAdvance = !isPaidInFull && advanceNum > 0 && codAmountNum > 0;
+
   const safeCourierNote = data.courierNote?.trim() ? escapeHtml(data.courierNote.trim()) : '';
   const primaryNote = String(
     (data.template as any)?.note || footer.note || footer.thankYouMessage || '',
   ).trim();
   const secondaryTerms = String(footer.terms || '').trim();
 
-  const totalsRowsHtml = `
-    <tr>
-      <td>Subtotal</td>
-      <td class="text-right mono">৳${subtotalNum.toFixed(2)}</td>
-    </tr>
-    ${deliveryFeeNum > 0 ? `
-    <tr>
-      <td>Delivery Charge</td>
-      <td class="text-right mono">৳${deliveryFeeNum.toFixed(2)}</td>
-    </tr>
-    ` : ''}
-    ${discountNum > 0 ? `
-    <tr>
-      <td>Discount</td>
-      <td class="text-right mono">-৳${discountNum.toFixed(2)}</td>
-    </tr>
-    ` : ''}
-    ${packagingCostNum > 0 ? `
-    <tr>
-      <td>Packaging Handling</td>
-      <td class="text-right mono">৳${packagingCostNum.toFixed(2)}</td>
-    </tr>
-    ` : ''}
-    <tr class="totals-divider">
-      <td><strong>Total</strong></td>
-      <td class="text-right mono"><strong>৳${totalAmountNum.toFixed(2)}</strong></td>
-    </tr>
-    ${advanceNum > 0 ? `
-    <tr>
-      <td>Advance Paid</td>
-      <td class="text-right mono">-৳${advanceNum.toFixed(2)}</td>
-    </tr>
-    ` : ''}
-    <tr class="cod-highlight">
-      <td>${isPaidInFull ? 'Status' : 'C.O.D Payable'}</td>
-      <td class="text-right mono">${isPaidInFull ? 'PAID IN FULL' : `৳${codAmountNum.toFixed(2)}`}</td>
-    </tr>
-  `;
+  const itemsList = Array.isArray(data.items) ? data.items : [];
+  const itemsHtml = itemsList.length > 0
+    ? itemsList.map((item) => {
+        const cleanVariant = String(item.variantLabel || '').trim();
+        const showVariant =
+          cleanVariant &&
+          cleanVariant.toLowerCase() !== 'standard' &&
+          cleanVariant.toUpperCase() !== 'STD' &&
+          cleanVariant.toUpperCase() !== 'FREE';
+        const displayTitle = showVariant
+          ? `${escapeHtml(item.productTitle)} — ${escapeHtml(cleanVariant)}`
+          : escapeHtml(item.productTitle);
+        const qty = Number(item.quantity) || 0;
+        const unitPrice = Number(item.unitPrice) || 0;
+        const lineTotal = Number(item.total) || 0;
+        return `
+      <div class="pos-item-row item-block">
+        <div class="item-title">${displayTitle}</div>
+        ${fields.showSKU && item.sku ? `<div class="item-sku">${escapeHtml(item.sku)}</div>` : ''}
+        <div class="item-calc">
+          <span>${fields.showUnitPrice ? `${qty} pcs × ${formatReceiptAmount(unitPrice)}` : `${qty} pcs`}</span>
+          <span class="bold">${formatReceiptAmount(lineTotal)}</span>
+        </div>
+      </div>
+        `;
+      }).join('')
+    : '<p class="empty-items">No line items recorded</p>';
+
+  const paymentHtml = isPaidInFull
+    ? `
+      <div class="kv">
+        <span class="kv-label">${escapeHtml(data.financials.advancePaymentMethod || data.financials.paymentMethod || 'Paid')}</span>
+        <span class="kv-val">${formatReceiptAmount(totalAmountNum)}</span>
+      </div>
+      <div class="kv">
+        <span class="kv-label bold">Paid</span>
+        <span class="kv-val bold">${formatReceiptAmount(totalAmountNum)}</span>
+      </div>
+    `
+    : isPartialAdvance
+      ? `
+      <div class="kv">
+        <span class="kv-label">Advance${data.financials.advancePaymentMethod ? ` (${escapeHtml(data.financials.advancePaymentMethod)})` : ''}</span>
+        <span class="kv-val">${formatReceiptAmount(advanceNum)}</span>
+      </div>
+      <div class="kv">
+        <span class="kv-label bold">COD Payable</span>
+        <span class="kv-val bold">${formatReceiptAmount(codAmountNum)}</span>
+      </div>
+      `
+      : `
+      <div class="kv">
+        <span class="kv-label">Cash on Delivery</span>
+        <span class="kv-val">${formatReceiptAmount(codAmountNum)}</span>
+      </div>
+      <div class="kv">
+        <span class="kv-label bold">COD Payable</span>
+        <span class="kv-val bold">${formatReceiptAmount(codAmountNum)}</span>
+      </div>
+      `;
 
   const courierNoteHtml = safeCourierNote && fields.showCustomerNotes !== false ? `
-    <div class="courier-note-box">
-      <div class="courier-note-label">Courier Delivery Note</div>
-      <div class="courier-note-text">${safeCourierNote}</div>
+    <hr class="divider" />
+    <div class="courier-note">
+      <span class="bold">Courier Delivery Note:</span> ${safeCourierNote}
     </div>
   ` : '';
 
   const trackingSlipHtml = trackingBarcodeSvg && fields.showCourierSlip ? `
-    <div class="tracking-box">
-      <div class="tracking-label">Courier Tracking Code</div>
-      <div class="tracking-barcode">${trackingBarcodeSvg}</div>
-    </div>
+    <hr class="divider" />
+    <div class="barcode-wrap">${trackingBarcodeSvg}</div>
   ` : '';
 
-  const footerHtml = `
-    <div class="footer">
-      ${primaryNote ? `<p class="footer-primary">${escapeHtml(primaryNote)}</p>` : ''}
-      ${secondaryTerms && secondaryTerms !== primaryNote ? `<p class="footer-terms">${escapeHtml(secondaryTerms)}</p>` : ''}
-      <p class="footer-meta">Fulfillio WMS • fulfillio.online</p>
-    </div>
-  `;
-
-  if (isPos80) {
-    return `
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title>Receipt - ${safeOrderId}</title>
-  <style>
-    @page {
-      size: ${pageSizeCss};
-      margin: ${pageMarginCss};
-    }
-    * {
-      box-sizing: border-box;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
-    }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      margin: 0 auto;
-      padding: 0;
-      max-width: 78mm;
-      color: #111827;
-      font-size: 10.5px;
-      line-height: 1.35;
-      background: #ffffff;
-    }
-    .mono {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    }
-    .text-right { text-align: right; }
-    .accent-bar {
-      height: 3px;
-      background: ${brandColor};
-      border-radius: 2px;
-      margin-bottom: 8px;
-    }
-    .pos-header {
-      text-align: center;
-      padding-bottom: 8px;
-      border-bottom: 1px dashed #9ca3af;
-      margin-bottom: 7px;
-    }
-    .pos-logo {
-      max-height: 34px;
-      max-width: 140px;
-      object-fit: contain;
-      display: block;
-      margin: 0 auto 4px auto;
-    }
-    .brand-title {
-      font-size: 14px;
-      font-weight: 800;
-      color: #111827;
-      margin: 0;
-      text-transform: uppercase;
-      letter-spacing: 0.4px;
-    }
-    .brand-subtitle {
-      font-size: 9.5px;
-      color: #4b5563;
-      margin-top: 2px;
-      word-break: break-word;
-    }
-    .pos-meta-bar {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 0 6px 0;
-      border-bottom: 1px dashed #d1d5db;
-      margin-bottom: 7px;
-      font-size: 9.5px;
-    }
-    .pill {
-      display: inline-block;
-      padding: 1.5px 6px;
-      border-radius: 4px;
-      font-size: 9px;
-      font-weight: 700;
-      background: #111827;
-      color: #ffffff;
-      letter-spacing: 0.2px;
-    }
-    .courier-pill {
-      display: inline-block;
-      padding: 1.5px 5px;
-      border-radius: 4px;
-      font-size: 9px;
-      font-weight: 700;
-      background: #f3f4f6;
-      color: #111827;
-      border: 1px solid #d1d5db;
-      margin-top: 3px;
-    }
-    .pos-cod-banner {
-      background: #111827;
-      color: #ffffff;
-      border-radius: 6px;
-      padding: 7px 9px;
-      margin-bottom: 8px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-    }
-    .pos-cod-label {
-      font-size: 9px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.4px;
-      color: #e5e7eb;
-    }
-    .pos-cod-city {
-      font-size: 9px;
-      color: #d1d5db;
-      margin-top: 1px;
-    }
-    .pos-cod-amount {
-      font-size: 15px;
-      font-weight: 800;
-      color: #ffffff;
-      white-space: nowrap;
-    }
-    .pos-deliver-box {
-      background: #f9fafb;
-      border: 1px solid #e5e7eb;
-      border-radius: 6px;
-      padding: 6px 8px;
-      margin-bottom: 8px;
-    }
-    .micro-label {
-      font-size: 8.5px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-      color: #6b7280;
-      margin-bottom: 2px;
-    }
-    .pos-customer-name {
-      font-size: 11px;
-      font-weight: 700;
-      color: #111827;
-    }
-    .pos-customer-phone {
-      font-size: 10.5px;
-      font-weight: 700;
-      color: #111827;
-      margin: 1px 0;
-    }
-    .pos-customer-addr {
-      font-size: 10px;
-      color: #374151;
-      word-break: break-word;
-    }
-    .pos-barcode {
-      max-width: 170px;
-      margin: 0 auto 6px auto;
-    }
-    .pos-items-header {
-      display: flex;
-      justify-content: space-between;
-      font-size: 9px;
-      font-weight: 700;
-      text-transform: uppercase;
-      color: #4b5563;
-      background: #f3f4f6;
-      padding: 4px 6px;
-      border-radius: 4px;
-      margin-bottom: 4px;
-    }
-    .pos-item-row {
-      padding: 5px 2px;
-      border-bottom: 1px dashed #e5e7eb;
-    }
-    .pos-item-top {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      gap: 6px;
-      font-size: 10.5px;
-      font-weight: 700;
-      color: #111827;
-    }
-    .pos-item-title {
-      word-break: break-word;
-    }
-    .pos-item-sub {
-      display: flex;
-      justify-content: space-between;
-      gap: 6px;
-      font-size: 9px;
-      color: #4b5563;
-      margin-top: 2px;
-    }
-    .totals-table {
-      width: 100%;
-      border-collapse: collapse;
-      margin: 6px 0 8px 0;
-    }
-    .totals-table td {
-      padding: 2.5px 2px;
-      font-size: 10px;
-      border: none;
-    }
-    .totals-divider td {
-      border-top: 1px dashed #9ca3af;
-      padding-top: 4px;
-    }
-    .cod-highlight td {
-      border-top: 1px solid #111827;
-      padding-top: 4px;
-      font-size: 11.5px;
-      font-weight: 800;
-      color: #111827;
-    }
-    .courier-note-box {
-      border-left: 3px solid #111827;
-      background: #f8fafc;
-      padding: 5px 7px;
-      border-radius: 0 4px 4px 0;
-      margin-bottom: 7px;
-    }
-    .courier-note-label {
-      font-size: 8.5px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.4px;
-      color: #334155;
-      margin-bottom: 1px;
-    }
-    .courier-note-text {
-      font-size: 10px;
-      font-weight: 600;
-      color: #111827;
-      word-break: break-word;
-    }
-    .tracking-box {
-      border: 1px dashed #9ca3af;
-      border-radius: 4px;
-      padding: 5px;
-      margin-bottom: 7px;
-      text-align: center;
-    }
-    .tracking-label {
-      font-size: 9px;
-      font-weight: 700;
-      color: #4b5563;
-      text-transform: uppercase;
-    }
-    .tracking-barcode {
-      max-width: 170px;
-      margin: 0 auto;
-    }
-    .footer {
-      border-top: 1px dashed #9ca3af;
-      padding-top: 6px;
-      text-align: center;
-      color: #4b5563;
-    }
-    .footer p { margin: 2px 0; }
-    .footer-primary { font-size: 9.5px; font-weight: 600; color: #111827; }
-    .footer-terms { font-size: 8.5px; color: #6b7280; }
-    .footer-meta { font-size: 8px; color: #9ca3af; }
-  </style>
-</head>
-<body>
-  <div class="accent-bar"></div>
-  <div class="pos-header">
-    ${safeLogoUrl ? `<img src="${escapeHtml(safeLogoUrl)}" alt="${safeStoreName}" class="pos-logo" />` : ''}
-    <h1 class="brand-title">${safeStoreName}</h1>
-    ${contactParts.length > 0 ? `<div class="brand-subtitle">${contactParts.join(' · ')}</div>` : ''}
-  </div>
-
-  <div class="pos-meta-bar">
-    <div>
-      <strong class="mono">#${safeOrderId}</strong> · ${formattedDate}
-      ${data.courier?.provider ? `<div><span class="courier-pill">${escapeHtml(data.courier.provider)}</span></div>` : ''}
-    </div>
-    <span class="pill">${safeMemoCode}</span>
-  </div>
-
-  ${barcodeSvg ? `<div class="pos-barcode">${barcodeSvg}</div>` : ''}
-
-  <div class="pos-cod-banner">
-    <div>
-      <div class="pos-cod-label">${isPaidInFull ? 'PAID IN FULL' : 'CASH ON DELIVERY'}</div>
-      ${data.customer.city ? `<div class="pos-cod-city">${escapeHtml(data.customer.city)} HUB</div>` : ''}
-    </div>
-    <div class="pos-cod-amount mono">${isPaidInFull ? 'PAID' : `৳${codAmountNum.toFixed(2)}`}</div>
-  </div>
-
-  <div class="pos-deliver-box">
-    <div class="micro-label">Deliver To</div>
-    <div class="pos-customer-name">${escapeHtml(data.customer.name)}</div>
-    <div class="pos-customer-phone mono">${escapeHtml(data.customer.phone)}</div>
-    <div class="pos-customer-addr">${escapeHtml(data.customer.address)}${data.customer.city ? `, ${escapeHtml(data.customer.city)}` : ''}</div>
-    ${data.courier?.trackingCode ? `<div class="pos-customer-addr mono" style="margin-top:2px;">TRK: ${escapeHtml(data.courier.trackingCode)}</div>` : ''}
-  </div>
-
-  <div class="pos-items-header">
-    <span>Items</span>
-    <span>Amount</span>
-  </div>
-  <div>
-    ${data.items.map(item => `
-      <div class="pos-item-row">
-        <div class="pos-item-top">
-          <span class="pos-item-title">${escapeHtml(item.productTitle)}</span>
-          <span class="mono">৳${(Number(item.total) || 0).toFixed(2)}</span>
-        </div>
-        <div class="pos-item-sub">
-          <span class="mono">${fields.showSKU ? `SKU: ${escapeHtml(item.sku)}` : ''}</span>
-          <span class="mono">${fields.showUnitPrice ? `${Number(item.quantity) || 0} × ৳${(Number(item.unitPrice) || 0).toFixed(2)}` : `Qty: ${Number(item.quantity) || 0}`}</span>
-        </div>
-      </div>
-    `).join('')}
-  </div>
-
-  <table class="totals-table">
-    ${totalsRowsHtml}
-  </table>
-
-  ${courierNoteHtml}
-  ${trackingSlipHtml}
-  ${footerHtml}
-</body>
-</html>
-    `.trim();
-  }
+  const docTitle = isPos80 ? `Receipt - ${safeOrderId}` : `Invoice - ${safeOrderId}`;
 
   return `
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Invoice - ${safeOrderId}</title>
+  <title>${docTitle}</title>
   <style>
+    :root {
+      --brand-accent: ${brandColor};
+    }
     @page {
       size: ${pageSizeCss};
       margin: ${pageMarginCss};
@@ -584,296 +353,186 @@ export function compileInvoiceHtml(data: InvoiceTemplateData): string {
     }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      margin: 0;
-      padding: 0;
+      margin: 0 auto;
+      padding: ${bodyPadding};
+      max-width: ${maxWidthCss};
       color: #111827;
-      font-size: ${isThermal ? '10.5px' : '12.5px'};
-      line-height: 1.4;
+      font-size: ${bodyFontSize};
+      line-height: 1.45;
       background: #ffffff;
     }
-    .mono {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    }
-    .accent-bar {
-      height: 3px;
-      background: ${brandColor};
-      border-radius: 2px;
-      margin-bottom: ${isThermal ? '8px' : '12px'};
-    }
     .header {
+      text-align: center;
+      padding-bottom: 2px;
+    }
+    .logo {
+      max-height: 40px;
+      max-width: 140px;
+      object-fit: contain;
+      display: block;
+      margin: 0 auto 6px auto;
+    }
+    .brand-title {
+      font-size: ${brandFontSize};
+      font-weight: 700;
+      color: #000000;
+      margin: 0 0 2px 0;
+      line-height: 1.25;
+    }
+    .brand-line {
+      color: #1f2937;
+      margin: 1px 0;
+      word-break: break-word;
+      font-variant-numeric: tabular-nums;
+    }
+    .divider {
+      border: none;
+      border-top: 1px dashed #6b7280;
+      margin: 10px 0;
+    }
+    .kv {
       display: flex;
       justify-content: space-between;
       align-items: flex-start;
       gap: 12px;
-      border-bottom: 1px solid #e5e7eb;
-      padding-bottom: ${isThermal ? '8px' : '10px'};
-      margin-bottom: ${isThermal ? '8px' : '12px'};
-    }
-    .brand-title {
-      font-size: ${isThermal ? '15px' : '20px'};
-      font-weight: 800;
-      color: #111827;
-      margin: 0;
-      text-transform: uppercase;
-      letter-spacing: 0.4px;
-    }
-    .brand-subtitle {
-      font-size: ${isThermal ? '9.5px' : '11px'};
-      color: #4b5563;
-      margin-top: 2px;
-    }
-    .pill-row {
-      margin-top: 5px;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 4px;
-      align-items: center;
-    }
-    .badge {
-      display: inline-block;
-      padding: 2px 6px;
-      border-radius: 4px;
-      font-size: 9.5px;
-      font-weight: 700;
-      background: #111827;
-      color: #ffffff;
-    }
-    .badge-courier {
-      background: #fef3c7;
-      color: #92400e;
-      border: 1px solid #fde68a;
-    }
-    .barcode-container {
-      max-width: ${isThermal ? '155px' : '200px'};
-      flex-shrink: 0;
-    }
-    .split-card {
-      display: grid;
-      grid-template-columns: 1.35fr 1fr;
-      border: 1px solid #111827;
-      border-radius: 8px;
-      overflow: hidden;
-      margin-bottom: ${isThermal ? '8px' : '12px'};
-    }
-    .delivery-pane {
-      background: #f9fafb;
-      padding: ${isThermal ? '7px 9px' : '10px 12px'};
-    }
-    .cod-hero-pane {
-      background: #111827;
-      color: #ffffff;
-      padding: ${isThermal ? '7px 9px' : '10px 12px'};
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-    }
-    .micro-label {
-      font-size: 9px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-      color: #6b7280;
-      margin: 0 0 3px 0;
-    }
-    .cod-hero-label {
-      font-size: 9px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-      color: #d1d5db;
-    }
-    .cod-hero-amount {
-      font-size: ${isThermal ? '17px' : '22px'};
-      font-weight: 800;
-      color: #ffffff;
       margin: 2px 0;
     }
-    .cod-hero-meta {
-      font-size: 9.5px;
-      color: #e5e7eb;
-    }
-    .hub-pill {
-      display: inline-block;
-      margin-top: 4px;
-      padding: 1.5px 6px;
-      border-radius: 4px;
-      background: rgba(255, 255, 255, 0.14);
-      color: #ffffff;
-      font-size: 9px;
-      font-weight: 700;
-      text-transform: uppercase;
-    }
-    .delivery-pane p {
-      margin: 1.5px 0;
-      font-size: ${isThermal ? '10.5px' : '12px'};
-    }
-    .items-table {
-      width: 100%;
-      border-collapse: collapse;
-      margin-bottom: ${isThermal ? '8px' : '12px'};
-    }
-    .items-table thead th {
-      background: #f3f4f6;
-      border-bottom: 1px solid #d1d5db;
-      padding: ${isThermal ? '5px 6px' : '6px 8px'};
-      text-align: left;
-      font-size: 9.5px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.4px;
+    .kv-label {
       color: #374151;
+      flex-shrink: 0;
     }
-    .items-table thead th:first-child { border-radius: 4px 0 0 4px; }
-    .items-table thead th:last-child { border-radius: 0 4px 4px 0; }
-    .items-table td {
-      padding: ${isThermal ? '5px 6px' : '6px 8px'};
-      border-bottom: 1px solid #e5e7eb;
-      font-size: ${isThermal ? '10px' : '12px'};
-    }
-    .text-right { text-align: right; }
-    .text-center { text-align: center; }
-    .totals-section {
-      display: flex;
-      justify-content: flex-end;
-      margin-bottom: ${isThermal ? '8px' : '12px'};
-    }
-    .totals-table {
-      width: ${isThermal ? '68%' : '46%'};
-      border-collapse: collapse;
-    }
-    .totals-table td {
-      border: none;
-      padding: 2.5px 6px;
-      font-size: ${isThermal ? '10.5px' : '12px'};
-    }
-    .totals-divider td {
-      border-top: 1px solid #d1d5db;
-      padding-top: 4px;
-    }
-    .cod-highlight td {
-      background: #111827;
-      color: #ffffff;
-      font-weight: 800;
-      font-size: ${isThermal ? '11.5px' : '13px'};
-      padding: 4px 6px;
-    }
-    .courier-note-box {
-      border-left: 3px solid #111827;
-      background: #f8fafc;
-      border-radius: 0 4px 4px 0;
-      padding: 6px 8px;
-      margin-bottom: 8px;
-    }
-    .courier-note-label {
-      font-size: 9px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.4px;
-      color: #334155;
-      margin-bottom: 2px;
-    }
-    .courier-note-text {
-      font-size: ${isThermal ? '10px' : '11px'};
+    .kv-val {
       color: #111827;
-      font-weight: 600;
+      text-align: right;
+      word-break: break-word;
+      font-variant-numeric: tabular-nums;
     }
-    .tracking-box {
-      border: 1px dashed #9ca3af;
-      border-radius: 4px;
-      padding: 6px;
-      margin-bottom: 8px;
-      text-align: center;
-    }
-    .tracking-label {
-      font-size: 9.5px;
+    .bold {
       font-weight: 700;
-      color: #4b5563;
-      text-transform: uppercase;
+      color: #000000;
     }
-    .tracking-barcode {
-      max-width: 190px;
-      margin: 0 auto;
+    .item-block {
+      margin-bottom: 8px;
+    }
+    .item-block:last-child {
+      margin-bottom: 0;
+    }
+    .item-title {
+      font-weight: 700;
+      color: #000000;
+      line-height: 1.35;
+      word-break: break-word;
+    }
+    .item-sku {
+      color: #374151;
+      margin-top: 1px;
+      word-break: break-all;
+    }
+    .item-calc {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      margin-top: 2px;
+      font-variant-numeric: tabular-nums;
+    }
+    .empty-items {
+      text-align: center;
+      color: #4b5563;
+      margin: 4px 0;
+    }
+    .total-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      font-size: ${totalFontSize};
+      font-weight: 700;
+      color: #000000;
+      margin-top: 4px;
+      font-variant-numeric: tabular-nums;
+    }
+    .courier-note {
+      color: #111827;
+      line-height: 1.35;
+      word-break: break-word;
+    }
+    .barcode-wrap {
+      max-width: ${isPos80 ? '170px' : '210px'};
+      margin: 6px auto 0 auto;
     }
     .footer {
-      border-top: 1px solid #e5e7eb;
-      padding-top: 7px;
       text-align: center;
-      color: #6b7280;
+      color: #1f2937;
     }
-    .footer p { margin: 2px 0; }
-    .footer-primary { font-size: ${isThermal ? '10px' : '11px'}; font-weight: 600; color: #111827; }
-    .footer-terms { font-size: 9px; color: #6b7280; }
-    .footer-meta { font-size: 8px; color: #9ca3af; }
+    .footer p {
+      margin: 3px 0;
+      word-break: break-word;
+    }
+    .footer-note {
+      white-space: pre-line;
+      line-height: 1.35;
+    }
+    .footer-lines {
+      color: #374151;
+      font-variant-numeric: tabular-nums;
+    }
   </style>
 </head>
 <body>
-  <div class="accent-bar"></div>
   <div class="header">
-    <div>
-      ${safeLogoUrl ? `<img src="${escapeHtml(safeLogoUrl)}" alt="${safeStoreName}" style="max-height:34px;max-width:150px;object-fit:contain;display:block;margin-bottom:4px;" />` : ''}
-      <h1 class="brand-title">${safeStoreName}</h1>
-      ${contactParts.length > 0 ? `<div class="brand-subtitle">${contactParts.join(' · ')}</div>` : ''}
-      <div class="pill-row">
-        <span class="badge">Memo: ${safeMemoCode}</span>
-        <span class="badge" style="background:#f3f4f6;color:#111827;border:1px solid #d1d5db;">#${safeOrderId} · ${formattedDate}</span>
-        ${data.courier?.provider ? `<span class="badge badge-courier">${escapeHtml(data.courier.provider)}</span>` : ''}
-      </div>
-    </div>
-    ${barcodeSvg ? `<div class="barcode-container">${barcodeSvg}</div>` : ''}
+    ${safeLogoUrl ? `<img src="${escapeHtml(safeLogoUrl)}" alt="${safeStoreName}" class="logo" />` : ''}
+    <h1 class="brand-title">${safeStoreName}</h1>
+    ${rawAddress ? `<div class="brand-line">${escapeHtml(rawAddress)}</div>` : ''}
+    ${rawPhone ? `<div class="brand-line">${escapeHtml(rawPhone)}</div>` : ''}
+    ${rawEmail ? `<div class="brand-line">${escapeHtml(rawEmail)}</div>` : ''}
   </div>
 
-  <div class="split-card">
-    <div class="delivery-pane">
-      <div class="micro-label">Delivery Details</div>
-      <p><strong>${escapeHtml(data.customer.name)}</strong></p>
-      <p class="mono"><strong>${escapeHtml(data.customer.phone)}</strong></p>
-      <p>${escapeHtml(data.customer.address)}${data.customer.city ? `, ${escapeHtml(data.customer.city)}` : ''}</p>
-      ${data.courier?.trackingCode ? `<p class="mono" style="font-size:9.5px;color:#4b5563;">Tracking: ${escapeHtml(data.courier.trackingCode)}</p>` : ''}
-    </div>
-    <div class="cod-hero-pane">
-      <div>
-        <div class="cod-hero-label">${isPaidInFull ? 'PAID IN FULL' : 'CASH ON DELIVERY'}</div>
-        <div class="cod-hero-amount mono">${isPaidInFull ? 'PAID' : `৳${codAmountNum.toFixed(2)}`}</div>
-      </div>
-      <div>
-        <div class="cod-hero-meta">Order: <span class="mono">#${safeOrderId}</span></div>
-        ${data.customer.city ? `<span class="hub-pill">${escapeHtml(data.customer.city)} HUB</span>` : ''}
-      </div>
-    </div>
+  <hr class="divider" />
+
+  <div class="pos-deliver-box">
+    <div class="kv"><span class="kv-label">Invoice</span><span class="kv-val bold">${safeOrderId}</span></div>
+    <div class="kv"><span class="kv-label">Date</span><span class="kv-val">${formattedDate}</span></div>
+    ${safeMemoCode ? `<div class="kv"><span class="kv-label">Memo</span><span class="kv-val">${safeMemoCode}</span></div>` : ''}
+    ${courierLine ? `<div class="kv"><span class="kv-label">Courier</span><span class="kv-val">${escapeHtml(courierLine)}</span></div>` : ''}
+    <div class="kv"><span class="kv-label">Customer</span><span class="kv-val">${escapeHtml(data.customer.name)}</span></div>
+    ${data.customer.phone ? `<div class="kv"><span class="kv-label">Phone</span><span class="kv-val">${escapeHtml(data.customer.phone)}</span></div>` : ''}
+    ${displayCustomerAddress ? `<div class="kv"><span class="kv-label">Address</span><span class="kv-val">${escapeHtml(displayCustomerAddress)}</span></div>` : ''}
+    ${barcodeSvg ? `<div class="barcode-wrap">${barcodeSvg}</div>` : ''}
   </div>
 
-  <table class="items-table">
-    <thead>
-      <tr>
-        <th>Item Description</th>
-        ${fields.showSKU ? '<th>SKU</th>' : ''}
-        <th class="text-center">Qty</th>
-        ${fields.showUnitPrice ? '<th class="text-right">Rate</th>' : ''}
-        <th class="text-right">Total</th>
-      </tr>
-    </thead>
-    <tbody>
-      ${data.items.map(item => `
-        <tr>
-          <td><strong>${escapeHtml(item.productTitle)}</strong></td>
-          ${fields.showSKU ? `<td class="mono">${escapeHtml(item.sku)}</td>` : ''}
-          <td class="text-center mono">${Number(item.quantity) || 0}</td>
-          ${fields.showUnitPrice ? `<td class="text-right mono">৳${(Number(item.unitPrice) || 0).toFixed(2)}</td>` : ''}
-          <td class="text-right mono"><strong>৳${(Number(item.total) || 0).toFixed(2)}</strong></td>
-        </tr>
-      `).join('')}
-    </tbody>
-  </table>
+  <hr class="divider" />
 
-  <div class="totals-section">
-    <table class="totals-table">
-      ${totalsRowsHtml}
-    </table>
+  <div>
+    ${itemsHtml}
+  </div>
+
+  <hr class="divider" />
+
+  <div>
+    <div class="kv"><span class="kv-label">Subtotal</span><span class="kv-val">${formatReceiptAmount(subtotalNum)}</span></div>
+    ${deliveryFeeNum > 0 ? `<div class="kv"><span class="kv-label">Delivery</span><span class="kv-val">${formatReceiptAmount(deliveryFeeNum)}</span></div>` : ''}
+    ${discountNum > 0 ? `<div class="kv"><span class="kv-label">Discount</span><span class="kv-val">−${formatReceiptAmount(discountNum)}</span></div>` : ''}
+    ${packagingCostNum > 0 ? `<div class="kv"><span class="kv-label">Packaging</span><span class="kv-val">${formatReceiptAmount(packagingCostNum)}</span></div>` : ''}
+    <div class="total-row"><span>TOTAL (BDT)</span><span>${formatReceiptAmount(totalAmountNum)}</span></div>
+  </div>
+
+  <hr class="divider" />
+
+  <div>
+    ${paymentHtml}
   </div>
 
   ${courierNoteHtml}
   ${trackingSlipHtml}
-  ${footerHtml}
+
+  <hr class="divider" />
+
+  <div class="footer">
+    ${primaryNote ? `<p class="footer-note">${escapeHtml(primaryNote)}</p>` : ''}
+    ${secondaryTerms && secondaryTerms !== primaryNote ? `<p class="footer-note">${escapeHtml(secondaryTerms)}</p>` : ''}
+    <p class="footer-lines">${itemsList.length} line(s)</p>
+  </div>
 </body>
 </html>
   `.trim();
