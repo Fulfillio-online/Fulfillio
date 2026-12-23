@@ -1101,7 +1101,7 @@ export function MerchantOverviewTab({ memoCount, onSelectTab }: MerchantOverview
             {[
               {
                 label: 'Branded Memos',
-                sub: `${memoCount || 1} active template(s)`,
+                sub: `${memoCount} active template(s)`,
                 tab: 'memo-designer' as MerchantTab,
                 icon: FileText,
                 accent: 'bg-orange-500/10 text-orange-600 dark:text-orange-400',

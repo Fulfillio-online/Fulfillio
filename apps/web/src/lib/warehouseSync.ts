@@ -45,7 +45,7 @@ export const STORAGE_KEY_ADMIN_REFRESH_TOKEN = 'fulfillio_admin_refresh_token';
 export const STORAGE_KEY_MERCHANT_REFRESH_TOKEN = 'fulfillio_merchant_refresh_token';
 export const STORAGE_KEY_WORKER_REFRESH_TOKEN = 'fulfillio_worker_refresh_token';
 export const STORAGE_KEY_DATA_CACHE_EPOCH = 'fulfillio_data_cache_epoch';
-const CURRENT_DATA_CACHE_EPOCH = '2026-12-13-clean-v1';
+const CURRENT_DATA_CACHE_EPOCH = '2026-12-23-clean-v2';
 
 /**
  * One-time client cache purge for stale localStorage portal data caches
@@ -1155,6 +1155,7 @@ export function clearActiveMerchantSession(): void {
     localStorage.removeItem(STORAGE_KEY_ACTIVE_MERCHANT_SESSION);
     localStorage.removeItem('fulfillio_merchant_token');
     localStorage.removeItem(STORAGE_KEY_MERCHANT_REFRESH_TOKEN);
+    localStorage.removeItem('fulfillio_merchant_order_cart_v1');
     if (!merchantToken || localStorage.getItem('fulfillio_token') === merchantToken) {
       localStorage.removeItem('fulfillio_token');
       localStorage.removeItem('token');
@@ -1561,6 +1562,7 @@ export async function authenticateMerchantLogin(
       localStorage.setItem(STORAGE_KEY_MERCHANT_REFRESH_TOKEN, data.refreshToken);
     }
     localStorage.setItem('fulfillio_token', data.accessToken);
+    localStorage.removeItem('fulfillio_merchant_order_cart_v1');
     clearAllPortalQueryCaches();
     const session: ActiveMerchantSession = {
       merchantCode: mCode,

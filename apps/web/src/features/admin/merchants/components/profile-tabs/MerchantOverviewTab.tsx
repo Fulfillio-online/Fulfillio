@@ -4,7 +4,6 @@ import {
   Clock,
   Truck,
   CheckCircle2,
-  ArrowUpRight,
   ArrowRight,
   Boxes,
   CreditCard,
@@ -40,15 +39,21 @@ export function MerchantOverviewTab({
   allOrders,
   allProducts,
 }: MerchantOverviewTabProps) {
+  const merchantOrders = useMemo(
+    () => allOrders.filter((ord) => ord.merchantCode === merchant.merchantCode),
+    [allOrders, merchant.merchantCode],
+  );
+
+  const merchantProducts = useMemo(
+    () => allProducts.filter((prod) => prod.merchantCode === merchant.merchantCode),
+    [allProducts, merchant.merchantCode],
+  );
+
   // Scoped orders by period rank
   const periodFilteredOrders = useMemo(() => {
     const maxRank = PERIOD_RANK[orderPeriodFilter];
-    return allOrders.filter(
-      (ord) =>
-        ord.merchantCode === merchant.merchantCode &&
-        PERIOD_RANK[ord.periodBucket] <= maxRank,
-    );
-  }, [allOrders, merchant.merchantCode, orderPeriodFilter]);
+    return merchantOrders.filter((ord) => PERIOD_RANK[ord.periodBucket] <= maxRank);
+  }, [merchantOrders, orderPeriodFilter]);
 
   const overviewOrderStats = useMemo(() => {
     const totalOrders = periodFilteredOrders.length;
@@ -61,27 +66,12 @@ export function MerchantOverviewTab({
     const opt = PERIOD_FILTER_OPTIONS.find((o) => o.id === orderPeriodFilter);
     const periodLabel = opt?.periodLabel || 'selected period';
 
-    let totalTrend = '+12%';
-    let deliveredTrend = '+8%';
-    if (orderPeriodFilter === 'DAY') {
-      totalTrend = '+18%';
-      deliveredTrend = '+100%';
-    } else if (orderPeriodFilter === 'WEEK') {
-      totalTrend = '+24%';
-      deliveredTrend = '+16%';
-    } else if (orderPeriodFilter === '1M') {
-      totalTrend = '+32%';
-      deliveredTrend = '+28%';
-    }
-
     return {
       totalOrders,
       pendingFulfillment,
       inDelivery,
       delivered,
       periodLabel,
-      totalTrend,
-      deliveredTrend,
     };
   }, [periodFilteredOrders, orderPeriodFilter]);
 
@@ -150,9 +140,11 @@ export function MerchantOverviewTab({
             </div>
 
             <div className="flex items-center gap-1.5 text-xs">
-              <ArrowUpRight className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400 shrink-0" />
-              <span className="font-bold text-orange-600 dark:text-orange-400">{overviewOrderStats.totalTrend}</span>
-              <span className="text-slate-500 dark:text-slate-400">{overviewOrderStats.periodLabel}</span>
+              <span className="text-slate-500 dark:text-slate-400">
+                {overviewOrderStats.totalOrders === 0
+                  ? '0 orders'
+                  : overviewOrderStats.periodLabel}
+              </span>
             </div>
           </div>
 
@@ -229,9 +221,11 @@ export function MerchantOverviewTab({
             </div>
 
             <div className="flex items-center gap-1.5 text-xs">
-              <ArrowUpRight className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400 shrink-0" />
-              <span className="font-bold text-orange-600 dark:text-orange-400">{overviewOrderStats.deliveredTrend}</span>
-              <span className="text-slate-500 dark:text-slate-400">successfully completed</span>
+              <span className="text-slate-500 dark:text-slate-400">
+                {overviewOrderStats.delivered === 0
+                  ? 'No deliveries yet'
+                  : 'successfully completed'}
+              </span>
             </div>
           </div>
         </div>
@@ -297,7 +291,7 @@ export function MerchantOverviewTab({
                   <span>Product Catalog</span>
                 </div>
                 <div className="text-lg font-bold text-navy-800 dark:text-white tabular-nums">
-                  {allProducts.length} Items
+                  {merchantProducts.length} Items
                 </div>
                 <span className="text-xs text-slate-600 dark:text-slate-300 group-hover:text-slate-700 dark:group-hover:text-slate-200">
                   Inspect stock &amp; bins →
@@ -314,7 +308,7 @@ export function MerchantOverviewTab({
                   <span>Orders Pipeline</span>
                 </div>
                 <div className="text-lg font-bold text-navy-800 dark:text-white tabular-nums">
-                  {allOrders.length} Total
+                  {merchantOrders.length} Total
                 </div>
                 <span className="text-xs text-slate-600 dark:text-slate-300 group-hover:text-slate-700 dark:group-hover:text-slate-200">
                   Date filters &amp; slips →

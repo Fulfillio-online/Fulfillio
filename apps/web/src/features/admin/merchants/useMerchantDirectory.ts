@@ -9,6 +9,7 @@ import {
   MerchantProductItem,
   MerchantOrderItem,
   MerchantMemoItem,
+  OrderPeriodFilter,
 } from './types';
 import {
   MERCHANTS_DATA,
@@ -101,6 +102,46 @@ function pickFresherAdminKyc(
   return dbKyc;
 }
 
+function computeOrderPeriodBucket(createdAt?: string): OrderPeriodFilter {
+  if (!createdAt) return 'ALL';
+  const parsedMs = Date.parse(createdAt);
+  if (!Number.isFinite(parsedMs)) return 'ALL';
+  const ageDays = (Date.now() - parsedMs) / (1000 * 60 * 60 * 24);
+  if (ageDays <= 1) return 'DAY';
+  if (ageDays <= 7) return 'WEEK';
+  if (ageDays <= 30) return '1M';
+  if (ageDays <= 90) return '3M';
+  if (ageDays <= 180) return '6M';
+  if (ageDays <= 365) return '1Y';
+  return 'ALL';
+}
+
+function normalizeAdminMerchantOrderStatus(rawStatus?: string): MerchantOrderItem['status'] {
+  const upper = String(rawStatus || '').trim().toUpperCase();
+  switch (upper) {
+    case 'PENDING':
+    case 'ALLOCATED':
+    case 'ON_HOLD_STOCK':
+    case 'ON_HOLD_FRAUD':
+      return 'ALLOCATED';
+    case 'PICKING':
+    case 'PICKED':
+      return 'PICKING';
+    case 'PACKED':
+      return 'PACKED';
+    case 'DISPATCHED':
+      return 'DISPATCHED';
+    case 'DELIVERED':
+    case 'PARTIAL_DELIVERED':
+      return 'DELIVERED';
+    case 'CANCELLED':
+    case 'RETURNED':
+      return 'CANCELLED';
+    default:
+      return 'ALLOCATED';
+  }
+}
+
 /**
  * Shared data layer for the admin merchant list page and the dedicated
  * merchant profile page (/admin/merchants/[id]). Both read from the same
@@ -124,6 +165,7 @@ export function useMerchantDirectory() {
   // tab counts / pending badges / status pills on the merchant profile page to blink).
   const dbMerchantsRef = useRef<MerchantRecord[] | null>(null);
   const backendProductsRef = useRef<MerchantProductItem[] | null>(null);
+  const backendOrdersRef = useRef<MerchantOrderItem[] | null>(null);
   const backendMemosRef = useRef<MerchantMemoItem[] | null>(null);
   const lastFetchAtRef = useRef(0);
   const fetchInFlightRef = useRef(false);
@@ -225,12 +267,16 @@ export function useMerchantDirectory() {
       setIfChanged(setMerchants, localMerchants || []);
     }
 
-    const { products, orders } = getSyncedMerchantDirectoryLists(ALL_PRODUCTS, ALL_ORDERS);
+    const { products } = getSyncedMerchantDirectoryLists(ALL_PRODUCTS, ALL_ORDERS);
     setIfChanged(
       setProductsList,
       mergeProducts(products, backendProductsRef.current, productsRef.current),
     );
-    setIfChanged(setOrdersList, orders);
+    if (backendOrdersRef.current !== null) {
+      setIfChanged(setOrdersList, backendOrdersRef.current);
+    } else {
+      setIfChanged(setOrdersList, [] as MerchantOrderItem[]);
+    }
     if (backendMemosRef.current !== null) {
       setIfChanged(setMemosList, backendMemosRef.current);
     } else {
@@ -443,7 +489,77 @@ export function useMerchantDirectory() {
         })
         .catch(() => {});
 
-      Promise.all([merchantsReq, productsReq, memosReq]).finally(() => {
+      const ordersReq = authorizedPortalFetch(`${API_BASE}/orders?limit=500`, {
+        portal: 'admin',
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          const rawList = Array.isArray(data?.items)
+            ? data.items
+            : Array.isArray(data)
+              ? data
+              : null;
+          if (rawList === null) return;
+          backendOrdersRef.current = rawList.map((o: any): MerchantOrderItem => {
+            const lineItems = Array.isArray(o?.items) ? o.items : [];
+            const itemSummary =
+              lineItems.length > 0
+                ? lineItems
+                    .map((it: any) => {
+                      const title =
+                        it?.productTitle ||
+                        it?.variant?.product?.title ||
+                        it?.variant?.title ||
+                        'Product';
+                      const qty = Number(it?.quantity) || 1;
+                      return `${title} x ${qty}`;
+                    })
+                    .join(', ')
+                : 'Ordered Items';
+            const totalQty =
+              lineItems.length > 0
+                ? lineItems.reduce((sum: number, it: any) => sum + (Number(it?.quantity) || 1), 0)
+                : 1;
+            const firstItem = lineItems[0];
+            const createdDate = o?.createdAt ? new Date(o.createdAt) : null;
+            const hasValidDate = Boolean(createdDate && !Number.isNaN(createdDate.getTime()));
+
+            return {
+              id: String(o?.externalOrderId || o?.id || '').replace(/^#/, '').trim(),
+              merchantCode: String(o?.merchant?.merchantCode || o?.merchantCode || '')
+                .trim()
+                .toUpperCase(),
+              date: hasValidDate
+                ? createdDate!.toLocaleString('en-GB', {
+                    day: '2-digit',
+                    month: 'short',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })
+                : '',
+              isoDate: hasValidDate
+                ? createdDate!.toISOString().slice(0, 10)
+                : new Date().toISOString().slice(0, 10),
+              periodBucket: computeOrderPeriodBucket(o?.createdAt),
+              customer: o?.customerName || 'Customer',
+              phone: o?.customerPhone || '',
+              address: o?.customerAddress || '',
+              city: o?.city || 'Dhaka',
+              items: itemSummary,
+              sku: firstItem?.sku || firstItem?.variant?.sku || '',
+              qty: totalQty,
+              memoCode: o?.memoCode || 'MEMO-DEFAULT',
+              courier: o?.courierProvider || 'Unassigned',
+              status: normalizeAdminMerchantOrderStatus(o?.status),
+              amount: Number(o?.totalAmount ?? o?.codAmount ?? 0) || 0,
+              fraudRatio: Number(o?.customerRiskScore ?? 100) || 100,
+            };
+          });
+        })
+        .catch(() => {});
+
+      Promise.all([merchantsReq, productsReq, memosReq, ordersReq]).finally(() => {
         fetchInFlightRef.current = false;
         applyLocal();
       });

@@ -114,9 +114,16 @@ export function MerchantProfileDrawer({
     0,
     merchantAllProducts.length - merchantPendingCount - merchantDraftCount
   );
-  // Overview metrics should only count live (approved / published) catalog items (exclude pending & draft).
-  const liveProductsList = productsList.filter(
-    (p) => p.status !== 'PENDING_APPROVAL' && p.status !== 'DRAFT' && !p.isDraft
+  // Overview metrics should only count live (approved / published) catalog items for this merchant.
+  const merchantLiveProducts = productsList.filter(
+    (p) =>
+      p.merchantCode === merchant.merchantCode &&
+      p.status !== 'PENDING_APPROVAL' &&
+      p.status !== 'DRAFT' &&
+      !p.isDraft
+  );
+  const merchantOrdersList = allOrders.filter(
+    (o) => o.merchantCode === merchant.merchantCode
   );
 
   return (
@@ -346,7 +353,7 @@ export function MerchantProfileDrawer({
               id: 'orders' as const,
               label: 'Orders',
               icon: <ShoppingCart className="w-4 h-4" />,
-              count: allOrders.filter((o) => o.merchantCode === merchant.merchantCode).length,
+              count: merchantOrdersList.length,
             },
             {
               id: 'products' as const,
@@ -413,8 +420,8 @@ export function MerchantProfileDrawer({
           onPeriodChange={setOrderPeriodFilter}
           onNavigateSubTab={setActiveTab}
           onSelectOrderStatusFilter={setOrderStatusFilter}
-          allOrders={allOrders}
-          allProducts={liveProductsList}
+          allOrders={merchantOrdersList}
+          allProducts={merchantLiveProducts}
         />
       )}
 
